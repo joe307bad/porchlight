@@ -708,6 +708,7 @@ namespace Porchlight.App
                 case "places": return 0.8;
                 case "signposts": return 0.82;
                 case "signs": return 0.9;
+                case "dressing": return 0.915;
                 case "survey": return 0.93;
                 default: return 0.18;
             }

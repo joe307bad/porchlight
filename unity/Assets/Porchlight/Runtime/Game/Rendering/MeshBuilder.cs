@@ -193,6 +193,13 @@ namespace Porchlight.Rendering
             UnityEngine.Object.Destroy(m);
         }
 
+        /// <summary>A mesh made elsewhere for the town (a flag's cloth), freed as the ones made here are.</summary>
+        public static Mesh Track(Mesh m)
+        {
+            made.Add(m);
+            return m;
+        }
+
         /// <summary>How many meshes made here are still about (the smoke run watches it).</summary>
         public static int MadeCount => made.Count;
 

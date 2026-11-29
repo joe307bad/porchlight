@@ -3501,6 +3501,8 @@ namespace Porchlight.App
                 lampLevels[i] = dusk * flicker;
             }
             LightNeighbours();
+            // The town's flags, in a breeze that freshens as the sky clouds over.
+            Flags.Wave(world.flags, t, 0.35 + 0.6 * (weather?.Overcast ?? 0));
             sky.Overcast = weather?.Overcast ?? 0;
             sky.Update(dusk, Dark, mode == CameraMode.Close || Overridden, FOG_NEAR, FOG_FAR, WorldOf(focus.x, 0, focus.z), world.lamps, lampLevels, roomLight);
             // Televisions: a cold blue flicker in a few windows, each group to its own programme.

@@ -278,6 +278,41 @@ namespace Porchlight.Explore
         /// <summary>The street lamps' post, arm and lantern (Tools~/streets/signals.py), stood along the sidewalks by Rendering/WorldParts.cs.</summary>
         public const string STREET_LIGHT = "props/street-light";
         /// <summary>
+        /// The streets' and yards' furniture (Tools~/streets/furniture.py, in metres, each centred on its footprint and
+        /// facing +z): fire hydrants along the kerbs, a mailbox at the foot of a front path, and what edges a front yard
+        /// (Rendering/Streetscape.cs). The edges are 2 m long along x, stretched to fit.
+        /// </summary>
+        public const string HYDRANT = "props/hydrant";
+        public static readonly string[] MAILBOXES = { "props/mailbox-a", "props/mailbox-b", "props/mailbox-c" };
+        public static readonly string[] FRONT_EDGES =
+        {
+            "props/fence-picket", "props/hedge", "props/hedge-flowering", "props/wall-brick", "props/wall-stone", "props/fence-railing", "props/flower-box",
+        };
+        /// <summary>A front path's stepping stones (Kenney's), and the shrubs along a house's front.</summary>
+        public const string FRONT_PATH = "suburban/path-stones-long";
+        public static readonly string[] SHRUBS = Nature("plant_bush", "plant_bushSmall", "plant_bushDetailed", "plant_bushLarge", "plant_bushTriangle");
+        /// <summary>
+        /// The skyline's dressing (Rendering/Skyline.cs): flagpoles, a shop's hanging sign, rooftop billboards and air
+        /// conditioners (furniture.py), Kenney's rooftop tank, and the kit-textured add-ons (Tools~/streets/architecture.py,
+        /// saved beside each kit's models as pl-*): a corner turret's body and cap for a house, a steeple's body and
+        /// belfry for a church or hall, and a cupola. The bodies are 1 m each way, stretched from the ground up.
+        /// </summary>
+        public const string FLAGPOLE = "props/flagpole", SIGN_BRACKET = "props/sign-bracket", BILLBOARD = "props/billboard", ROOFTOP_AC = "props/rooftop-ac";
+        public const string ROOFTOP_TANK = "industrial/detail-tank";
+        public const string TURRET_SHAFT = "suburban/pl-turret-shaft", TURRET_CAP = "suburban/pl-turret-cap";
+        public const string STEEPLE_SHAFT = "commercial/pl-steeple-shaft", STEEPLE_TOP = "commercial/pl-steeple-top", CUPOLA = "commercial/pl-cupola";
+        /// <summary>The yards' sheds (architecture.py), kit-textured, so each takes a colour variation.</summary>
+        public static readonly string[] SHEDS = { "suburban/pl-shed-a", "suburban/pl-shed-b" };
+        /// <summary>The plaza's fountain, and a park's pond with Kenney's lily pads on it (furniture.py; Rendering/Streetscape.cs).</summary>
+        public const string FOUNTAIN = "props/fountain", POND = "props/pond";
+        public static readonly string[] LILIES = Nature("lily_large", "lily_small");
+
+        /// <summary>Every model the streets' and skyline's dressing uses.</summary>
+        public static IEnumerable<string> DRESSING =>
+            new[] { HYDRANT, FRONT_PATH, FLAGPOLE, SIGN_BRACKET, BILLBOARD, ROOFTOP_AC, ROOFTOP_TANK, TURRET_SHAFT, TURRET_CAP, STEEPLE_SHAFT, STEEPLE_TOP, CUPOLA, FOUNTAIN, POND }
+                .Concat(MAILBOXES).Concat(FRONT_EDGES).Concat(SHRUBS).Concat(SHEDS).Concat(LILIES);
+
+        /// <summary>
         /// The Thanksgiving feast (Tools~/thanksgiving), set on every house's dining table once the
         /// turkey mission's done (the `feast` unlock): the roast turkey on its platter first, then the bowls and the pie.
         /// </summary>
@@ -308,7 +343,7 @@ namespace Porchlight.Explore
         /// <summary>Every static model the town loads.</summary>
         public static IEnumerable<string> Statics =>
             new[] { HOUSES, SHOPS, TOWERS, INDUSTRIAL, CARS, TREES, FALL_TREES, PINES, PALMS, BUSHES, FLOWERS, CROPS, ROCKS, BOULDERS,
-                WILDS, TENTS, CAMPFIRES, GARDEN_EXTRAS, STATUES, PARASOLS, PROPS, BINS, new[] { FROZEN_TURKEY }, FEAST, CHRISTMAS, new[] { TRAFFIC_SIGNAL, STOP_SIGN, STREET_LIGHT }, PARK_KIT, FURNISHINGS }.SelectMany(x => x).Distinct();
+                WILDS, TENTS, CAMPFIRES, GARDEN_EXTRAS, STATUES, PARASOLS, PROPS, BINS, new[] { FROZEN_TURKEY }, FEAST, CHRISTMAS, new[] { TRAFFIC_SIGNAL, STOP_SIGN, STREET_LIGHT }, PARK_KIT, DRESSING, FURNISHINGS }.SelectMany(x => x).Distinct();
 
         /// <summary>Which model families suit each kind of building ("office" is a style, not a blueprint kind).</summary>
         public static string[] KindModels(HouseStyle style) => style switch
