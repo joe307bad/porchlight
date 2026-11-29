@@ -116,10 +116,11 @@ namespace Porchlight.UI
         /// </summary>
         static readonly (string what, string[] pad, string[] keys)[] CONTROLS =
         {
-            ("Walk, steer", new[] { "LS" }, new[] { "W", "A", "S", "D" }),
+            ("Walk (push further to run), steer", new[] { "LS" }, new[] { "W", "A", "S", "D" }),
             ("Jump", new[] { "A" }, new[] { "Space" }),
-            ("Sprint, boost", new[] { "RT" }, new[] { "Shift" }),
+            ("Sprint (or click the stick)", new[] { "RT", "LS" }, new[] { "Shift" }),
             ("Drive, brake", new[] { "RT", "LT" }, new[] { "W", "S" }),
+            ("Boost", new[] { "A" }, new[] { "Shift" }),
             ("Get in or out", new[] { "B" }, new[] { "G" }),
             ("Day or night", new[] { "Y" }, new[] { "N" }),
             ("Turn the camera", new[] { "RS", "DL", "DR" }, new[] { "Q", "E" }),

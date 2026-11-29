@@ -1,5 +1,6 @@
 // Driving: the player can get into any car, boat or plane and drive it. Arcade
-// handling: steering bites harder the faster a car goes, it coasts to a stop
+// handling: one steering model for everyone (a wheel that eases to where it's
+// steered, and a turn that widens with speed: CarTurn), it coasts to a stop
 // when you let go, and stops dead against buildings, sheds, water and the
 // map's edge. Boats keep to the water and turn on their rudder at any speed.
 // Planes taxi like a car, lift off past their take-off speed with the throttle
@@ -32,38 +33,32 @@ namespace Porchlight.Explore
         /// <summary>Back pressed while going forward: hard, so a car at full boost (17.7) stops in about a second.</summary>
         public const double BRAKE = 16;
         const double DRAG = 1.4;
-        const double STEER_RATE = 2.7;
-        const double FULL_STEER_SPEED = 1.0;
-        /// <summary>How fast the wheel turns to where it's steered (full lock per second), so a key tap doesn't snap the car round.</summary>
-        const double WHEEL_RATE = 8;
-        const double WHEEL_RETURN = 9;
-        // Your own steering (Drive's `gentle`), by how fast you go: up at speed it's calm (a tap a nudge, a
-        // straight line easy to hold); slowing down it's quick (the wheel straight round, the car turning harder).
-        /// <summary>Calm from nothing at this speed (times top speed, unboosted) to all of it at the second.</summary>
-        const double CALM_FROM = 0.5, CALM_FULL = 1.0;
-        /// <summary>How fast your wheel turns to where it's steered (full lock per second), quick and calm.</summary>
-        const double QUICK_WHEEL_RATE = 6, CALM_WHEEL_RATE = 3.2;
-        /// <summary>How fast it comes back when you let go, or steer the other way (it passes through straight first).</summary>
-        const double QUICK_WHEEL_RETURN = 10, CALM_WHEEL_RETURN = 7;
-        /// <summary>Calm: how much of the turn a wheel just off straight gives (the rest comes in as it nears full lock).</summary>
-        const double CALM_CENTRE = 0.35;
-        /// <summary>Quick: the car turns this much harder than the autopilot's does.</summary>
-        const double QUICK_TURN = 1.4;
-        /// <summary>Past top speed (on boost), the turn eases off by this much per top speed over (at full boost, to about half).</summary>
-        const double GENTLE_FAST = 0.35;
         /// <summary>
-        /// Calm, let go of the wheel with the car this near a street's way (radians off the map's grid, which a
-        /// town's streets run along) and it settles onto it, this fast (per second, all calm): a straight line
-        /// holds itself. Under a quarter calm, none.
+        /// Steering, the same for everyone at the wheel (you, the autopilot, a chaser). The wheel turns to where
+        /// it's steered at WHEEL_RATE (full lock per second) and comes back, or crosses to the other side, at the
+        /// quicker WHEEL_RETURN, so a key tap is a nudge and letting go straightens up at once.
         /// </summary>
-        const double ALIGN_WITHIN = 8 * Math.PI / 180, ALIGN_RATE = 4, ALIGN_FROM = 0.25;
+        const double WHEEL_RATE = 5, WHEEL_RETURN = 10;
+        /// <summary>How much of the turn a wheel just off straight gives (the rest comes in towards full lock): fine control for a stick or a tap, full lock unchanged.</summary>
+        const double CENTRE = 0.4;
+        /// <summary>
+        /// A car's turn at full lock (radians a second): MAX_TURN slowed down, TURN_AT_TOP at top speed, and
+        /// falling with the square root of speed past that (about 1.4 at full boost), so the faster it goes the
+        /// wider it turns and a straight line at speed holds itself. Under FULL_STEER_SPEED it turns less (a car
+        /// doesn't spin on the spot).
+        /// </summary>
+        const double MAX_TURN = 3.6, TURN_AT_TOP = 2.6, FULL_STEER_SPEED = 1.0;
 
-        /// <summary>How calm your steering is at this speed: 0 quick (slow), 1 calm (at speed), smoothly between.</summary>
-        public static double Calm(double speed)
+        /// <summary>How hard a car turns at full lock at this speed (radians a second, whichever way it rolls).</summary>
+        public static double CarTurn(double speed)
         {
-            double t = Math.Max(0, Math.Min(1, (Math.Abs(speed) / TOP_SPEED - CALM_FROM) / (CALM_FULL - CALM_FROM)));
-            return t * t * (3 - 2 * t);
+            double v = Math.Abs(speed);
+            if (v < 1e-9) return 0;
+            return Math.Min(MAX_TURN, TURN_AT_TOP * Math.Sqrt(TOP_SPEED / v)) * Math.Min(1, v / FULL_STEER_SPEED);
         }
+
+        /// <summary>The wheel's turn for a steering input -1..1 (the centre curve), before the speed's.</summary>
+        public static double Shape(double wheel) => wheel * (CENTRE + (1 - CENTRE) * Math.Abs(wheel));
         public const double CAR_HALF_LENGTH = 0.5;
         public const double CAR_HALF_WIDTH = 0.22;
 
@@ -151,26 +146,17 @@ namespace Porchlight.Explore
         public double TopSpeed => kind == VehicleKind.Boat ? BOAT_TOP : kind == VehicleKind.Plane ? PLANE_TOP : TOP_SPEED;
 
         /// <summary>
-        /// One step of driving: throttle +1 / -1 / 0, steer -1 (left) to +1 (right).
+        /// One step of driving: throttle -1..1 (forward, or back: brake then reverse), steer -1 (left) to +1 (right).
         /// `open`: where it may be on the ground (or water, for a boat). `floor`: for a
         /// plane in the air, how low it may fly over a point (Infinity off the map).
-        /// `gentle`: your own steering (not the autopilot's or a chaser's), by speed (Calm): at speed the
-        /// wheel turns slower and gives less just off straight, turns ease off on boost, and a car let go
-        /// of near a street's way settles onto it; slowing down, the wheel is quick and the car turns harder.
         /// </summary>
-        public void Drive(double throttle, double steer, double dt, Func<double, double, bool> open, bool boost = false, Func<double, double, double> floor = null, bool gentle = false)
+        public void Drive(double throttle, double steer, double dt, Func<double, double, bool> open, bool boost = false, Func<double, double, double> floor = null)
         {
-            double held = steer;
+            steer = Math.Max(-1, Math.Min(1, steer));
             bool back = Math.Abs(steer) < Math.Abs(wheel) || steer * wheel < 0;
-            double calm = gentle ? Calm(speed) : 0;
-            double rate = gentle
-                ? (back ? QUICK_WHEEL_RETURN + (CALM_WHEEL_RETURN - QUICK_WHEEL_RETURN) * calm : QUICK_WHEEL_RATE + (CALM_WHEEL_RATE - QUICK_WHEEL_RATE) * calm)
-                : back ? WHEEL_RETURN : WHEEL_RATE;
-            // The other way: back to straight first (at the return rate), then on round.
-            double to = gentle && steer * wheel < 0 ? 0 : steer;
-            wheel += Math.Max(-rate * dt, Math.Min(rate * dt, to - wheel));
-            double centre = 1 + (CALM_CENTRE - 1) * calm;
-            steer = gentle ? wheel * (centre + (1 - centre) * Math.Abs(wheel)) : wheel;
+            double rate = (back ? WHEEL_RETURN : WHEEL_RATE) * dt;
+            wheel += Math.Max(-rate, Math.Min(rate, steer - wheel));
+            steer = Shape(wheel);
             if (kind == VehicleKind.Plane && Airborne)
             {
                 Fly(throttle, steer, dt, open, floor, boost);
@@ -190,21 +176,12 @@ namespace Porchlight.Explore
             else speed -= Numbers.Sign(speed) * Math.Min(Math.Abs(speed), drag * dt);
             speed = Math.Max(boat ? -BOAT_REVERSE : -REVERSE_SPEED, speed);
             double turn;
-            if (boat) turn = BOAT_STEER * Math.Min(1, Math.Abs(speed) / BOAT_STEERAGE) * Numbers.Sign(speed);
-            else
-            {
-                double bite = Math.Min(1, Math.Abs(speed) / FULL_STEER_SPEED) * Numbers.Sign(speed);
-                // A plane rolling fast keeps straight: it turns as hard as it does at taxiing speed.
-                turn = plane ? PLANE_TAXI_STEER * bite * Math.Min(1, FULL_STEER_SPEED * 1.5 / Math.Max(1e-6, Math.Abs(speed))) : STEER_RATE * bite;
-                if (gentle && !plane) turn *= (QUICK_TURN + (1 - QUICK_TURN) * calm) / (1 + GENTLE_FAST * Math.Max(0, Math.Abs(speed) / TOP_SPEED - 1));
-            }
-            double h = heading + steer * turn * dt;
-            // Let go near a street's way: onto it.
-            if (gentle && kind == VehicleKind.Car && calm >= ALIGN_FROM && Math.Abs(held) < 0.08 && Math.Abs(wheel) < 0.05)
-            {
-                double quarter = Math.PI / 2, off = h - Math.Round(h / quarter) * quarter;
-                if (Math.Abs(off) < ALIGN_WITHIN) h -= off * Math.Min(1, ALIGN_RATE * calm * dt);
-            }
+            if (boat) turn = BOAT_STEER * Math.Min(1, Math.Abs(speed) / BOAT_STEERAGE);
+            // A plane rolling fast keeps straight: it turns as hard as it does at taxiing speed.
+            else if (plane) turn = PLANE_TAXI_STEER * Math.Min(1, Math.Abs(speed) / FULL_STEER_SPEED) * Math.Min(1, FULL_STEER_SPEED * 1.5 / Math.Max(1e-6, Math.Abs(speed)));
+            else turn = CarTurn(speed);
+            // Reversing, the back swings the way you steer (the nose the other).
+            double h = heading + steer * turn * Numbers.Sign(speed) * dt;
             double step = speed * dt;
             double nx = x + Math.Cos(h) * step;
             double ny = y + Math.Sin(h) * step;

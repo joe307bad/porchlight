@@ -69,7 +69,8 @@ namespace Porchlight.Explore
         const double JUMP_BUFFER = 0.15;
 
         SidewalkWalk auto;
-        public bool sprinting;
+        /// <summary>How much of a sprint you're asking for (0 none, 1 all of it): Shift, RT however far, or a click of the left stick.</summary>
+        public double sprintLevel;
         public bool jumpHeld;
         /// <summary>How fast they walk and run, against a person's usual (a mission can slow you down).</summary>
         public double pace = 1;
@@ -135,7 +136,7 @@ namespace Porchlight.Explore
             else if (d.x * road.x + d.y * road.y > 0.5) auto.CrossStreet();
         }
 
-        /// <summary>Walk in a world direction (or stand still), only onto open tiles and clear of solids, sliding along them.</summary>
+        /// <summary>Walk in a world direction (its length the share of a run: or stand still), only onto open tiles and clear of solids, sliding along them.</summary>
         public void Update(Vec2? dir, double dt, TownModel model, byte[] open, Solids solids = null, Func<double, double, bool> paved = null)
         {
             buffered = Math.Max(0, buffered - dt);
@@ -163,9 +164,16 @@ namespace Porchlight.Explore
                 y = next.y;
                 return;
             }
-            double top = PLAYER_SPEED * pace * (sprinting ? sprint : 1);
-            double tx = dir != null ? dir.Value.x * top : 0;
-            double ty = dir != null ? dir.Value.y * top : 0;
+            // `dir`'s length is the share of a run asked for (Controls.WalkShare); a sprint takes any push up to a full one.
+            double tx = 0, ty = 0;
+            double push = dir != null ? Numbers.Hypot(dir.Value.x, dir.Value.y) : 0;
+            if (push > 1e-9)
+            {
+                double level = Math.Max(0, Math.Min(1, sprintLevel));
+                double k = PLAYER_SPEED * pace * (push + (sprint - push) * level) / push;
+                tx = dir.Value.x * k;
+                ty = dir.Value.y * k;
+            }
             bool air = lift > 0;
             bool slowing = tx * vx + ty * vy < vx * vx + vy * vy;
             double rate = (air ? AIR_ACCEL : slowing ? BRAKE : ACCEL) * dt;
