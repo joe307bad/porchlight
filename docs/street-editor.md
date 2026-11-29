@@ -892,12 +892,32 @@ contract between the parts is [street-editor-api.md](street-editor-api.md).
 
 **Generation** (`Gen/Design.cs`, a stage after Buildings)
 - The warrants are scaled down for a game town (`LEFT_AT_SIGNAL` 40 an
-  hour, the cross-product 15,000, `RIGHT_AT` 120, `SLIP_AT` 150). A town
+  hour, the cross-product 15,000, `RIGHT_AT` 120, `SLIP_AT` 60). A town
   of a few thousand rarely reaches real-world numbers. Widening is at 60%
   of a lane's capacity, not 85%.
 - Roundabouts also replace a busy four-way stop between collectors, and,
   outside the old core, a signal quiet enough for one lane round a ring.
-  They never take anything but houses (at most two, unless an editor asks).
+  They never take anything but houses (at most six, unless an editor asks).
+- **Road sizes** (from the `roads-and-crowds` branch): a lane is 3.3 m
+  (`LANE` 0.825 tiles), a street 6 m kerb to kerb (`streetWidth` 1.5), a
+  main road 10 m (`mainRoadWidth` 2.5): a lane each way and room down the
+  middle for a left pocket. Side streets are 10 tiles apart, not 9, so the
+  lots keep their depth. A left pocket is a lane of its own down the
+  middle. The through lanes move out for it, and a street too narrow for
+  one is widened where nothing stands in the way, or gets no pocket.
+- **Roundabouts** are 24 m across among streets and 32 m with a main road
+  in them (`MINI_RADIUS` 2.5, `ROUNDABOUT_RADIUS` 3.5, plus the ring's
+  0.55 of asphalt outside its middle). The kerbs follow the ring, so the
+  sidewalk goes round outside it, and the walkers' sidewalks run round
+  each corner from one street to the next.
+- **Slip roads** are channelized right turns, for a right of 60 an hour or
+  more off an arterial at a signal, onto a collector or better, round a
+  corner up to about 105°. The slip leaves its road by a right pocket a
+  few metres before the junction, curves round a raised island on the
+  corner, and joins the next road's kerb lane past the junction. It may
+  take up to three houses off the corner. The roads must be long enough
+  for the pocket's fan. In a town of short blocks that is the usual reason
+  there isn't one.
 - The roads in from the gates are divided, two lanes each way, to their
   first junction, but only in a big town (radius 100 tiles or more) and
   only where they stay out of the middle. Lots keep back from those roads
@@ -924,9 +944,14 @@ contract between the parts is [street-editor-api.md](street-editor-api.md).
   third stage. The way opposite the left pocket is held for the first
   7 s of its green (`LEAD_MS`), so the lefts go first. The lamps and the
   wire still have two stages; the hold isn't shown on the lights.
-- **Slip roads:** the right turn is free of the signal and gives way to
-  what it joins. Cars take the corner's own curve, not the slip's drawn
-  line.
+- **Slip roads:** the slip's right pocket ends where the slip leaves the
+  road, and its turn follows the slip's drawn curve to the next road's
+  kerb lane. That lane starts where the slip joins, so every turn into
+  the road ends there. The turn is free of the signal and gives way to
+  what it joins.
+- **Corners:** a lane stops at the kerb of the widest road crossing it
+  (`Trim`), not 0.9 tiles from the junction's middle. A queue waits at
+  its stop line, and a turn's curve is as wide as the corner.
 
 **Drawing:** the game draws each road at its designed width. It also
 draws medians, the dashed line between lanes, each pocket's edge and

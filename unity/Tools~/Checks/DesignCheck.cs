@@ -5,7 +5,8 @@
 // How long each stage takes (the street editor re-plans from the roads on), and what the design gave each town:
 // roads with two lanes each way, divided roads, relief routes, roundabouts, pockets, protected lefts, slip roads,
 // signals, the busiest road's v/c and the notes. Fails a town whose design breaks its own rules (DesignStage.Check),
-// or that comes out differently from the same key twice.
+// or that comes out differently from the same key twice, or whose slip roads aren't all driven, or where a sidewalk
+// reaches in over a roundabout's ring or a slip road.
 
 using System;
 using System.Collections.Generic;
@@ -64,6 +65,24 @@ static class DesignCheck
             foreach (var problem in Lanes(net)) { bad++; Console.WriteLine($"FAIL {town}: {problem}"); }
             int pockets = net.lanes.Count(l => l.pocket), inner = net.lanes.Count(l => l.slot > 0), rings = net.junctions.Values.Count(j => j.roundabout);
             int held = net.movements.Count(m => m.held), slipping = net.movements.Count(m => m.slip);
+            // Every slip road designed is driven (its pocket and its turn round the curve), and every ring and slip is
+            // carriageway as the kerbs have it, with no sidewalk reaching in over it.
+            int designedSlips = d.nodes.Sum(n => n.slips.Count);
+            if (slipping != designedSlips) { bad++; Console.WriteLine($"FAIL {town}: {designedSlips} slip roads designed, {slipping} driven"); }
+            var layout = Porchlight.Explore.Layout.Build(model);
+            var kerbs = layout.kerbs;
+            foreach (var n in d.nodes)
+            {
+                var at = model.roads.nodes[n.node].at;
+                if (n.form == JunctionForm.Roundabout)
+                    for (int k = 0; k < 64; k++)
+                    {
+                        double a = k * Math.PI / 32, r = n.radius + Porchlight.Explore.Markings.RING_OUT - 0.05;
+                        if (kerbs.Edge(at.x + Math.Cos(a) * r, at.y + Math.Sin(a) * r) >= 0) { bad++; Console.WriteLine($"FAIL {town}: the sidewalk reaches over the ring at ({at.x:0.0}, {at.y:0.0})"); break; }
+                    }
+                foreach (var sl in n.slips)
+                    if (sl.points.Any(q => kerbs.Edge(q.x, q.y) >= 0)) { bad++; Console.WriteLine($"FAIL {town}: a slip road at ({at.x:0.0}, {at.y:0.0}) runs over a sidewalk"); }
+            }
             Console.WriteLine($"    road net: {net.lanes.Count} lanes ({inner} inner, {pockets} pockets), {rings} roundabouts, {held} turns held for a protected left, {slipping} slip turns");
         }
         Console.WriteLine("stage ms (all towns): " + string.Join(", ", stageMs.Select(kv => $"{kv.Key} {kv.Value:0}")));

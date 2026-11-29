@@ -177,7 +177,11 @@ namespace Porchlight.Life
         /// <summary>Car slots for a town of this many people: enough for its busiest hour, with room to spare.</summary>
         public static int CarSlotsFor(int population) => Math.Max(12, Math.Min(900, (int)Math.Ceiling(population * 0.05)));
 
-        public static int PersonSlotsFor(int population) => Math.Max(16, Math.Min(1200, (int)Math.Ceiling(population * 0.06)));
+        /// <summary>
+        /// Walkers drawn at once, at most: 7% of the town (a busy town's peak is about 6% out walking at once on
+        /// 6 m streets with 3.3 m lanes, whose walks are a little longer than they were on narrower ones).
+        /// </summary>
+        public static int PersonSlotsFor(int population) => Math.Max(16, Math.Min(1200, (int)Math.Ceiling(population * 0.07)));
 
         // --- Time ------------------------------------------------------------------------------
 

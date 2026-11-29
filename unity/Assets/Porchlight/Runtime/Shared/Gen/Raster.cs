@@ -272,7 +272,7 @@ namespace Porchlight.Gen
                     if (nd.form == JunctionForm.Roundabout && nd.node < model.roads.nodes.Count)
                     {
                         var c = model.roads.nodes[nd.node].at;
-                        double r = nd.radius + 0.9;
+                        double r = nd.radius + Explore.Markings.RING_OUT + 0.5;
                         int edgeOf = -1;
                         foreach (var e in model.roads.edges) if (e.from == nd.node || e.to == nd.node) { edgeOf = e.id; if (e.kind == RoadKind.Main) break; }
                         for (int y = (int)Math.Max(0, Math.Floor(c.y - r)); y <= (int)Math.Min(h - 1, Math.Ceiling(c.y + r)); y++)
@@ -295,7 +295,7 @@ namespace Porchlight.Gen
                             for (int y = (int)Math.Max(0, Math.Floor(Math.Min(a.y, b.y) - 1)); y <= (int)Math.Min(h - 1, Math.Ceiling(Math.Max(a.y, b.y) + 1)); y++)
                                 for (int x = (int)Math.Max(0, Math.Floor(Math.Min(a.x, b.x) - 1)); x <= (int)Math.Min(w - 1, Math.Ceiling(Math.Max(a.x, b.x) + 1)); x++)
                                 {
-                                    if (Geo.DistToSegment(new Vec2(x + 0.5, y + 0.5), a, b) >= 0.9) continue;
+                                    if (Geo.DistToSegment(new Vec2(x + 0.5, y + 0.5), a, b) >= DesignStage.SLIP_WIDTH / 2 + 0.5) continue;
                                     int i = Grid.Index(x, y, w);
                                     if (kind[i] != ROAD_NONE) continue;
                                     kind[i] = ROAD_STREET;

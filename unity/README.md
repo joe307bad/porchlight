@@ -69,6 +69,9 @@ This starts Keycloak, the database and the server. It builds the game if there's
 dotnet run --project "unity/Tools~/Checks" -- towns 60     # towns grow with every invariant checked, and repeat exactly
 dotnet run --project "unity/Tools~/Checks" -- plan         # towns planned like real ones: road hierarchy, ring road, eras, transect, neighbourhoods, second centre (docs/city-research.md §1)
 dotnet run --project "unity/Tools~/Checks" -- zoning       # every building zoned, towns balanced; shops, services, parks and industry where real towns put them (docs/town-shops.md)
+dotnet run --project "unity/Tools~/Checks" -- bridges      # every bridge's walls and parapets stop short of the streets it meets at the water's edge or crosses on its deck
+dotnet run --project "unity/Tools~/Checks" -c Release -- design server/towns          # the junction design: lanes, pockets, roundabouts, slip roads; each slip road driven, no sidewalk over a ring or slip
+dotnet run --project "unity/Tools~/Checks" -c Release -- junctions server/towns/porchlight.json /tmp/j rings   # PNGs of the designed junctions from above (rings, slips, pockets or all; ZOOM=1 closer)
 dotnet run --project "unity/Tools~/Checks" -c Release -- traffic-day server/towns 2   # a whole day of each town's life: nobody stuck, the same twice
 dotnet run --project "unity/Tools~/Checks" -c Release -- life server/towns            # the town's life rule by rule (docs/town-life.md §12)
 dotnet run --project "unity/Tools~/Checks" -c Release -- calendar server/towns        # weekends, holidays, 180 school days, the school run, market day (docs/town-calendar.md)

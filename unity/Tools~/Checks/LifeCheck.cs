@@ -535,7 +535,8 @@ static class LifeCheck
                     if (o["dest"] is double[] d && path.Count < 400)
                     {
                         double end = Numbers.Hypot(path[^1][0] - d[0], path[^1][1] - d[1]);
-                        if (end > 1.5) return $"car {c.id} (service {c.service}, bus {c.bus}, van {c.van}, siren {c.siren}, pulled {c.pulledOver}, {c.state}, dest {c.dest}, route end {c.route[^1]} at {c.goal:0.0}): its way ends {end:0.00} tiles from where it's going";
+                        // Out by a gate it ends in its own lane, a divided road's half width from the gate's middle line.
+                        if (end > (c.dest.border ? 2.2 : 1.5)) return $"car {c.id} (service {c.service}, bus {c.bus}, van {c.van}, siren {c.siren}, pulled {c.pulledOver}, {c.state}, dest {c.dest}, route end {c.route[^1]} at {c.goal:0.0}): its way ends {end:0.00} tiles from where it's going";
                     }
                 }
                 if (c.slot >= 0 && life.carSlots[c.slot].shown && life.CarInSlot(c.slot) != c.id) return $"car {c.id}: slot {c.slot} leads to {life.CarInSlot(c.slot)}";

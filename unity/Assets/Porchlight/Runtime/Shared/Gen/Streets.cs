@@ -334,6 +334,13 @@ namespace Porchlight.Gen
                     any = true;
                 }
                 if (any) roads = KeepConnected(RoadGraphOps.Compact(g), model.center, Regions.Count(model) > 0);
+                // And merging the junctions it left can leave two streets between the same two: the shorter kept.
+                g = RoadGraphOps.BuilderFrom(roads);
+                if (RoadGraphOps.DropDoubles(g))
+                {
+                    RoadGraphOps.MergePassThrough(g, keepAgain);
+                    roads = KeepConnected(RoadGraphOps.Compact(g), model.center, Regions.Count(model) > 0);
+                }
             }
             if (skeleton != null && skeleton.removed.Count > 0) roads = DropRemoved(roads, skeleton, model);
             Classify(roads, model, collectors);

@@ -438,7 +438,9 @@ static class CountyCheck
             var homes = Homes.All(Streets(map, start).model);
             if (homes.Count == 0) return ($"{start.name} has no houses", 0, 1);
             var h = homes[homes.Count / 3];
-            pos = start.ToWorld(new Vec2(h.tiles[0].x + 0.5, h.tiles[0].y + 0.5));
+            // From its front door, as you'd set off (a corner house's first tile may be out the back, past its shed).
+            var front = Streets(map, start).layout.houses.FirstOrDefault(lh => lh.buildingId == h.id);
+            pos = start.ToWorld(front != null ? FrontDoor(front) : new Vec2(h.tiles[0].x + 0.5, h.tiles[0].y + 0.5));
         }
         double travelled = 0;
         int count = 1;

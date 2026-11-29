@@ -60,6 +60,20 @@ namespace Porchlight.Explore
             }
             double bulb = Gen.Raster.BulbRadius(model.@params) + Layout.PARKING;
             foreach (var b in layout.bulbs) k.Add(b.at, b.at, bulb);
+            // The junction design's: a roundabout's ring of asphalt (the sidewalk goes round outside it, rather than
+            // its streets' corners reaching in to the island), and a slip road's lane round its corner.
+            var design = Markings.DesignOf(model, layout);
+            if (design != null)
+                foreach (var nd in design.nodes)
+                {
+                    if (nd.form == JunctionForm.Roundabout && nd.radius > 0)
+                    {
+                        var at = model.roads.nodes[nd.node].at;
+                        k.Add(at, at, nd.radius + Markings.RING_OUT);
+                    }
+                    foreach (var sl in nd.slips)
+                        for (int i = 1; i < sl.points.Count; i++) k.Add(sl.points[i - 1], sl.points[i], Gen.DesignStage.SLIP_WIDTH / 2);
+                }
             return k;
         }
 

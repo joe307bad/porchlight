@@ -27,6 +27,8 @@
 //   dotnet run --project "unity/Tools~/Checks" -- company [dir]     # townsfolk stopped and led about by a player: held where they're said to be, then back to their day (CompanyCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- parks [dir]       # the parks' benches, tables, bins and playgrounds inside their parks, clear of roads, sidewalks, buildings, trees and each other (ParksCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- parking [dir]     # every car parked at the kerb stands on a straight, clear of junctions' corners and cul-de-sacs' bulbs (ParkingCheck.cs)
+//   dotnet run --project "unity/Tools~/Checks" -- bridges [dir] [count] # the bridges' walls and parapets stop short of every street they meet (BridgeCheck.cs)
+//   dotnet run --project "unity/Tools~/Checks" -- junctions <town.json | key> <out dir> [rings|slips|pockets|all] [most]   # pictures of the designed junctions from above (JunctionPicture.cs)
 
 using System;
 using Porchlight.County;
@@ -85,12 +87,14 @@ static class Program
         if (args.Length > 0 && args[0] == "steering") return SteeringCheck.Run();
         if (args.Length > 0 && args[0] == "sleigh") return SleighCheck.Run();
         if (args.Length > 0 && args[0] == "streets") return StreetsReport.Run(args.Length > 1 ? args[1] : null);
+        if (args.Length > 2 && args[0] == "junctions") return JunctionPicture.Run(args[1], args[2], args.Length > 3 ? args[3] : "all", args.Length > 4 ? int.Parse(args[4]) : 12);
         if (args.Length > 0 && args[0] == "design") return DesignCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "regions") return RegionCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 2 && args[0] == "life-debug") return LifeDebug.Run(args[1], double.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture));
         if (args.Length > 0 && args[0] == "life") return LifeCheck.Run(args.Length > 1 ? args[1] : "server/towns", args.Length > 2 ? args[2] : null);
         if (args.Length > 0 && args[0] == "traffic-day") return TrafficDay.Run(args.Length > 1 ? args[1] : "server/towns", args.Length > 2 ? int.Parse(args[2]) : 2);
         if (args.Length > 0 && args[0] == "arrival") return ArrivalCheck.Run(args.Length > 1 ? args[1] : "server/towns");
+        if (args.Length > 0 && args[0] == "bridges") return BridgeCheck.Run(args.Length > 1 ? args[1] : "server/towns", args.Length > 2 ? int.Parse(args[2]) : 24);
         if (args.Length > 0 && args[0] == "marks") return MarksCheck.Run(args.Length > 1 ? args[1] : "server/towns", args.Length > 2 ? int.Parse(args[2]) : 20);
         if (args.Length > 0 && args[0] == "towns") return Towns(args.Length > 1 ? int.Parse(args[1]) : 50);
         Console.Error.WriteLine("usage: towns [count] | hitches [limit ms] | ride | ways | kerbs [towns dir] | fences [towns dir] [generated count] | crowd [towns dir] | where | fingerprint [towns] | course [picture dir] | chase [count] | net '<json from Tools~/net/server.ts>' | mission <compiled mission json> | sleigh");
@@ -352,6 +356,12 @@ static class Program
                 {
                     failed++;
                     Console.WriteLine($"FAIL {seed}: traffic: {turning}");
+                }
+                string bridged = BridgeCheck.Clear(layout);
+                if (bridged != null)
+                {
+                    failed++;
+                    Console.WriteLine($"FAIL {seed}: {bridged}");
                 }
                 string shared = i % 4 == 0 ? Shared(a, layout) : null;
                 if (shared != null)

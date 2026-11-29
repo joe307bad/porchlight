@@ -775,18 +775,22 @@ namespace Porchlight.Rendering
                 }
                 // The junction design's: a roundabout's ring, a slip road round a corner.
                 foreach (var (at, radius) in rings) b.Disc(at, radius + 0.55 + extra / 2, y, color, 48);
-                foreach (var slip in slips) b.Ribbon(slip, 0.85 + extra, y, color);
+                // A slip road has no parking lane: the same width in both layers, its kerbs the ground's (Kerbs.Of).
+                foreach (var slip in slips) b.Ribbon(slip, Gen.DesignStage.SLIP_WIDTH, y, color);
             }
             yield return "roads";
             foreach (var br in layout.bridges)
             {
                 // A street's bridge carries its road at the road's height, its sidewalks a kerb up on its deck (drawn with the ground).
                 double deck = br.kind == RoadKind.Path ? 0.01 : ROAD_Y + 0.01;
-                double half = br.width / 2 + Layout.PARKING + Layout.SIDEWALK + 0.25;
+                // Its sides stop short of any other street, one meeting it at the water's edge or crossing it on the deck.
+                double half = Layout.BridgeHalf(br);
                 b.Ribbon(br.points, half * 2, deck, C.stone);
-                b.Wall(br.points, half, BED_Y, deck, C.stoneShade);
-                b.Wall(br.points, -half, BED_Y, deck, C.stoneShade);
-                foreach (int side in new[] { 1, -1 }) b.Parapet(br.points, side * (half - 0.07), 0.12, deck, 0.24, C.stone, C.stoneShade);
+                foreach (var (run, side) in Layout.BridgeSides(br, kerbs))
+                {
+                    b.Wall(run, side * half, BED_Y, deck, C.stoneShade);
+                    b.Parapet(run, side * (half - Layout.PARAPET_INSET), Layout.PARAPET, deck, 0.24, C.stone, C.stoneShade);
+                }
             }
             // Out from the middle: the asphalt and a parking lane each side (a shade lighter, edged with a thin
             // line), down in the road a kerb below the sidewalks; the kerbs and sidewalks are the ground's (Kerbs.Cut).
