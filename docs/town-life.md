@@ -673,7 +673,26 @@ Spots are made from the town as drawn:
 
 - **Kerb spots** sit on each side of each street: the first 2.5 tiles in,
   then every 2.6 tiles. The street's scenery cars (the parked cars drawn
-  with the town) take their spots for good.
+  with the town) take their spots for good. A slot is only a spot where a
+  car could really park (`KerbRule` in `Explore/Layout.cs`, which the
+  scenery cars obey too):
+  - **Clear of junctions.** The car's middle keeps back from every other
+    road's line by that road's half-width, its parking lane and sidewalk,
+    a crosswalk's width more (0.8 tiles) and half a car (0.6). So no car
+    stands round a corner's curve or across a side street's mouth,
+    however wide the crossing road or slanted the junction. (A fixed
+    distance from the road's end can't promise that: a four-lane road's
+    mouth is wider than 2.5 tiles.) A road that only carries this one
+    on, at a node no third road meets, isn't a junction and doesn't count.
+  - **Clear of cul-de-sacs' bulbs**, by the bulb's radius, parking lane,
+    sidewalk and half a car.
+  - **On a straight.** The road's heading, read every quarter tile from a
+    tile behind the car's middle to a tile ahead, never differs by more
+    than about 18° between any two readings: no bends, and no jogs out
+    and back.
+
+  `dotnet run --project "unity/Tools~/Checks" -- parking` checks every kerb
+  spot and street-parked scenery car in the starter towns against this.
 - **Driveways** belong to their house: only its residents park there.
 - **Car-park bays:** each paved tile of a car park behind the high street
   ([town-shops.md](town-shops.md)) is a spot anyone may park in, as at the

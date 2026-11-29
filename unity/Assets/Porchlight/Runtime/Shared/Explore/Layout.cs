@@ -512,11 +512,12 @@ namespace Porchlight.Explore
             }
         }
 
-        /// <summary>Cars along the parking lanes, now and then, kept clear of driveways and bridges.</summary>
+        /// <summary>Cars along the parking lanes, now and then, kept clear of driveways, bridges, bends, corners and bulbs.</summary>
         static List<ParkedCar> ParkCars(TownModel model, List<RoadStroke> roads, byte[] use)
         {
             var cars = new List<ParkedCar>();
             int w = model.width;
+            var kerb = new KerbRule(roads, Raster.Bulbs(model.roads.edges), Raster.BulbRadius(model.@params));
             bool ByDriveway(Vec2 p)
             {
                 for (int dy = -1; dy <= 1; dy++)
@@ -550,7 +551,7 @@ namespace Porchlight.Explore
                     int side = Hash(seed, k++) < 0.5 ? 1 : -1;
                     double off = r.width / 2 + PARKING / 2;
                     var p = new Vec2(a.x + ty * off * side, a.y - tx * off * side);
-                    if (IsWaterTile(model, p) || IsWaterTile(model, a) || ByDriveway(p)) continue;
+                    if (IsWaterTile(model, p) || IsWaterTile(model, a) || ByDriveway(p) || !kerb.Clear(n, s, p)) continue;
                     cars.Add(new ParkedCar { x = p.x, y = p.y, angle = DetMath.Atan2(ty, tx), variant = (int)Math.Floor(Hash(seed, k++) * 1000) });
                 }
             }
@@ -893,6 +894,119 @@ namespace Porchlight.Explore
             var at = new List<double> { 0 };
             for (int k = 1; k < points.Count; k++) at.Add(at[k - 1] + Geo.Dist(points[k], points[k - 1]));
             return at;
+        }
+    }
+
+    /// <summary>
+    /// Where a car may stand parked at the kerb: on a straight, clear of every junction's corner and every
+    /// cul-de-sac's bulb. Layout's parked cars and the town's kerb spots (RoadNet) both ask it, so a car the town
+    /// draws and a car that parks stand only where the other might.
+    /// </summary>
+    public sealed class KerbRule
+    {
+        /// <summary>Half a parked car's length (tiles): its nose and tail are kept clear, not only its middle.</summary>
+        public const double HALF_CAR = 0.6;
+        /// <summary>
+        /// How far a parked car keeps back from another road beyond that road's own parking lane and sidewalk: a
+        /// crosswalk's width, so no car stands in the corner's curve or across where people cross (tiles).
+        /// </summary>
+        public const double CORNER_CLEAR = 0.8;
+        /// <summary>The road may turn no more than this under a parked car (the cosine between its headings anywhere
+        /// from a tile behind the car's middle to a tile ahead: about 18°), or the car's on a bend, its tail or nose
+        /// out in the lane.</summary>
+        const double STRAIGHT_COS = 0.95;
+        /// <summary>How far either side of a car's middle its road's heading is read for a bend (tiles).</summary>
+        const double BEND_REACH = 1;
+        /// <summary>Half the span a road's way is read across there (tiles).</summary>
+        const double WAY_SPAN = 0.3;
+        /// <summary>How far apart along the road its way is read for a bend (tiles).</summary>
+        const double WAY_STEP = 0.25;
+
+        readonly IReadOnlyList<RoadStroke> roads;
+        readonly double[] minX, minY, maxX, maxY, keep;
+        readonly IReadOnlyList<Bulb> bulbs;
+        readonly double bulbKeep;
+        /// <summary>How many roads meet at each node: where only two do, the one's just the other carried on.</summary>
+        readonly Dictionary<int, int> degree = new Dictionary<int, int>();
+
+        /// <param name="bulbs">The cul-de-sacs' bulbs (Raster.Bulbs); none if null.</param>
+        /// <param name="bulbRadius">A bulb's asphalt's radius (Raster.BulbRadius).</param>
+        public KerbRule(IReadOnlyList<RoadStroke> roads, IReadOnlyList<Bulb> bulbs, double bulbRadius)
+        {
+            this.roads = roads;
+            this.bulbs = bulbs ?? new List<Bulb>();
+            bulbKeep = bulbRadius + Layout.PARKING + Layout.SIDEWALK + HALF_CAR;
+            int n = roads.Count;
+            minX = new double[n];
+            minY = new double[n];
+            maxX = new double[n];
+            maxY = new double[n];
+            keep = new double[n];
+            foreach (var r in roads)
+                foreach (int node in new[] { r.from, r.to })
+                    degree[node] = (degree.TryGetValue(node, out int d) ? d : 0) + 1;
+            for (int i = 0; i < n; i++)
+            {
+                var r = roads[i];
+                // A car's middle keeps this far from the road's line: its asphalt, parking lane and sidewalk (a
+                // footpath's just its own width), a crosswalk more, and half the car.
+                keep[i] = r.width / 2 + (r.kind == RoadKind.Path ? 0 : Layout.PARKING + Layout.SIDEWALK) + CORNER_CLEAR + HALF_CAR;
+                minX[i] = minY[i] = double.PositiveInfinity;
+                maxX[i] = maxY[i] = double.NegativeInfinity;
+                foreach (var q in r.points)
+                {
+                    minX[i] = Math.Min(minX[i], q.x - keep[i]);
+                    minY[i] = Math.Min(minY[i], q.y - keep[i]);
+                    maxX[i] = Math.Max(maxX[i], q.x + keep[i]);
+                    maxY[i] = Math.Max(maxY[i], q.y + keep[i]);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether a car may park at `p`, beside road `road` `s` tiles along it: the road straight under it, and
+        /// the car clear of every other road (the junctions it's near, at either end or crossing) and every bulb.
+        /// </summary>
+        public bool Clear(int road, double s, Vec2 p)
+        {
+            // The road's way all along the car and a little either side, every pair of them close: a bend, or a
+            // jog out and back (the same way either end, swerving between), both fail.
+            var pts = roads[road].points;
+            int n = (int)Math.Round(2 * BEND_REACH / WAY_STEP);
+            var ways = new (double x, double y)[n + 1];
+            for (int k = 0; k <= n; k++)
+            {
+                ways[k] = Way(pts, s - BEND_REACH + k * WAY_STEP);
+                for (int j = 0; j < k; j++)
+                    if (ways[j].x * ways[k].x + ways[j].y * ways[k].y < STRAIGHT_COS) return false;
+            }
+            for (int i = 0; i < roads.Count; i++)
+            {
+                if (i == road || Carries(road, i) || p.x < minX[i] || p.x > maxX[i] || p.y < minY[i] || p.y > maxY[i]) continue;
+                if (Geo.DistToPolyline(p, roads[i].points) < keep[i]) return false;
+            }
+            foreach (var b in bulbs)
+                if (Geo.Dist(p, b.at) < bulbKeep) return false;
+            return true;
+        }
+
+        /// <summary>The road's way (a unit vector) `s` tiles along it, read across a short span; (1, 0) at none.</summary>
+        static (double x, double y) Way(IReadOnlyList<Vec2> pts, double s)
+        {
+            var a = Geo.PolylinePointAt(pts, s - WAY_SPAN);
+            var b = Geo.PolylinePointAt(pts, s + WAY_SPAN);
+            double x = b.x - a.x, y = b.y - a.y, l = Math.Sqrt(x * x + y * y);
+            return l < 1e-9 ? (1, 0) : (x / l, y / l);
+        }
+
+        /// <summary>Whether road `o` is road `r` carried on: they meet at a node no third road does (no junction).</summary>
+        bool Carries(int r, int o)
+        {
+            var a = roads[r];
+            var b = roads[o];
+            foreach (int node in new[] { a.from, a.to })
+                if ((node == b.from || node == b.to) && degree[node] == 2) return true;
+            return false;
         }
     }
 }
