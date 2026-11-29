@@ -1038,6 +1038,7 @@ namespace Porchlight.Life
                     }
                 return false;
             }
+            var kerb = new KerbRule(roads, layout.bulbs, model != null ? Raster.BulbRadius(model.@params) : 0);
             foreach (var lane in lanes)
             {
                 if (!lane.Kerb) continue;
@@ -1051,7 +1052,7 @@ namespace Porchlight.Life
                     if (done < lane.start || done > lane.end) continue;
                     var p = LanePoint(lane.road, lane.dir, done, outward).at;
                     var centre = LanePoint(lane.road, lane.dir, done, -KerbOffset(lane.road)).at;
-                    if (Wet(p) || Wet(centre) || ByDriveway(p)) continue;
+                    if (Wet(p) || Wet(centre) || ByDriveway(p) || !kerb.Clear(lane.road, s, p)) continue;
                     var spot = new ParkingSpot { id = spots.Count, kind = SpotKind.Kerb, lane = lane.id, s = done, at = p, scenery = Occupied(p) };
                     spots.Add(spot);
                 }
