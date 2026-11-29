@@ -1,10 +1,11 @@
 // Crowds at the kerb (Shared/Life/Walkways.cs CrowdSpot, Life/Walking.cs): whoever
-// comes takes the frontmost spot free, and keeps it; and in each starter town, at
+// comes takes the frontmost spot free, and keeps it (the busy corner's own check is
+// CornerCheck: coming up to a crowd, waiting in it, and going over); and in each starter town, at
 // every crossing at a junction, the first twenty to wait each get
 // a spot of their own, at least half a metre from every other, on the sidewalk and
 // off every carriageway; and at the morning rush, those waiting at a corner stand
 // in their spots, none on another, the same spot from one look to the next, and
-// facing the way over.
+// (once there a while) facing the way over.
 //
 //   dotnet run --project "unity/Tools~/Checks" -c Release -- crowd [server/towns]
 
@@ -70,9 +71,9 @@ static class CrowdCheck
             foreach (int end in ends)
             {
                 var path = walks.paths[end >> 1];
-                // Rows of five a pair of steps: as many as the sidewalk has room for.
-                int rows = path.Length < 0.04 ? 0 : (int)Math.Floor((path.Length - 0.04) / Walkways.CROWD_STEP) + 1;
-                int room = rows / 2 * 5 + rows % 2 * 3;
+                // Three a pair of rows (two, then one in the gap behind): as many as the sidewalk has room for.
+                int rows = path.Length < Walkways.CROWD_FRONT ? 0 : (int)Math.Floor((path.Length - Walkways.CROWD_FRONT) / Walkways.CROWD_STEP) + 1;
+                int room = rows / 2 * 3 + rows % 2 * 2;
                 if (room < N)
                 {
                     tooShort++;
@@ -115,11 +116,12 @@ static class CrowdCheck
                     var crowd = life.CrowdAt(piece.from);
                     if (crowd == null || p.crowdSpot >= crowd.Count || crowd[p.crowdSpot] != p.id) books++;
                     var (at, along) = life.PersonPoint(p);
-                    var cross = Walkways.PointOn(piece, 0).along;
-                    if (Math.Abs(along.x - cross.x) > 1e-9 || Math.Abs(along.y - cross.y) > 1e-9) facing++;
                     var spot = life.walkways.CrowdSpot(piece.from, p.crowdSpot);
-                    // Still walking up to it from the corner: not there yet.
+                    // Still walking up to it: not there yet.
                     if (Geo.Dist(at, spot) > 1e-9) continue;
+                    // There since the last look (long enough to have turned to the way over).
+                    var cross = Walkways.PointOn(piece, 0).along;
+                    if (was.ContainsKey(p.id) && (Math.Abs(along.x - cross.x) > 1e-9 || Math.Abs(along.y - cross.y) > 1e-9)) facing++;
                     if (InRoad(at)) roadSpots++;
                     now[p.id] = at;
                     if (was.TryGetValue(p.id, out var before) && Geo.Dist(before, at) > 1e-9) moved++;

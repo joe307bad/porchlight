@@ -27,6 +27,23 @@ namespace Porchlight.Life
         public int path = -1;
         /// <summary>A crossing at a junction: the sidewalk end it sets off from (path * 2 + end), where its walkers wait; -1 otherwise.</summary>
         public int from = -1;
+        /// <summary>
+        /// The kerbs it passes where people may stand waiting to cross (Walkways.CrowdSpot), or null. A walker keeps to the
+        /// aisle on the far side of a crowd there.
+        /// </summary>
+        public List<KerbPass> kerbs;
+    }
+
+    /// <summary>
+    /// A kerb a piece passes: the sidewalk end, how far along the piece its corner is, whether the piece comes along that
+    /// sidewalk to it (else goes on along it from it), and which side of the walker the kerb is on there (+1 the left).
+    /// </summary>
+    public struct KerbPass
+    {
+        public int end;
+        public double d;
+        public bool arrive;
+        public sbyte side;
     }
 
     public sealed class Walkways
@@ -96,12 +113,17 @@ namespace Porchlight.Life
                         var x = crossings[key];
                         longestCrossing.TryGetValue((x.node, x.road), out double was);
                         longestCrossing[(x.node, x.road)] = Math.Max(was, d);
+                        crowdEnds.Add(e);
+                        crowdEnds.Add(f);
                     }
                 }
             }
         }
 
         static long Cell(Vec2 p) => ((long)Math.Floor(p.x / 8) << 24) ^ (long)Math.Floor(p.y / 8);
+
+        /// <summary>Sidewalk ends a crossing at a junction sets off from, either way: where a crowd may wait.</summary>
+        readonly HashSet<int> crowdEnds = new HashSet<int>();
 
         Vec2 EndPoint(int end)
         {
@@ -260,9 +282,18 @@ namespace Porchlight.Life
             var pieces = new List<WalkPiece>();
             var pts = new List<Vec2> { from, startPt };
             int piecePath = pa;
+            // The crowd kerbs met along the piece being put together: the end, and whether it's come to or set off from.
+            List<(int end, bool arrive)> kerbs = null;
+            void Kerb(int end, bool arrive)
+            {
+                if (!crowdEnds.Contains(end)) return;
+                if (kerbs == null) kerbs = new List<(int, bool)>();
+                kerbs.Add((end, arrive));
+            }
             void Flush()
             {
-                if (pts.Count >= 2) pieces.Add(Piece(pts, -1, -1, piecePath));
+                if (pts.Count >= 2) pieces.Add(Passes(Piece(pts, -1, -1, piecePath), kerbs));
+                kerbs = null;
                 pts = new List<Vec2> { pts[pts.Count - 1] };
             }
             if (bestEnd == -1 && pa == pb)
@@ -302,6 +333,7 @@ namespace Porchlight.Life
                 pts.AddRange(Geo.SubPolyline(S.points, sibS, (first & 1) == 0 ? 0 : S.Length));
             }
             else pts.AddRange(Geo.SubPolyline(A.points, sa, (first & 1) == 0 ? 0 : A.Length));
+            Kerb(first, true);
             for (int i = 1; i < chain.Count; i++)
             {
                 int e0 = chain[i - 1], e1 = chain[i];
@@ -310,20 +342,23 @@ namespace Porchlight.Life
                 {
                     // Along a sidewalk, end to end.
                     var P = net.paths[e1 >> 1];
+                    Kerb(e0, false);
                     pts.AddRange(Geo.SubPolyline(P.points, (e0 & 1) == 0 ? 0 : P.Length, (e1 & 1) == 0 ? 0 : P.Length));
+                    Kerb(e1, true);
                 }
                 else if (k == 2 && crossings.TryGetValue(SidewalkNetwork.LinkKey(e0, e1), out var x) && x.node >= 0)
                 {
-                    // A crossing at a junction: a piece of its own.
+                    // A crossing at a junction: a piece of its own, coming to the far kerb (and whoever waits there).
                     Flush();
                     var piece = Piece(new List<Vec2> { EndPoint(e0), EndPoint(e1) }, x.node, x.road, e0 >> 1);
                     piece.from = e0;
-                    pieces.Add(piece);
+                    pieces.Add(Passes(piece, crowdEnds.Contains(e1) ? new List<(int, bool)> { (e1, false) } : null));
                     pts = new List<Vec2> { EndPoint(e1) };
                     piecePath = e1 >> 1;
                 }
                 else pts.Add(EndPoint(e1));
             }
+            Kerb(bestEnd, false);
             pts.AddRange(Geo.SubPolyline(B.points, (bestEnd & 1) == 0 ? 0 : B.Length, sb));
             pts.Add(to);
             Flush();
@@ -335,11 +370,18 @@ namespace Porchlight.Life
         /// <summary>Set while a way's being put together that crosses a main road mid-block.</summary>
         bool crossedMain;
 
+        /// <summary>A walk piece's points this near either of its ends are passed over (tiles: 20 cm).</summary>
+        const double JOG = 0.05;
+
         WalkPiece Piece(List<Vec2> pts, int node, int road, int path)
         {
             // Drop repeated points.
             var clean = new List<Vec2>();
             foreach (var p in pts) if (clean.Count == 0 || Geo.Dist(clean[clean.Count - 1], p) > 1e-6) clean.Add(p);
+            // And a jog of a few centimetres at either end (a sidewalk's line meeting its corner a hair off it): a walker's
+            // lane would swing round it as round a corner.
+            for (int i = clean.Count - 2; i >= 1; i--)
+                if (Geo.Dist(clean[i], clean[0]) < JOG || Geo.Dist(clean[i], clean[clean.Count - 1]) < JOG) clean.RemoveAt(i);
             if (clean.Count == 1) clean.Add(clean[0]);
             var at = new List<double> { 0 };
             for (int i = 1; i < clean.Count; i++) at.Add(at[i - 1] + Geo.Dist(clean[i], clean[i - 1]));
@@ -348,6 +390,41 @@ namespace Porchlight.Life
                 points = clean, at = at, length = at[at.Count - 1], node = node, road = road, path = path,
                 overMain = road >= 0 && roads.roads[road].kind == RoadKind.Main,
             };
+        }
+
+        /// <summary>The piece, with the crowd kerbs it passes found along it (each kerb's corner is one of its points, in order).</summary>
+        WalkPiece Passes(WalkPiece piece, List<(int end, bool arrive)> kerbs)
+        {
+            if (kerbs == null) return piece;
+            int from = 0;
+            foreach (var (end, arrive) in kerbs)
+            {
+                var at = EndPoint(end);
+                int found = -1;
+                for (int k = from; k < piece.points.Count && found < 0; k++)
+                    if (Geo.Dist(piece.points[k], at) < 1e-6) found = k;
+                // (One passed over as a jog by its end: that end.)
+                for (int k = from; k < piece.points.Count && found < 0; k++)
+                    if (Geo.Dist(piece.points[k], at) < JOG) found = k;
+                if (found < 0) continue;
+                from = found;
+                // Going along the sidewalk from its start to its end, its road's on the left if kerbSide is +1.
+                bool forward = arrive == ((end & 1) == 1);
+                if (piece.kerbs == null) piece.kerbs = new List<KerbPass>();
+                piece.kerbs.Add(new KerbPass { end = end, d = piece.at[found], arrive = arrive, side = (sbyte)(forward ? kerbSide[end >> 1] : -kerbSide[end >> 1]) });
+            }
+            return piece;
+        }
+
+        /// <summary>A way through these points, measured (not over a road: someone's way up to their spot in a crowd).</summary>
+        public static WalkPiece Polyline(List<Vec2> pts)
+        {
+            var clean = new List<Vec2>();
+            foreach (var p in pts) if (clean.Count == 0 || Geo.Dist(clean[clean.Count - 1], p) > 1e-6) clean.Add(p);
+            if (clean.Count == 1) clean.Add(clean[0]);
+            var at = new List<double> { 0 };
+            for (int i = 1; i < clean.Count; i++) at.Add(at[i - 1] + Geo.Dist(clean[i], clean[i - 1]));
+            return new WalkPiece { points = clean, at = at, length = at[at.Count - 1] };
         }
 
         /// <summary>A point `d` along a piece, and the way it's going there.</summary>
@@ -367,29 +444,38 @@ namespace Porchlight.Life
 
         // A crowd at the kerb --------------------------------------------------------------------
         //
-        // People waiting to cross stand in a staggered block on the sidewalk by the crossing: three abreast
-        // across it, then two in the gaps a step behind, then three, and so on back along it from the corner.
-        // Spot 0 is at the corner on the kerb side; each newcomer takes the frontmost spot free. A tile is 4 m,
-        // so three abreast are 0.56 m apart on a 1.8 m sidewalk and a step back is 0.52 m: about 2.9 people a
-        // square metre when it's full, a dense but orderly queue (Fruin's level E). Where the sidewalk bends
-        // sharply at the corner, or a corner's curve brings it near a carriageway, a place that would stand
-        // within half a metre of one already given, or in the road, is passed over for the next. A corner's
-        // spots are worked out the first time someone waits there, and kept.
+        // People waiting to cross stand in a staggered queue on the kerb side of the sidewalk by the crossing:
+        // two abreast, then one in the gap a step behind, then two, and so on back along it from the corner.
+        // Spot 0 is at the front on the kerb side. A tile is 4 m, so the two abreast are 0.52 m apart and a step
+        // back is 0.52 m: nobody's within half a metre of anyone else (two bodies' 0.25 m). The building side
+        // of the sidewalk, about 0.6 m, is left as an aisle for those going by, and for newcomers walking up to
+        // the back. The front row stands 1.4 m back from the corner, clear of those coming off the crossing or
+        // round the corner onto it. Where the sidewalk bends sharply at the corner, or a corner's curve brings
+        // it near a carriageway, a place that would stand within half a metre of one already given, or in the
+        // road, is passed over for the next. A corner's spots are worked out the first time someone waits
+        // there, and kept.
 
-        /// <summary>Across the sidewalk between neighbours in a row (tiles).</summary>
-        public const double CROWD_ABREAST = 0.14;
+        /// <summary>Across the sidewalk, from its middle toward the kerb: the two abreast, and the one in the gap behind (tiles).</summary>
+        public const double CROWD_KERB = 0.16, CROWD_INNER = 0.03, CROWD_GAP = 0.095;
         /// <summary>From one row to the next back along the sidewalk (tiles).</summary>
         public const double CROWD_STEP = 0.13;
         /// <summary>No two in a crowd stand closer than this (tiles): half a metre.</summary>
         public const double CROWD_APART = 0.125;
         /// <summary>The front row stands this far back from the sidewalk's end (tiles).</summary>
-        const double CROWD_FRONT = 0.04;
+        public const double CROWD_FRONT = 0.34;
+        /// <summary>
+        /// The aisle on the building side: those going by keep between these, from the sidewalk's middle (tiles),
+        /// half a metre from the crowd's inner file and their body on the sidewalk.
+        /// </summary>
+        public const double AISLE_IN = 0.1, AISLE_OUT = 0.155;
         /// <summary>A crowd keeps this far from a carriageway's edge (tiles).</summary>
         const double CROWD_CLEAR = 0.05;
 
         sealed class Crowd
         {
             public readonly List<Vec2> spots = new List<Vec2>();
+            /// <summary>How far back from the corner each spot is (tiles).</summary>
+            public readonly List<double> depth = new List<double>();
             /// <summary>The next place in the block to try, and whether the sidewalk's run out.</summary>
             public int next;
             public bool full;
@@ -402,10 +488,39 @@ namespace Porchlight.Life
 
         /// <summary>
         /// Where the `k`th to wait at sidewalk end `end` (path * 2 + end) stands: on the sidewalk, `CROWD_FRONT` back from
-        /// its end and in rows behind. Past the sidewalk's far end (a crowd of more than about eleven a tile of it) they
+        /// its end and in rows behind. Past the sidewalk's far end (a crowd of more than about eleven a tile of it, less the front) they
         /// stand over those in front, from the front again.
         /// </summary>
         public Vec2 CrowdSpot(int end, int k)
+        {
+            var crowd = CrowdOf(end, k);
+            if (crowd.spots.Count == 0) return EndPoint(end);
+            return crowd.spots[k % crowd.spots.Count];
+        }
+
+        /// <summary>How far back from the corner the `k`th spot at sidewalk end `end` is (tiles, along the sidewalk).</summary>
+        public double CrowdDepth(int end, int k)
+        {
+            var crowd = CrowdOf(end, k);
+            return crowd.spots.Count == 0 ? 0 : crowd.depth[k % crowd.spots.Count];
+        }
+
+        /// <summary>The aisle beside the `k`th spot at sidewalk end `end`: on the building side, level with it, where a newcomer walks up.</summary>
+        public Vec2 CrowdAisle(int end, int k)
+        {
+            var crowd = CrowdOf(end, k);
+            if (crowd.spots.Count == 0) return EndPoint(end);
+            return CrowdAisleAt(end, crowd.depth[k % crowd.spots.Count]);
+        }
+
+        /// <summary>The middle of the aisle at sidewalk end `end`, `depth` back from the corner.</summary>
+        public Vec2 CrowdAisleAt(int end, double depth)
+        {
+            Across(end, Math.Min(depth, net.paths[end >> 1].Length), -(AISLE_IN + AISLE_OUT) / 2, out var at);
+            return at;
+        }
+
+        Crowd CrowdOf(int end, int k)
         {
             if (!crowdSpots.TryGetValue(end, out var crowd))
             {
@@ -420,31 +535,36 @@ namespace Porchlight.Life
             }
             while (crowd.spots.Count <= k && !crowd.full)
             {
-                if (!Place(end, crowd.next++, out var at))
+                int c = crowd.next++;
+                // Kerb side first: two abreast, then one in the gap a step behind.
+                int pair = c / 3, r = c % 3;
+                double u = CROWD_FRONT + (pair * 2 + (r < 2 ? 0 : 1)) * CROWD_STEP;
+                if (!Across(end, u, r == 0 ? CROWD_KERB : r == 1 ? CROWD_INNER : CROWD_GAP, out var at))
                 {
                     crowd.full = true;
                     break;
                 }
                 bool ok = true;
-                foreach (int r in crowd.near)
-                    if (ok && Geo.DistToPolyline(at, roads.roads[r].points) < roads.roads[r].width / 2 + CROWD_CLEAR) ok = false;
+                foreach (int n in crowd.near)
+                    if (ok && Geo.DistToPolyline(at, roads.roads[n].points) < roads.roads[n].width / 2 + CROWD_CLEAR) ok = false;
                 foreach (var q in crowd.spots)
                     if (ok && Geo.Dist(q, at) < CROWD_APART) ok = false;
-                if (ok) crowd.spots.Add(at);
+                if (ok)
+                {
+                    crowd.spots.Add(at);
+                    crowd.depth.Add(u);
+                }
             }
-            if (crowd.spots.Count == 0) return EndPoint(end);
-            return crowd.spots[k % crowd.spots.Count];
+            return crowd;
         }
 
-        /// <summary>The `c`th place in the block at sidewalk end `end`; false once it runs past the sidewalk's far end.</summary>
-        bool Place(int end, int c, out Vec2 place)
+        /// <summary>
+        /// The place `u` back along the sidewalk from end `end` and `v` across it from its middle, toward its road;
+        /// false once it runs past the sidewalk's far end.
+        /// </summary>
+        bool Across(int end, double u, double v, out Vec2 place)
         {
             var path = net.paths[end >> 1];
-            int pair = c / 5, r = c % 5;
-            int row = pair * 2 + (r < 3 ? 0 : 1);
-            // Kerb side first: three abreast at +1, 0, -1; two at +½, -½.
-            double v = r < 3 ? (1 - r) * CROWD_ABREAST : (r == 3 ? 0.5 : -0.5) * CROWD_ABREAST;
-            double u = CROWD_FRONT + row * CROWD_STEP;
             place = EndPoint(end);
             if (u > path.Length) return false;
             double s = (end & 1) == 0 ? u : path.Length - u;

@@ -319,9 +319,22 @@ namespace Porchlight.Life
         public int crossing = -1;
         /// <summary>Their spot in the crowd waiting at the kerb (Walkways.CrowdSpot), or -1.</summary>
         public int crowdSpot = -1;
-        /// <summary>Crossing from a spot in the crowd: where they stood (they close in on the crossing's line over the first steps).</summary>
+        /// <summary>Their way to it, from where they joined the crowd (walked at their pace from crossWait).</summary>
+        public WalkPiece toSpot;
+        /// <summary>Their next piece is a crossing: they look ahead to it before the corner, to join its crowd from behind rather than walk past it.</summary>
+        public bool lookAhead;
+        /// <summary>
+        /// Crossing from the crowd: where they stood, the file they keep across (tiles left of the crossing's line), how far along
+        /// it they come onto it and how far they walk to get there, and how far the crowd ahead of them goes before they move
+        /// (tiles), and how fast they're drawn going (tiles a second: hurrying to make up the way to the line).
+        /// </summary>
         public bool fromCrowd;
         public Vec2 crowdFrom;
+        public double file, onAt, leadIn, pause, drawnSpeed;
+        /// <summary>Let over, but held in the crowd behind someone still standing ahead of them (Walking.cs HeldBehind).</summary>
+        public bool held;
+        /// <summary>Off a crossing from the crowd: where they were drawn from the piece's start, closed up over its first steps.</summary>
+        public Vec2 carry;
         /// <summary>Standing at a bus stop (its point), waiting.</summary>
         public Vec2 standing;
         /// <summary>The wire slot they're drawn in, or -1.</summary>

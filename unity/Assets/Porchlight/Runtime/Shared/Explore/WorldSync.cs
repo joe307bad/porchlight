@@ -483,10 +483,38 @@ namespace Porchlight.Explore
                     t.x += Math.Sin(t.heading) * t.speed * dt;
                     t.y += Math.Cos(t.heading) * t.speed * dt;
                 }
-                Follow(ref w.x, ref w.y, t.x, t.y, k);
+                FollowOnFoot(ref w.x, ref w.y, t.x, t.y, k, w.heading, dt);
                 w.heading += Orbit.ShortestTurn(w.heading, t.heading) * k;
                 w.speed += ((going ? t.speed : 0) - w.speed) * k;
             }
+        }
+
+        /// <summary>The most someone's drawn stepping back against the way they face, closing on a word (tiles a second).</summary>
+        const double SHUFFLE = 0.05;
+
+        /// <summary>
+        /// As Follow, but never drawn stepping back against the way they face faster than a shuffle: a word that has them a
+        /// little behind where they were carried on to (they'd stopped in their spot, or slowed, since the last) is closed on
+        /// gently rather than pulled back to. Nobody walks backwards in the town's life (Life/Walking.cs), so it's only that.
+        /// </summary>
+        static void FollowOnFoot(ref double x, ref double y, double tx, double ty, double k, double heading, double dt)
+        {
+            if (Numbers.Hypot(tx - x, ty - y) > JUMP)
+            {
+                x = tx;
+                y = ty;
+                return;
+            }
+            double sx = (tx - x) * k, sy = (ty - y) * k;
+            double fx = Math.Sin(heading), fy = Math.Cos(heading);
+            double back = -(sx * fx + sy * fy), most = SHUFFLE * dt;
+            if (back > most)
+            {
+                sx += fx * (back - most);
+                sy += fy * (back - most);
+            }
+            x += sx;
+            y += sy;
         }
 
         static void Follow(ref double x, ref double y, double tx, double ty, double k)

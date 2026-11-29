@@ -14,5 +14,7 @@
     <Compile Include="*.cs" />
     <Compile Include="../../Assets/Porchlight/Runtime/Shared/**/*.cs" />
     <Compile Include="../../Assets/Ink/Runtime/**/*.cs" />
+    <!-- The server's deltas, for the corner check's client following along. -->
+    <Compile Include="../../../sim/src/Delta.cs" />
   </ItemGroup>
 </Project>
