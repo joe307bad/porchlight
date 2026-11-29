@@ -1,12 +1,14 @@
 // The simulation (pool.ts) and the game's rooms, joined up: which towns it runs
 // (every town in a county: those that come with the game and each account's placed
 // ones, looked at again whenever a county changes and every minute), where the
-// players in each are (ten times a second, for the traffic to stop for), which cars
+// players in each are (ten times a second, for the traffic to stop for) and the
+// townsfolk in their company (held where the players say: company.ts), which cars
 // they've taken, and each tick passed on to the rooms of its town (CityRoom.simTick).
 
 import type { GameDeps } from '../multiplayer/accounts.ts';
 import type { CityRoom } from '../multiplayer/CityRoom.ts';
 import { revOf, starterTowns } from '../multiplayer/persistence.ts';
+import type { CompanyEntry } from '../multiplayer/company.ts';
 import type { SimPlayer, SimPool, SimTown } from './pool.ts';
 
 const PLAYERS_MS = 100;
@@ -90,14 +92,20 @@ export class SimLink {
 
   private sendPlayers(): void {
     const by = new Map<string, SimPlayer[]>();
+    const company = new Map<string, CompanyEntry[]>();
     for (const room of this.rooms()) {
       if (!this.pool.town(room.town)) continue;
       const list = by.get(room.town) ?? [];
       for (const p of room.watchPlayers()) list.push({ x: p.x, y: p.z });
       for (const c of room.parkedCars()) list.push(c);
       by.set(room.town, list);
+      // The townsfolk in the players' company, held where they say (every room of the town's together).
+      const held = company.get(room.town) ?? [];
+      for (const e of room.companyList()) held.push(e);
+      if (held.length) company.set(room.town, held);
     }
     this.pool.setPlayers(by);
+    this.pool.setCompany(company);
   }
 
   private ticked(towns: SimTown[]): void {

@@ -133,9 +133,17 @@ namespace Porchlight.Life
             o["slot"] = slot;
 
             var trip = p.trip;
+            // Stopped by a player: that's what they're doing now, and the rest waits till they're let go (Interrupt.cs).
+            var held = stopped.ContainsKey(p.id) && p.met != null && p.met.Count > 0 ? p.met[p.met.Count - 1] : null;
+            if (held != null)
+            {
+                tree.Add(new Why("Stopped by a player?", IsFollowing(p.id) ? "Yes: following them about" : "Yes: stood chatting", false,
+                    "Their day waits while they're held. Let go, they walk back to it from where they are: on with the leg they were on, back to the bus stop or the market, or off on a trip that came due meanwhile."));
+                queue.Add(Item(Now, EncounterText(held), true));
+            }
             if (trip != null)
             {
-                o["doing"] = $"{PurposeText(trip.purpose)}, by {ModeText(trip.mode)}";
+                o["doing"] = held != null ? $"{HeldText(p.id)}, on the way: {Lower(PurposeText(trip.purpose))}" : $"{PurposeText(trip.purpose)}, by {ModeText(trip.mode)}";
                 tree.Add(WhyOut(p, trip, building));
                 tree.Add(WhyMode(trip));
                 tree.Add(WhyNow(p, trip, c, busCar, building));
@@ -143,8 +151,10 @@ namespace Porchlight.Life
                 // The rest of this trip.
                 // When this leg's done (about): known for a walk, a drive, a bus to come; the legs after, only that far.
                 long done = trip.leg >= 0 && trip.leg < trip.legs.Count ? LegDone(p, trip.legs[trip.leg], c, busCar) : -1;
+                // Held, nothing of the trip's under way: each leg's after they're let go, when isn't known.
+                if (held != null) done = -1;
                 for (int k = Math.Max(0, trip.leg); k < trip.legs.Count; k++)
-                    queue.Add(Item(k == trip.leg ? Now : k == trip.leg + 1 ? done : -1, LegText(p, trip, k, building), k == trip.leg));
+                    queue.Add(Item(held != null ? -1 : k == trip.leg ? Now : k == trip.leg + 1 ? done : -1, (held != null && k == trip.leg ? "Then: " : "") + LegText(p, trip, k, building), held == null && k == trip.leg));
                 queue.Add(Item(trip.leg == trip.legs.Count - 1 ? done : -1, $"Arrive: {PlaceText(trip.to, building)}", false));
                 // The way ahead.
                 var leg0 = trip.leg >= 0 && trip.leg < trip.legs.Count ? trip.legs[trip.leg] : null;
@@ -153,7 +163,7 @@ namespace Porchlight.Life
             }
             else
             {
-                o["doing"] = p.where == Where.OffMap ? "Out of town" : !p.at.border && p.at.id == MARKET ? (p.kind == PersonKind.Stallholder ? "At their stall" : "At the market") : "Indoors";
+                o["doing"] = held != null ? HeldText(p.id) : p.where == Where.OffMap ? "Out of town" : !p.at.border && p.at.id == MARKET ? (p.kind == PersonKind.Stallholder ? "At their stall" : "At the market") : "Indoors";
                 tree.Add(Why.Info("Where are they?", p.where == Where.OffMap ? $"Out of town, past {PlaceText(p.at, building)}" : p.at.id == MARKET && !p.at.border ? (p.kind == PersonKind.Stallholder ? "At their stall at the market" : "At the market, browsing the stalls") : $"Indoors: {PlaceText(p.at, building)}",
                     p.at.Same(p.home) ? "Home." : p.at.Same(p.work) ? (p.kind == PersonKind.Student ? "At school." : "At work.") : null));
                 if (p.waitingFor >= 0) tree.Add(new Why("Waiting for someone?", $"Yes: for {NameOf(p.waitingFor)} to take them", false, $"They wait up to {RIDE_WAIT / TownClock.MINUTE} minutes, then go on their own."));
@@ -182,6 +192,16 @@ namespace Porchlight.Life
             o["path"] = Points(path);
             o["dest"] = dest == null ? null : new[] { Round(dest.Value.x), Round(dest.Value.y) };
             o["day"] = Day(p, building);
+            if (p.met != null)
+                o["met"] = p.met.ConvertAll(e => new Dictionary<string, object>
+                {
+                    ["started"] = TownClock.Format(e.started),
+                    ["ended"] = e.ended >= 0 ? TownClock.Format(e.ended) : null,
+                    ["stopped"] = e.Stopped(Now) / 1000,
+                    ["followed"] = e.Followed(Now) / 1000,
+                    ["during"] = e.during,
+                    ["what"] = EncounterText(e),
+                });
             if (p.recent != null)
                 o["recent"] = p.recent.ConvertAll(t => new Dictionary<string, object>
                 {
@@ -272,6 +292,23 @@ namespace Porchlight.Life
                     entries.Add(Entry(t.started, t.purpose, t.to, $"by {ModeText(t.mode)}", t.made ? "done" : "failed", note));
                 }
             if (p.trip != null) entries.Add(Entry(p.trip.started, p.trip.purpose, p.trip.to, $"by {ModeText(p.trip.mode)}", "now", LegsText(p)));
+            // The times a player stopped them today, among their trips (by when): how long chatting and following.
+            if (p.met != null)
+                foreach (var e in p.met)
+                {
+                    if (TownClock.DayOf(e.started) != today) continue;
+                    entries.Add(new Dictionary<string, object>
+                    {
+                        ["at"] = e.started,
+                        ["time"] = TownClock.Format(e.started),
+                        ["tomorrow"] = false,
+                        ["what"] = EncounterText(e),
+                        ["mode"] = null,
+                        ["status"] = e.ended < 0 ? "now" : "met",
+                        ["note"] = e.ended < 0 ? $"while {Lower(e.during)}; their day waits" : $"while {Lower(e.during)}; let go at {TownClock.Format(e.ended)}",
+                    });
+                }
+            entries.Sort((a, b) => ((long)a["at"]).CompareTo((long)b["at"]) != 0 ? ((long)a["at"]).CompareTo((long)b["at"]) : Rank(a).CompareTo(Rank(b)));
             long nextAt = -1;
             Planned? next = null;
             for (int k = p.next; k < p.plan.Count; k++)
@@ -294,6 +331,9 @@ namespace Porchlight.Life
             else if (next != null)
                 decides = $"Their plan: they set off {nextText}. Nothing else moves them: the plan was drawn up at midnight from who they are, and each trip goes when it's due (or as soon as they're back, if they're still out).";
             else decides = "Nothing more planned: the next day's plan is drawn up at midnight.";
+            // Held by a player, that comes first: nothing moves on till they're let go.
+            if (stopped.ContainsKey(p.id))
+                decides = $"A player has them ({(IsFollowing(p.id) ? "following them about" : "stood chatting")}): their day waits till they're let go, then they walk back to it from where they are. " + decides;
             return new Dictionary<string, object>
             {
                 ["who"] = KindText(p.kind),
@@ -302,6 +342,9 @@ namespace Porchlight.Life
                 ["decides"] = decides,
             };
         }
+
+        /// <summary>A day's entries at the same moment: what's been before what's under way, before what's to come.</summary>
+        static int Rank(Dictionary<string, object> e) => (string)e["status"] switch { "done" => 0, "failed" => 0, "met" => 1, "now" => 2, "next" => 3, _ => 4 };
 
         /// <summary>Where they are in the trip under way: "leg 2 of 3, driving".</summary>
         string LegsText(Person p)
@@ -322,6 +365,8 @@ namespace Porchlight.Life
         {
             if (id < 0 || id >= people.Count) return null;
             var p = people[id];
+            string held = HeldText(id);
+            if (held != null) return held;
             return p.trip != null ? PurposeText(p.trip.purpose) : p.where == Where.OffMap ? "Out of town" : !p.at.border && p.at.id == MARKET ? (p.kind == PersonKind.Stallholder ? "At their stall" : "At the market") : "Indoors";
         }
 
@@ -334,7 +379,7 @@ namespace Porchlight.Life
             int done = 0, left = 0;
             if (p.recent != null) foreach (var t in p.recent) if (TownClock.DayOf(t.started) == today) done++;
             for (int k = p.next; k < p.plan.Count; k++) if (p.plan[k].depart >= 0 && TownClock.DayOf(DayStart(p.day) + p.plan[k].depart) == today) left++;
-            string doing = p.trip != null ? $"{PurposeText(p.trip.purpose)}, by {ModeText(p.trip.mode)}" : p.where == Where.OffMap ? "Out of town" : !p.at.border && p.at.id == MARKET ? (p.kind == PersonKind.Stallholder ? "At their stall" : "At the market") : "Indoors";
+            string doing = HeldText(id) is string held ? (p.trip != null ? $"{held}, on the way: {Lower(PurposeText(p.trip.purpose))}" : held) : p.trip != null ? $"{PurposeText(p.trip.purpose)}, by {ModeText(p.trip.mode)}" : p.where == Where.OffMap ? "Out of town" : !p.at.border && p.at.id == MARKET ? (p.kind == PersonKind.Stallholder ? "At their stall" : "At the market") : "Indoors";
             string where = p.trip != null ? $"trip {done + 1} of {done + 1 + left} today" : $"{done} trip{(done == 1 ? "" : "s")} today, {left} to go";
             return $"{NameOf(p.id)} · {doing} · {where}";
         }

@@ -31,6 +31,11 @@ export const Player = schema(
     away: 'boolean',
     /** When their client sampled this position, on its own clock (MoveMessage.t). */
     t: 'uint32',
+    /**
+     * The townsfolk in their company (company.ts): "record,mode,x,z,heading;…", '' for nobody. Everyone's game
+     * leaves them be (they're this player's), and the room's host, where a player hosts, holds them there.
+     */
+    company: 'string',
   },
   'Player',
 );

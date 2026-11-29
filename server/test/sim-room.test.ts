@@ -12,7 +12,7 @@ import { seal } from '../src/cookies.ts';
 import { startGameServer, type GameServer } from '../src/multiplayer/index.ts';
 import { MemoryPersistence, STARTER_TOWNS } from '../src/multiplayer/persistence.ts';
 import { RaceWatch, type CourseLine } from '../src/multiplayer/played.ts';
-import { MSG_SPAWN, MSG_WORLD, MSG_WORLD_DELTA, MSG_WORLD_WANT, SERVER_HOST } from '../src/multiplayer/protocol.ts';
+import { MSG_COMPANY, MSG_SPAWN, MSG_WORLD, MSG_WORLD_DELTA, MSG_WORLD_WANT, SERVER_HOST } from '../src/multiplayer/protocol.ts';
 import { findWorker } from '../src/sim/pool.ts';
 
 const worker = findWorker({ ...process.env, SIM: undefined });
@@ -104,6 +104,90 @@ test('the server hosts its towns: the whole town on arrival, then deltas', { ski
   assert.ok(where.x >= 0 && where.x <= 256 && where.y >= 0 && where.y <= 256);
   assert.equal((await fetch(`${base}/mp/sim/where?town=${encodeURIComponent(KEY)}&kind=car&i=99999`, { headers: headers('walker') })).status, 404);
   await room.leave();
+});
+
+/** A game following the server's town: its townsfolk records, the whole then each delta patched in (sim/src/Delta.cs). */
+function follow(room: { onMessage: (type: string, cb: (m: any) => void) => void }): { people: () => Uint8Array | null } {
+  let people: Uint8Array | null = null;
+  room.onMessage(MSG_WORLD, (m) => {
+    people = new Uint8Array(m.people);
+  });
+  room.onMessage(MSG_WORLD_DELTA, (m) => {
+    const d: Uint8Array = m.d;
+    if (!people) return;
+    const v = new DataView(d.buffer, d.byteOffset, d.byteLength);
+    if (v.getUint16(2) * 7 !== people.byteLength) return;
+    let at = 4;
+    const cars = v.getUint16(at);
+    at += 2 + cars * 9;
+    const n = v.getUint16(at);
+    at += 2;
+    for (let k = 0; k < n; k++, at += 9) people.set(d.subarray(at + 2, at + 9), v.getUint16(at) * 7);
+  });
+  return { people: () => people };
+}
+
+const personAt = (people: Uint8Array, i: number) => ({ x: ((people[i * 7] << 8) | people[i * 7 + 1]) / 100, z: ((people[i * 7 + 2] << 8) | people[i * 7 + 3]) / 100 });
+
+test("a townsperson following a player is seen following them by everyone in the town, and let go they stroll on from there", { skip }, async () => {
+  const join = async (sub: string) => {
+    const c = new Client(`${base}/mp`);
+    c.auth.token = token(sub);
+    const id = (await (await fetch(`${base}/mp/characters`, { method: 'POST', headers: { ...headers(sub), 'content-type': 'application/json' }, body: JSON.stringify({ name: sub }) })).json()).id;
+    const room = await c.joinOrCreate('city', { town: KEY, width: 256, height: 256, character: id, follows: 1 });
+    room.onMessage('*', () => {});
+    return room;
+  };
+  const leader = await join('leader');
+  const seen = follow(leader);
+  await until('the leader to have the town', () => !!seen.people());
+  // The first wanderer, wherever they are: the leader walks up to them (a first move is taken as given).
+  const start = personAt(seen.people()!, 0);
+  let seq = 0;
+  const moveTo = (x: number, z: number) => leader.send('move', { seq: ++seq, t: Math.round(performance.now()), epoch: 0, x, y: 0, z, yaw: 0, anim: 1, car: 0, ride: '' });
+  moveTo(start.x + 0.6, start.z);
+  await until('the leader placed', () => leader.state.players?.get(leader.sessionId)?.x > 0);
+  const watcher = await join('watcher');
+  const watched = follow(watcher);
+  watcher.send('move', { seq: 1, t: Math.round(performance.now()), epoch: 0, x: start.x + 1, y: 0, z: start.z + 1, yaw: 0, anim: 0, car: 0, ride: '' });
+  await until('the watcher to have the town', () => !!watched.people());
+
+  // Stopped, then led off a tile and a half east: the watcher sees them there, and the leader's company says so.
+  const say = (x: number, mode: number) => leader.send(MSG_COMPANY, { c: `0,${mode},${x.toFixed(2)},${start.z.toFixed(2)},1.57` });
+  say(start.x + 0.2, 1);
+  const near = (x: number) => {
+    const p = watched.people();
+    if (!p) return false;
+    const at = personAt(p, 0);
+    return Math.abs(at.x - x) < 0.05 && Math.abs(at.z - start.z) < 0.05;
+  };
+  await until('the watcher to see them stopped', () => near(start.x + 0.2), 5000);
+  for (let k = 1; k <= 15; k++) {
+    moveTo(start.x + 0.6 + k * 0.1, start.z);
+    say(start.x + 0.2 + k * 0.1, 2);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  await until('the watcher to see them following', () => near(start.x + 1.7), 5000);
+  assert.match(watcher.state.players.get(leader.sessionId)?.company ?? '', /^0,2,/);
+  // Held: still there a second on, the leader standing still.
+  for (let k = 0; k < 10; k++) {
+    say(start.x + 1.7, 2);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.ok(near(start.x + 1.7), 'held where the leader says');
+
+  // Let go: they stroll on from there (never jumping back to where they were).
+  leader.send(MSG_COMPANY, { c: '' });
+  await until('the leader to have nobody', () => watcher.state.players.get(leader.sessionId)?.company === '');
+  let far = 0;
+  await until('them to stroll on', () => {
+    const at = personAt(watched.people()!, 0);
+    far = Math.max(far, Math.hypot(at.x - (start.x + 1.7), at.z - start.z));
+    return far > 0.2;
+  }, 10_000);
+  assert.ok(far < 4, `let go, they walk on from where they were let go (${far.toFixed(2)} tiles at most)`);
+  await leader.leave();
+  await watcher.leave();
 });
 
 test('an older game that can\'t follow the server\'s town gets a player hosting instead', { skip }, async () => {

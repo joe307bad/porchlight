@@ -57,6 +57,8 @@ namespace Porchlight.App
         void SyncParked(List<RemoteParked> cars, string me);
         /// <summary>Your own car, if it's parked.</summary>
         ParkedState OwnCar();
+        /// <summary>The townsfolk in your company now (Explore/Company.cs), in the room's terms.</summary>
+        List<Porchlight.Explore.CompanyEntry> CompanyNow();
     }
 
     public struct WorldState
@@ -134,7 +136,9 @@ namespace Porchlight.App
         double worldWantAt = double.NegativeInfinity;
         string lastSent = "";
         double changedAt, sentAt;
-        object timer, worldTimer, perfTimer, retry;
+        object timer, worldTimer, perfTimer, companyTimer, retry;
+        /// <summary>The company last said (Explore/Company.cs's string): said again while there's any, and once when there's none.</summary>
+        string lastCompany = "";
         /// <summary>The room has us running its town.</summary>
         bool hosting;
         string lastCar = "";
@@ -288,6 +292,8 @@ namespace Porchlight.App
             worldTimer = null;
             if (perfTimer != null) timers.Cancel(perfTimer);
             perfTimer = null;
+            if (companyTimer != null) timers.Cancel(companyTimer);
+            companyTimer = null;
         }
 
         /// <summary>Out of the room: nobody else, and the town runs here again.</summary>
@@ -361,6 +367,7 @@ namespace Porchlight.App
             epoch = 0;
             lastSent = "";
             lastCar = "";
+            lastCompany = "";
             // Following the room's host until the room says otherwise.
             host.SetHost(false);
             retries = 0;
@@ -517,6 +524,7 @@ namespace Porchlight.App
             };
             timer = timers.Every(Protocol.SEND_MS, () => Send(false));
             worldTimer = timers.Every(Protocol.WORLD_MS, SendWorld);
+            companyTimer = timers.Every(Protocol.COMPANY_MS, SendCompany);
             Telemetry.TakePerf(false); // from now
             perfTimer = timers.Every(PERF_MS, () =>
             {
@@ -535,6 +543,19 @@ namespace Porchlight.App
             {
                 ["cars"] = w.Value.cars, ["people"] = w.Value.people, ["looks"] = w.Value.looks.Cast<object>().ToList(),
             });
+        }
+
+        /// <summary>
+        /// Who's in your company and where (Explore/Company.cs): ten times a second while there's anyone, so the server
+        /// holds them there for everyone, and once more when there's nobody, so it lets them go.
+        /// </summary>
+        void SendCompany()
+        {
+            if (room == null || !spawned) return;
+            string c = Porchlight.Explore.Company.Encode(host.CompanyNow());
+            if (c.Length == 0 && lastCompany.Length == 0) return;
+            lastCompany = c;
+            room.Send(Protocol.MSG_COMPANY, new Dictionary<string, object> { ["c"] = c });
         }
 
         void ScheduleRejoin()
@@ -617,6 +638,7 @@ namespace Porchlight.App
             appearance = p.Str("appearance") ?? "",
             away = p.Bool("away"),
             t = p.Num("t"),
+            company = p.Str("company") ?? "",
         };
     }
 

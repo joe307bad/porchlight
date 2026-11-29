@@ -247,9 +247,12 @@ namespace Porchlight.Explore
 
     /// <summary>
     /// A townsperson strolling the sidewalks (now and then crossing the road), or
-    /// heading for them. Walk up to one and they stop and look at you; ask them
-    /// along and they wave and follow you about (the view walks them, along the
-    /// way you went) until you send them off, when they turn away and stroll on.
+    /// heading for them, or one of the town's people on their way somewhere (a
+    /// puppet: the town's life walks them). Walk up to one and they stop and look
+    /// at you; ask them along and they wave and follow you about (the view walks
+    /// them, along the way you went) until you send them off, when they turn away
+    /// and go back to their stroll or their day. Someone else's company (another
+    /// player's, as the server or the room's host has them) is `held`: placed, not walked.
     /// </summary>
     public sealed class Pedestrian : Walker
     {
@@ -271,6 +274,11 @@ namespace Porchlight.Explore
         public double waving;
         /// <summary>Seconds left, after being sent off, before they'll stop for you again.</summary>
         public double aloof;
+        /// <summary>
+        /// In someone else's company (Company.cs: another player's, or any player's on the server): where they are
+        /// is that player's to say, so they don't walk by themselves, and the town's life doesn't place them.
+        /// </summary>
+        public bool held;
 
         Pedestrian(string look, SidewalkWalk walk, Vec2 at, Rng rng, double scale) : base(look, at.x, at.y, scale)
         {
@@ -328,13 +336,14 @@ namespace Porchlight.Explore
             following = false;
             waving = 0;
             lookAt = null;
-            if (puppet) return;
-            if (net.paths.Count > 0) walk = SidewalkWalk.Join(net, rng, new Vec2(x, y));
             heading = DetMath.Atan2(x - from.x, y - from.y);
-            pause = 0.7;
             going = 0;
             speed = 0;
             aloof = 6;
+            // One of the town's people: back to their day, which the town's life walks (Life/Interrupt.cs).
+            if (puppet) return;
+            if (net.paths.Count > 0) walk = SidewalkWalk.Join(net, rng, new Vec2(x, y));
+            pause = 0.7;
         }
 
         /// <summary>
@@ -380,7 +389,7 @@ namespace Porchlight.Explore
 
         public void Update(double dt)
         {
-            if (puppet) return;
+            if (held) return;
             if (lookAt != null)
             {
                 // Stopped to look at you.
@@ -389,6 +398,7 @@ namespace Porchlight.Explore
                 heading += Orbit.ShortestTurn(heading, DetMath.Atan2(lookAt.Value.x - x, lookAt.Value.y - y)) * Math.Min(1, dt * 8);
                 return;
             }
+            if (puppet) return;
             if (pause > 0) pause -= dt;
             else if (!walk.IsCrossing)
             {

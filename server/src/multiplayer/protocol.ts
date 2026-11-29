@@ -17,6 +17,7 @@ export const MSG_CAR = 'car'; // ParkedCarMessage: where their own car is parked
 export const MSG_WORLD = 'world'; // the host's traffic and townsfolk (WorldMessage), about 10 a second
 export const MSG_UNLOCK = 'unlock'; // { what }: earned; one of UNLOCKS, kept with the account
 export const MSG_MISSION_DONE = 'mission_done'; // { id }: a mission played to its end
+export const MSG_COMPANY = 'company'; // { c }: the townsfolk they've stopped or who follow them (company.ts), 10 a second while any, once when none
 
 /** Server → client. */
 export const MSG_SPAWN = 'spawn'; // SpawnMessage, once after joining

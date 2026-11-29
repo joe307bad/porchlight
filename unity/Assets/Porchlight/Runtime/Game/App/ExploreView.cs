@@ -98,7 +98,7 @@ namespace Porchlight.App
         void SetPointer(Vector2? at, double angle);
     }
 
-    public sealed class ExploreView : INetHost
+    public sealed partial class ExploreView : INetHost
     {
         const double VIEW_HEIGHT = 20;
         const double MIN_ZOOM = 0.35;
@@ -485,6 +485,7 @@ namespace Porchlight.App
             trail.Clear();
             noticing = null;
             followersAboard = false;
+            ForgetCompany();
             lastSpot = null;
             player = null;
             playerAvatar = null;
@@ -674,6 +675,7 @@ namespace Porchlight.App
             trail.Clear();
             noticing = null;
             followersAboard = false;
+            ForgetCompany();
             foreach (var k in keepers.Values) k.avatar.Dispose();
             keepers.Clear();
             shownRooms.Clear();
@@ -1095,11 +1097,16 @@ namespace Porchlight.App
             MoveTo(x, z);
         }
 
-        public void SyncRemotes(List<RemoteState> players, string me) => remotes?.Sync(players, me);
+        public void SyncRemotes(List<RemoteState> players, string me)
+        {
+            remotes?.Sync(players, me);
+            HearCompany(players);
+        }
 
         public void ClearRemotes()
         {
             remotes?.Clear();
+            HearCompany(null);
             SyncParked(new List<RemoteParked>(), "");
         }
 
@@ -1122,6 +1129,7 @@ namespace Porchlight.App
         {
             if (host == authority) return;
             authority = host;
+            if (!authority) LetOthersGo();
             if (!authority || world == null) return;
             // Carry on from where the host had everyone.
             // The town's life from everyone's day at the time now (the cars and walkers start from where their days have them).
@@ -1874,18 +1882,26 @@ namespace Porchlight.App
             var leaving = FacedFollower();
             if (leaving != null)
             {
+                // Sent off: they turn away, and back to their stroll or their day from here.
                 leaving.Leave(you, world.sidewalks);
                 followers.Remove(leaving);
+                ReleaseInLife(leaving);
                 return true;
             }
             if (noticing == null) return false;
             // One follower at a time: asking someone new along sends the last one off.
-            foreach (var f in followers) f.Leave(you, world.sidewalks);
+            foreach (var f in followers)
+            {
+                f.Leave(you, world.sidewalks);
+                ReleaseInLife(f);
+            }
             followers.Clear();
-            noticing.lookAt = null;
-            noticing.Join();
-            followers.Add(noticing);
+            var asked = noticing;
             noticing = null;
+            asked.lookAt = null;
+            asked.Join();
+            HoldInLife(asked, true);
+            followers.Add(asked);
             return true;
         }
 
@@ -1934,25 +1950,9 @@ namespace Porchlight.App
             while (trail.Count > 2 && trail.Count * TRAIL_STEP > TRAIL_LENGTH) trail.RemoveAt(0);
             for (int i = 0; i < followers.Count; i++)
                 followers[i].Follow(BackAlong(Pedestrian.FOLLOW_GAP + FOLLOW_SPACING * i), you, p.speed, dt);
-            // The nearest townsperson within reach stops to look at you (not while you auto-walk past).
-            Pedestrian near = null;
-            if (!p.IsAuto && p.lift <= 0 && !Deserted)
-            {
-                double bestD = NOTICE;
-                foreach (var q in people)
-                {
-                    if (q.aloof > 0) q.aloof -= dt;
-                    // Not one of the town's on their way somewhere: they've somewhere to be (and indoors, nobody's there).
-                    if (q.following || q.aloof > 0 || q.puppet) continue;
-                    double d = Numbers.Hypot(q.x - p.x, q.y - p.y);
-                    if (d < bestD)
-                    {
-                        bestD = d;
-                        near = q;
-                    }
-                }
-            }
-            Notice(near);
+            // The nearest townsperson within reach stops to look at you (not while you auto-walk past), a wanderer or one
+            // of the town's people on their way somewhere, whose day waits for you (ExploreView.Company.cs).
+            Notice(!p.IsAuto && p.lift <= 0 && !Deserted ? Noticed(p, dt) : null);
         }
 
         /// <summary>
@@ -1984,11 +1984,12 @@ namespace Porchlight.App
                 namingFor = 0;
                 namedAt = -1;
                 nameAsks++;
+                heardName = heardDoing = null;
                 SetNameTag(null);
             }
             if (naming == null) return;
             namingFor += dt;
-            if (namingFor >= NAME_DELAY && (namedAt < 0 || (authority && namingFor - namedAt >= NAME_REFRESH)))
+            if (namingFor >= NAME_DELAY && (namedAt < 0 || ((authority || heardName != null) && namingFor - namedAt >= NAME_REFRESH)))
             {
                 namedAt = namingFor;
                 WhoIs(naming);
@@ -2003,23 +2004,34 @@ namespace Porchlight.App
             int wanderers = basePeople - traffic.walkers.Count;
             if (record < 0 || record >= basePeople) return;
             var seed = world.model.seed;
+            // In someone's company, that's what they're doing ("Following you").
+            string with = CompanyDoing(q, record);
             if (record < wanderers)
             {
-                SetNameTag(Porchlight.Life.PersonNames.Wanderer(seed, record), Porchlight.Life.PersonNames.WANDERING);
+                SetNameTag(Porchlight.Life.PersonNames.Wanderer(seed, record), with ?? Porchlight.Life.PersonNames.WANDERING);
                 return;
             }
             if (authority)
             {
                 var life = traffic.life;
                 int id = life.PersonInSlot(record - wanderers);
-                if (id >= 0) SetNameTag(life.NameOf(id), life.DoingOf(id));
+                if (id >= 0) SetNameTag(life.NameOf(id), with ?? life.DoingOf(id));
+                return;
+            }
+            // Heard already: who they are stays, and what they're doing is your company's word if they're in it.
+            if (heardName != null)
+            {
+                SetNameTag(heardName, with ?? heardDoing);
                 return;
             }
             // The server's town: its word on who's in that record (asked once; the answer kept if they're still the one).
             int ask = nameAsks;
             AskWho?.Invoke(record, (name, doing) =>
             {
-                if (ask == nameAsks && naming == q && name != null) SetNameTag(name, doing);
+                if (ask != nameAsks || naming != q || name == null) return;
+                heardName = name;
+                heardDoing = doing;
+                SetNameTag(name, CompanyDoing(q, people.IndexOf(q)) ?? doing);
             });
         }
 
@@ -2034,7 +2046,17 @@ namespace Porchlight.App
 
         void Notice(Pedestrian q)
         {
-            if (noticing != null && noticing != q) noticing.lookAt = null;
+            if (noticing != null && noticing != q)
+            {
+                // Walked off from: back to their stroll or their day, from where they stood.
+                noticing.lookAt = null;
+                ReleaseInLife(noticing);
+            }
+            if (q != null && q != noticing)
+            {
+                noticedFor = 0;
+                if (!HoldInLife(q, false)) q = null;
+            }
             noticing = q;
             if (q != null && player != null) q.lookAt = new Vec2(player.x, player.y);
         }
@@ -2770,6 +2792,7 @@ namespace Porchlight.App
             UpdateDoors(dt);
             UpdateRoom();
             UpdateCompany(dt);
+            KeepCompany(dt);
             if (authority)
             {
                 foreach (var q in people) if (!q.following) q.Update(dt);

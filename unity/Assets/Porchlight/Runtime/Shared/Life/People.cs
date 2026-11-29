@@ -769,7 +769,8 @@ namespace Porchlight.Life
                 ScheduleNext(p);
                 return;
             }
-            if (p.where == Where.OnTrip)
+            // Still on the last trip, or stopped by a player: it waits till they're done (Interrupt.cs).
+            if (p.where == Where.OnTrip || stopped.ContainsKey(p.id))
             {
                 p.delayed = true;
                 stats.delayedTrips++;
@@ -803,6 +804,8 @@ namespace Porchlight.Life
                 if (p.slot >= 0) origin = PersonPoint(p).at;
                 LeaveMarket(p);
             }
+            // Out and standing with no trip (let go by a player, their next trip due): from where they stand.
+            else if (p.slot >= 0 && p.trip == null && p.walk == null) origin = p.standing;
             var trip = new Trip { id = (int)stats.started, from = from, to = to, purpose = why, started = Now };
             var c = p.car >= 0 ? cars[p.car] : null;
             trip.why.gate = from.border || to.border;

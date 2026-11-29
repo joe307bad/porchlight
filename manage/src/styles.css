@@ -544,6 +544,30 @@ p {
 .recent li {
   margin: 2px 0;
 }
+/* A person's day under their next steps: what's been muted, a player's stopping them marked, what's under way lit. */
+.day-head {
+  margin: 10px 0 2px;
+}
+.queue.day .mark {
+  flex: none;
+  width: 1em;
+  text-align: center;
+}
+.queue.day li.done,
+.queue.day li.failed {
+  color: var(--muted);
+}
+.queue.day li.met .mark,
+.queue.day li.met .what {
+  color: var(--accent);
+}
+.queue.day li.now {
+  font-weight: 600;
+}
+.queue.day .note {
+  color: var(--muted);
+  font-weight: normal;
+}
 .bad {
   color: var(--bad);
 }

@@ -72,6 +72,7 @@ dotnet run --project "unity/Tools~/Checks" -- zoning       # every building zone
 dotnet run --project "unity/Tools~/Checks" -c Release -- traffic-day server/towns 2   # a whole day of each town's life: nobody stuck, the same twice
 dotnet run --project "unity/Tools~/Checks" -c Release -- life server/towns            # the town's life rule by rule (docs/town-life.md §12)
 dotnet run --project "unity/Tools~/Checks" -c Release -- calendar server/towns        # weekends, holidays, 180 school days, the school run, market day (docs/town-calendar.md)
+dotnet run --project "unity/Tools~/Checks" -c Release -- company server/towns         # townsfolk stopped and led about by a player: held where they're said to be, then back to their day (docs/npc-company.md)
 dotnet run --project "unity/Tools~/Checks" -c Release -- arrival server/towns          # driving into a town hands over its street life made ahead: the same cars, signals and stalls on a fresh traffic, caught up a few ms a frame
 dotnet run --project "unity/Tools~/Checks" -- county server/test/county-vectors.json   # the county lays out, drives end to end, and the server's copy agrees
 

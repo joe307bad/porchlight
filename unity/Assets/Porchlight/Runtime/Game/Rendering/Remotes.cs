@@ -31,6 +31,8 @@ namespace Porchlight.Rendering
         public string appearance;
         public bool away;
         public double t;
+        /// <summary>The townsfolk in their company (Explore/Company.cs's string, in the space you're in), '' for nobody.</summary>
+        public string company;
     }
 
     public struct RemoteDriver

@@ -271,6 +271,11 @@ export interface EntityFocus {
   day?: DayView;
   /** A person's last few trips. */
   recent?: { purpose: string; mode: string; to: string; started: string; ended: string | null; made: boolean; failed: string | null }[];
+  /**
+   * The last few times a player stopped them (Life/Interrupt.cs): when, seconds stood chatting and following, what
+   * they were doing, and all that in a line. Older servers: none.
+   */
+  met?: { started: string; ended: string | null; stopped: number; followed: number; during: string; what: string }[];
 }
 
 /** Where someone is in their day (sim's Focus.cs Day). */
@@ -278,15 +283,50 @@ export interface DayView {
   /** Who they are, and the rule their day was drawn up by. */
   who: string;
   rule: string;
-  /** Today's trips: made or failed, the one under way, the next and the later ones (and tomorrow's, once planned). */
-  entries: { at: number; time: string; tomorrow: boolean; what: string; mode: string | null; status: 'done' | 'failed' | 'now' | 'next' | 'later'; note: string | null }[];
+  /**
+   * Today's trips, in order: made or failed, the times a player stopped them (`met`: how long chatting and following),
+   * the one under way (or a player holding them now), the next and the later ones (and tomorrow's, once planned).
+   */
+  entries: DayEntry[];
   /** What happens next, and what decides it, in a sentence. */
   decides: string;
 }
 
-/** A day's entry's mark: ✓ made, ✗ couldn't be, ▶ under way, → next, · later. */
-export function dayMark(status: DayView['entries'][number]['status']): string {
-  return { done: '✓', failed: '✗', now: '▶', next: '→', later: '·' }[status];
+export interface DayEntry {
+  at: number;
+  time: string;
+  tomorrow: boolean;
+  what: string;
+  mode: string | null;
+  status: 'done' | 'failed' | 'met' | 'now' | 'next' | 'later';
+  note: string | null;
+}
+
+/** A day's entry's mark: ✓ made, ✗ couldn't be, ◆ stopped by a player, ▶ under way, → next, · later. */
+export function dayMark(status: DayEntry['status']): string {
+  return { done: '✓', failed: '✗', met: '◆', now: '▶', next: '→', later: '·' }[status];
+}
+
+/** How much of a day the focus lists: the latest this many of what's been, and the first this many of what's to come. */
+export const DAY_PAST = 5;
+export const DAY_AHEAD = 4;
+
+/**
+ * A person's day as the focus lists it: what they've done (trips made or not, and the times a player stopped them),
+ * what's under way, and what they'll do, each a line ("8:15 AM", its mark, what and how). Everything under way is
+ * kept; of the rest, the latest DAY_PAST before it and the first DAY_AHEAD after (`earlier`/`later`: how many left out).
+ */
+export function dayLines(day: DayView | undefined): { lines: { when: string; mark: string; text: string; note: string | null; status: DayEntry['status'] }[]; earlier: number; later: number } {
+  if (!day) return { lines: [], earlier: 0, later: 0 };
+  const past = day.entries.filter((e) => e.status === 'done' || e.status === 'failed' || e.status === 'met');
+  const now = day.entries.filter((e) => e.status === 'now');
+  const ahead = day.entries.filter((e) => e.status === 'next' || e.status === 'later');
+  const shown = [...past.slice(-DAY_PAST), ...now, ...ahead.slice(0, DAY_AHEAD)];
+  return {
+    lines: shown.map((e) => ({ when: `${e.tomorrow ? 'tmrw ' : ''}${e.time}`, mark: dayMark(e.status), text: e.mode ? `${e.what}, ${e.mode}` : e.what, note: e.note, status: e.status })),
+    earlier: Math.max(0, past.length - DAY_PAST),
+    later: Math.max(0, ahead.length - DAY_AHEAD),
+  };
 }
 
 /** What's focused on: a town's car or person, by who it is. */
