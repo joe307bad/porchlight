@@ -223,6 +223,8 @@ def export(folder, name):
     bpy.context.view_layer.update()
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_yup=True, export_apply=True,
                               export_materials="EXPORT", export_animations=False, export_lights=False, export_cameras=False)
+    from kenney import write_meta
+    write_meta(path)
     print(f"wrote {path}")
 
 

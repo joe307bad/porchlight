@@ -80,11 +80,13 @@ namespace Porchlight.Rendering
 
         static class C
         {
-            public const int grass = 0x86bd5b, lawn = 0x95c964, sand = 0xe6d49a, rock = 0x9c968c, soil = 0x7a5638, paving = 0xbdb6a4;
-            public const int plazaA = 0xddd2b6, plazaB = 0xcdc1a2, bed = 0x6f8a86, bank = 0x8f7656, slab = 0x6b5238, asphalt = 0x6b6b6b;
-            public const int kerb = 0xe8e4d8, joint = 0xaaa491, crack = 0x8e8877;
-            public const int sidewalk = 0xd8d3bf, curb = 0xb3ad98, lane = 0xece7d2, parking = 0x747472, driveway = 0xb9b2a0, path = 0xc9a46e, stone = 0xa39d8a, stoneShade = 0x7d7768;
-            public const int shedWall = 0xb07a4a, shedRoof = 0x5b4636, lampPost = 0x3b3f47, water = 0x5d9bc8;
+            // Brighter and a touch cooler than they were, near the Kenney kits' own colours (their slates and creams),
+            // so the ground sits with the buildings and props on it rather than under them (docs/streetscape.md).
+            public const int grass = 0x84c661, lawn = 0x95d26b, sand = 0xf0dba0, rock = 0x9a9aa6, soil = 0x8a5f3c, paving = 0xc9c3b4;
+            public const int plazaA = 0xf0e0c4, plazaB = 0xdcc8a8, bed = 0x6f8a86, bank = 0x8f7656, slab = 0x6b5238, asphalt = 0x5f6370;
+            public const int kerb = 0xeceef4, joint = 0xa9a9b8, crack = 0x868a99;
+            public const int sidewalk = 0xdedbd0, curb = 0xa8adc0, lane = 0xfff0c8, parking = 0x6a6e7c, driveway = 0xc4c1b8, path = 0xdcb07a, stone = 0xa7a8b4, stoneShade = 0x7f8090;
+            public const int lampPost = 0x3b3f47, water = 0x58a6dc;
         }
 
         const int GLASS = 0x8fb8e8;
@@ -280,7 +282,8 @@ namespace Porchlight.Rendering
                 layer.Build("roads", still);
                 yield return "roads";
             }
-            var sheds = new MeshBuilder(palette);
+            var sheds = new GameObject("sheds").transform;
+            sheds.SetParent(still, false);
             foreach (var part in AddHouses(rng, HOUSES_A_PART)) yield return "houses" + part;
             yield return "houses";
             // Rooms are furnished from a stream of their own, so the rest of the town doesn't move when they change.
@@ -305,6 +308,8 @@ namespace Porchlight.Rendering
             yield return "interiors";
             foreach (var part in AddYards(sheds, rng)) yield return "yards" + (part < 0 ? "" : part.ToString());
             yield return "yards";
+            // The parks' ponds kept clear of trees first (they take nothing from the town's stream).
+            PlanPonds();
             foreach (var part in AddTrees(rng)) yield return "trees" + part;
             yield return "trees";
             AddPlazaDecor(rng);
@@ -320,7 +325,6 @@ namespace Porchlight.Rendering
             yield return "zoo";
             AddDocks();
             yield return "ports";
-            if (!sheds.Empty) sheds.Build("sheds", still);
             yield return "sheds";
             foreach (var part in AddLamps(rng)) yield return "lamps" + part;
             yield return "places";
@@ -330,6 +334,13 @@ namespace Porchlight.Rendering
             AddFountain();
             _ = palette.Material;
             yield return "signs";
+            // The streets' and skyline's dressing: last, from a stream of its own, so nothing before it moves.
+            var dress = new Rng($"{model.seed}::dress");
+            foreach (var part in AddFrontYards(dress)) yield return "dressing" + part;
+            AddHydrants();
+            AddPonds(dress);
+            foreach (var part in AddSkyline(dress)) yield return "dressing" + part;
+            yield return "dressing";
             foreach (var part in Survey()) yield return "survey" + part;
             yield return "survey";
             // Combined a share at a time (each share its own batches), not the whole town in one frame. Its own

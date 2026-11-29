@@ -213,6 +213,9 @@ namespace Porchlight.EditorTools
 
         static bool IsBuilding(string name) => name.StartsWith("suburban/building") || name.StartsWith("commercial/building") || name.StartsWith("industrial/building");
 
+        /// <summary>Our own pieces made in a kit's colours (turrets, steeples, sheds: Tools~/streets/architecture.py), saved beside its models as pl-*.</summary>
+        static bool IsAddOn(string name) => name.Contains("/pl-");
+
         static List<ModelLibrary.Kit> Kits()
         {
             var kits = new List<ModelLibrary.Kit>();
@@ -353,12 +356,13 @@ namespace Porchlight.EditorTools
                 go.transform.localRotation = Quaternion.Euler(0, yaw, 0) * go.transform.localRotation;
                 go = holder;
             }
-            var withWindows = IsBuilding(name) ? kits.Find(k => k.name == kit) : null;
+            // A building's windows glow at night, and so do those of the add-ons stood on one (Tools~/streets/architecture.py).
+            var withWindows = IsBuilding(name) || IsAddOn(name) ? kits.Find(k => k.name == kit) : null;
             ModelLibrary.Ground ground = null;
             if (withWindows != null)
             {
                 SplitWindows(go, name, withWindows);
-                ground = Buildings.Open(go, name, withWindows.windows, Out + "/Meshes");
+                if (IsBuilding(name)) ground = Buildings.Open(go, name, withWindows.windows, Out + "/Meshes");
             }
             var bounds = BoundsOf(go);
             var prefab = Save(go, name);

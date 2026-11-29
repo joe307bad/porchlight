@@ -91,6 +91,7 @@ namespace Porchlight.Rendering
                     double halfX = alongX ? len / 2 : depth / 2;
                     double halfY = alongX ? depth / 2 : len / 2;
                     boxes.Add(new Box { x0 = at.x - halfX, y0 = at.y - halfY, x1 = at.x + halfX, y1 = at.y + halfY, top = m.size.y * sy });
+                    placedPieces.Add(new Placed { house = house, model = m, shell = shell, index = shells.Count, variation = variation, k = k, split = split, at = at, len = len, depth = depth, sx = sx, sy = sy, sz = sz });
                     shells.Add(shell);
                     var piece = new Piece { model = shell.transform.GetChild(0), ground = m.ground };
                     pieces.Add(piece);
@@ -258,7 +259,9 @@ namespace Porchlight.Rendering
         {
             if (room < 0 || room >= shells.Count) return 0;
             double top = 0;
-            foreach (var r in shells[room].GetComponentsInChildren<Renderer>(true)) top = Math.Max(top, r.bounds.max.y);
+            // Its own walls and roof: not what's stood on them (a steeple, a billboard: Skyline.cs).
+            foreach (var r in shells[room].GetComponentsInChildren<Renderer>(true))
+                if (!IsDressing(r.transform, shells[room].transform)) top = Math.Max(top, r.bounds.max.y);
             return top - root.transform.position.y;
         }
 
@@ -618,7 +621,7 @@ namespace Porchlight.Rendering
         }
 
         /// <summary>Gardens, sheds and fences, a share of the rows (then of the fences) at a time.</summary>
-        IEnumerable<int> AddYards(MeshBuilder sheds, Rng rng)
+        IEnumerable<int> AddYards(Transform sheds, Rng rng)
         {
             const int ROWS_A_PART = 16, FENCES_A_PART = 300;
             int w = model.width, h = model.height;
@@ -649,7 +652,7 @@ namespace Porchlight.Rendering
                             Props.Place(crop, props, x + ox, y + oy, r, cs, sy, cs, castShadows: false);
                         }
                     }
-                    else if (use == Use.SHED) AddShed(sheds, x + 0.5, y + 0.5, rng.Chance(0.5));
+                    else if (use == Use.SHED) AddShedModel(sheds, x, y, rng.Chance(0.5));
                 }
             }
             var fence = library.Get("suburban/fence");
@@ -664,33 +667,6 @@ namespace Porchlight.Rendering
                 double rot = f.side == Facing.N || f.side == Facing.S ? 0 : Math.PI / 2;
                 Props.Place(fence, props, (a.x + b.x) / 2, (a.y + b.y) / 2, rot, fsx * length, 1.3, 1.3);
             }
-        }
-
-        static void AddShed(MeshBuilder b, double cx, double cy, bool turned)
-        {
-            double hw = turned ? 0.3 : 0.36;
-            double hd = turned ? 0.36 : 0.3;
-            const double wall = 0.42;
-            const double ridge = 0.64;
-            b.Box(cx - hw, cy - hd, cx + hw, cy + hd, 0, wall, C.shedWall);
-            const double o = 0.05;
-            if (turned)
-            {
-                b.Quad(v(cx - hw - o, wall - 0.03, cy - hd - o), v(cx, ridge, cy - hd - o), v(cx, ridge, cy + hd + o), v(cx - hw - o, wall - 0.03, cy + hd + o), C.shedRoof, new V3(-1, 1, 0));
-                b.Quad(v(cx + hw + o, wall - 0.03, cy - hd - o), v(cx, ridge, cy - hd - o), v(cx, ridge, cy + hd + o), v(cx + hw + o, wall - 0.03, cy + hd + o), C.shedRoof, new V3(1, 1, 0));
-                foreach (double y in new[] { cy - hd, cy + hd })
-                    b.Quad(v(cx - hw, wall, y), v(cx, ridge - 0.02, y), v(cx, ridge - 0.02, y), v(cx + hw, wall, y), C.shedWall, new V3(0, 0, y < cy ? -1 : 1));
-            }
-            else
-            {
-                b.Quad(v(cx - hw - o, wall - 0.03, cy - hd - o), v(cx - hw - o, ridge, cy), v(cx + hw + o, ridge, cy), v(cx + hw + o, wall - 0.03, cy - hd - o), C.shedRoof, new V3(0, 1, -1));
-                b.Quad(v(cx - hw - o, wall - 0.03, cy + hd + o), v(cx - hw - o, ridge, cy), v(cx + hw + o, ridge, cy), v(cx + hw + o, wall - 0.03, cy + hd + o), C.shedRoof, new V3(0, 1, 1));
-                foreach (double x in new[] { cx - hw, cx + hw })
-                    b.Quad(v(x, wall, cy - hd), v(x, ridge - 0.02, cy), v(x, ridge - 0.02, cy), v(x, wall, cy + hd), C.shedWall, new V3(x < cx ? -1 : 1, 0, 0));
-            }
-            const int door = 0x4a3426;
-            if (turned) b.Quad(v(cx + hw + 0.005, 0, cy - 0.1), v(cx + hw + 0.005, 0, cy + 0.1), v(cx + hw + 0.005, 0.32, cy + 0.1), v(cx + hw + 0.005, 0.32, cy - 0.1), door, new V3(1, 0, 0));
-            else b.Quad(v(cx - 0.1, 0, cy + hd + 0.005), v(cx + 0.1, 0, cy + hd + 0.005), v(cx + 0.1, 0.32, cy + hd + 0.005), v(cx - 0.1, 0.32, cy + hd + 0.005), door, new V3(0, 0, 1));
         }
 
         /// <summary>The trees, bushes, rocks and flowers, a few rows of tiles a part (in the same order, so the same town).</summary>
@@ -1046,46 +1022,6 @@ namespace Porchlight.Rendering
             text.overflowMode = TextOverflowModes.Ellipsis;
             text.rectTransform.sizeDelta = new Vector2((float)(Signs.BLADE_LENGTH * 0.9), (float)(Signs.BLADE_HEIGHT * 0.8));
             go.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
-        }
-
-        /// <summary>The plaza fountain: a stone basin and spout, water, and spray (a particle system).</summary>
-        void AddFountain()
-        {
-            var well = model.landmarks.Find(l => l.kind == LandmarkKind.Well);
-            if (well == null) return;
-            fountainAt = new Vec2(Math.Floor(well.at.x) + 0.5, Math.Floor(well.at.y) + 0.5);
-            var at = Coords.Map(fountainAt.x, fountainAt.y);
-            var stone = Materials.Lit(C.stone);
-            Shape(PrimitiveType.Cylinder, still, at + new Vector3(0, 0.1f, 0), new Vector3(0.92f, 0.1f, 0.92f), stone, true, "basin");
-            Shape(PrimitiveType.Cylinder, still, at + new Vector3(0, 0.25f, 0), new Vector3(0.14f, 0.25f, 0.14f), stone, true, "spout");
-            Shape(PrimitiveType.Cylinder, still, at + new Vector3(0, 0.5f, 0), new Vector3(0.3f, 0.03f, 0.3f), stone, true, "bowl");
-            Shape(PrimitiveType.Cylinder, still, at + new Vector3(0, 0.19f, 0), new Vector3(0.78f, 0.011f, 0.78f), Materials.Lit(0x7fbde3, 0.9f), false, "pool");
-
-            var spray = new GameObject("spray");
-            spray.transform.SetParent(root.transform, false);
-            spray.transform.localPosition = at + new Vector3(0, 0.52f, 0);
-            spray.transform.localRotation = Quaternion.Euler(-90, 0, 0);
-            var ps = spray.AddComponent<ParticleSystem>();
-            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-            var main = ps.main;
-            main.duration = 1;
-            main.loop = true;
-            main.startLifetime = 0.75f;
-            main.startSpeed = 1.1f;
-            main.startSize = 0.05f;
-            main.gravityModifier = 0.32f;
-            main.maxParticles = 200;
-            main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startColor = new Color(0.85f, 0.94f, 1f, 0.85f);
-            var emission = ps.emission;
-            emission.rateOverTime = 60;
-            var shape = ps.shape;
-            shape.shapeType = ParticleSystemShapeType.Cone;
-            shape.angle = 18;
-            shape.radius = 0.02f;
-            var renderer = spray.GetComponent<ParticleSystemRenderer>();
-            renderer.sharedMaterial = Materials.Particles(Color.white);
-            ps.Play();
         }
     }
 }
