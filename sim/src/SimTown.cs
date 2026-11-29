@@ -48,6 +48,12 @@ namespace Porchlight.Sim
         bool takenSynced;
         /// <summary>The players here (tiles), which cars stop for.</summary>
         List<Vec2> obstacles = new List<Vec2>();
+        /// <summary>
+        /// The townsfolk in the players' company (Explore/Company.cs) as last told, and those held for it: where each
+        /// player's game says, out of their own stroll or day, till they're let go.
+        /// </summary>
+        List<CompanyEntry> company = new List<CompanyEntry>();
+        readonly HeldPeople held = new HeldPeople();
         public readonly Delta delta = new Delta();
         /// <summary>The townsfolk's looks past `basePeople`, changed since last asked.</summary>
         public bool looksChanged;
@@ -103,6 +109,18 @@ namespace Porchlight.Sim
         /// <summary>Where the players here are now (tiles, the town's frame).</summary>
         public void SetObstacles(List<Vec2> at) => obstacles = at;
 
+        /// <summary>Everyone in the players' company here now (tiles, the town's frame): held from the next tick, and anyone not listed let go.</summary>
+        public void SetCompany(List<CompanyEntry> list) => company = list ?? new List<CompanyEntry>();
+
+        /// <summary>How many townsfolk are held in a player's company now.</summary>
+        public int Held => held.Count;
+
+        /// <summary>Is townsfolk record `record` in a player's company now?</summary>
+        public bool IsHeld(int record) => held.Holds(record);
+
+        /// <summary>The townsfolk records that stroll by themselves (the town's walkers come after them).</summary>
+        int Wanderers => basePeople - traffic.walkers.Count;
+
         /// <summary>
         /// The room's list of taken cars ("t3,p12,…"): out of the traffic, their drivers onto the
         /// pavement (as the host's game did), except those taken before this town was told.
@@ -152,6 +170,8 @@ namespace Porchlight.Sim
         public void Step(long? moment = null)
         {
             if (moment != null && traffic.life.Started && moment.Value - traffic.Clock > CATCH_UP_MS) traffic.Restart(moment.Value);
+            // The players' company first: held where they say (a town's life started again holds them again), or let go.
+            held.Apply(company, people, traffic, layout.sidewalks, Wanderers, TICK);
             for (double left = TICK; left > 1e-9; left -= SLICE)
             {
                 double dt = Math.Min(SLICE, left);
@@ -316,7 +336,8 @@ namespace Porchlight.Sim
                     if (slot < 0 && i >= 0)
                     {
                         string name = PersonNames.Wanderer(life.seed, i);
-                        return new { wanderer = true, name, doing = PersonNames.WANDERING, line = $"{name} · {PersonNames.WANDERING}" };
+                        string doing = HeldDoing(i) ?? PersonNames.WANDERING;
+                        return new { wanderer = true, name, doing, line = $"{name} · {doing}" };
                     }
                     if (slot < 0 || slot >= life.personSlots.Length) return new { wanderer = true };
                     id = life.PersonInSlot(slot);
@@ -333,6 +354,14 @@ namespace Porchlight.Sim
                 // Their place in the tick's records (past the wanderers), for Manage to follow.
                 d["slot"] = (int)d["slot"] + basePeople - life.personSlots.Length;
             return o;
+        }
+
+        /// <summary>What a wanderer in a player's company is doing (null: they're not).</summary>
+        string HeldDoing(int record)
+        {
+            foreach (var e in company)
+                if (e.record == record && held.Holds(record)) return e.mode == CompanyMode.Stopped ? "Stopped to chat" : "Following someone";
+            return null;
         }
 
         Dictionary<int, int> buildingIndex;

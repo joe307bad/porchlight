@@ -1105,9 +1105,32 @@ namespace Porchlight.App
                     var p = players[i];
                     p.x += o.x;
                     p.z += o.y;
+                    if (!string.IsNullOrEmpty(p.company)) p.company = Porchlight.Explore.Company.Encode(ShiftCompany(Porchlight.Explore.Company.Parse(p.company), o.x, o.y));
                     players[i] = p;
                 }
+            // The room's townsfolk are only the room town's: out of it, nobody's in anyone's company here.
+            if (!Shared) foreach (var p in players) p.company = "";
             view.SyncRemotes(players, me);
+        }
+
+        /// <summary>Your company, in the room's terms: only while you're in its town (its townsfolk are the room's).</summary>
+        public List<Porchlight.Explore.CompanyEntry> CompanyNow()
+        {
+            if (!Shared) return new List<Porchlight.Explore.CompanyEntry>();
+            var o = Shift;
+            return ShiftCompany(view.CompanyNow(), -o.x, -o.y);
+        }
+
+        static List<Porchlight.Explore.CompanyEntry> ShiftCompany(List<Porchlight.Explore.CompanyEntry> list, double dx, double dy)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                var e = list[i];
+                e.x += dx;
+                e.y += dy;
+                list[i] = e;
+            }
+            return list;
         }
 
         public void ClearRemotes() => view.ClearRemotes();

@@ -16,8 +16,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import type { CompanyEntry } from '../multiplayer/company.ts';
 
-const IN_TOWNS = 1, IN_PLAYERS = 2, IN_TAKEN = 3, IN_ASK = 4;
+const IN_TOWNS = 1, IN_PLAYERS = 2, IN_TAKEN = 3, IN_ASK = 4, IN_COMPANY = 5;
 const OUT_READY = 1, OUT_TICK = 2, OUT_LOOKS = 3, OUT_STATS = 4, OUT_LIFE = 5, OUT_ANSWER = 6;
 /** How long an ASK waits for its ANSWER (ms). */
 const ASK_MS = 2_000;
@@ -298,6 +299,28 @@ export class SimPool {
       this.workers[i].send(IN_PLAYERS, Buffer.concat([head, ...parts[i]]));
     }
   }
+
+  /**
+   * The townsfolk in the players' company, town by town (company.ts): held where they say, and anyone not listed
+   * let go. Each worker's told while any of its towns has someone held, and once more when none has.
+   */
+  setCompany(company: Map<string, CompanyEntry[]>): void {
+    const parts: { id: number; people: number[][] }[][] = this.workers.map(() => []);
+    for (const [key, list] of company) {
+      const town = this.byKey.get(key);
+      if (!town || list.length === 0) continue;
+      parts[this.workerOf(town.id)].push({ id: town.id, people: list.map((e) => [e.record, e.mode, e.x, e.z, e.heading]) });
+    }
+    for (let i = 0; i < this.workers.length; i++) {
+      const any = parts[i].length > 0;
+      if (!any && !this.companySent[i]) continue;
+      this.companySent[i] = any;
+      this.workers[i].send(IN_COMPANY, json(parts[i]));
+    }
+  }
+
+  /** Each worker was last told someone's held (so it's told once more when nobody is). */
+  private readonly companySent: boolean[] = [];
 
   /** The cars someone's in, in this town ("t3", "p12"; the room's `taken`). */
   setTaken(key: string, list: string[]): void {

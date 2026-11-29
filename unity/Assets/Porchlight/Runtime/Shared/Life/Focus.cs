@@ -322,6 +322,8 @@ namespace Porchlight.Life
         {
             if (id < 0 || id >= people.Count) return null;
             var p = people[id];
+            string held = HeldText(id);
+            if (held != null) return held;
             return p.trip != null ? PurposeText(p.trip.purpose) : p.where == Where.OffMap ? "Out of town" : !p.at.border && p.at.id == MARKET ? (p.kind == PersonKind.Stallholder ? "At their stall" : "At the market") : "Indoors";
         }
 
@@ -334,7 +336,7 @@ namespace Porchlight.Life
             int done = 0, left = 0;
             if (p.recent != null) foreach (var t in p.recent) if (TownClock.DayOf(t.started) == today) done++;
             for (int k = p.next; k < p.plan.Count; k++) if (p.plan[k].depart >= 0 && TownClock.DayOf(DayStart(p.day) + p.plan[k].depart) == today) left++;
-            string doing = p.trip != null ? $"{PurposeText(p.trip.purpose)}, by {ModeText(p.trip.mode)}" : p.where == Where.OffMap ? "Out of town" : !p.at.border && p.at.id == MARKET ? (p.kind == PersonKind.Stallholder ? "At their stall" : "At the market") : "Indoors";
+            string doing = HeldText(id) is string held ? (p.trip != null ? $"{held}, on the way: {Lower(PurposeText(p.trip.purpose))}" : held) : p.trip != null ? $"{PurposeText(p.trip.purpose)}, by {ModeText(p.trip.mode)}" : p.where == Where.OffMap ? "Out of town" : !p.at.border && p.at.id == MARKET ? (p.kind == PersonKind.Stallholder ? "At their stall" : "At the market") : "Indoors";
             string where = p.trip != null ? $"trip {done + 1} of {done + 1 + left} today" : $"{done} trip{(done == 1 ? "" : "s")} today, {left} to go";
             return $"{NameOf(p.id)} · {doing} · {where}";
         }

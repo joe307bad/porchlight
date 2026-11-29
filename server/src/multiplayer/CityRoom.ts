@@ -29,6 +29,7 @@ import { played, RaceWatch, type CourseLine } from './played.ts';
 import { cleanLook, revOf, starterTowns, type EndReason, type Snapshot } from './persistence.ts';
 import { describeClient, parseClient, parsePerf, SessionPerf, short, type ClientInfo } from './telemetry.ts';
 import { County, mineSlot } from '../county.ts';
+import { COMPANY_STALE_MS, encodeCompany, nearby, parseCompany, unclaimed, type CompanyEntry } from './company.ts';
 import {
   ANIM_DRIVE,
   ANIM_IDLE,
@@ -41,6 +42,7 @@ import {
   CLOSE_TOWN_REBUILT,
   HOST_SILENT_MS,
   MSG_CAR,
+  MSG_COMPANY,
   MSG_CORRECT,
   MSG_DOTS,
   MSG_LOOK,
@@ -189,6 +191,9 @@ interface PlayerRuntime {
   drops: number;
   /** More on why it ended (a kick's reason, a close code), for its row and the log. */
   endDetail: string | null;
+  /** The townsfolk in their company (company.ts), and when they last said (ms). */
+  company: CompanyEntry[];
+  companyAt: number;
 }
 
 /** Characters being played right now, across every room in this process. */
@@ -372,6 +377,12 @@ export class CityRoom extends Room<{ state: CityState }> {
       // Applied as it arrives (in order: the socket keeps it), not on the next tick.
       this.applyMove(rt, move, Date.now());
     });
+    this.onMessage(MSG_COMPANY, (client, raw: unknown) => {
+      const rt = this.admit(client);
+      if (!rt || !rt.track.anchored) return;
+      const list = parseCompany(raw, { x: rt.player.x, z: rt.player.z }, this.bounds);
+      if (list) this.setCompany(rt, list, Date.now());
+    });
     this.onMessage(MSG_TELEPORT, (client, raw: unknown) => {
       const rt = this.admit(client);
       const m = raw as { x?: unknown; z?: unknown } | null;
@@ -549,6 +560,7 @@ export class CityRoom extends Room<{ state: CityState }> {
       const player = new Player();
       player.id = auth.characterId;
       player.name = auth.name;
+      player.company = '';
       const unlocks = earned.filter((u) => UNLOCKS.includes(u));
       const look = saved?.look ?? auth.look ?? '';
       player.appearance = look && lookAllowed(look, unlocks) ? look : '';
@@ -589,8 +601,8 @@ export class CityRoom extends Room<{ state: CityState }> {
         moves: false,
         race: null,
         earning: Promise.resolve(),
-        // Moves come about 30 a second, and the host's world 10: room for those and the odd teleport, look or car.
-        rate: new RateLimit(60),
+        // Moves come about 30 a second, the host's world 10 and their company 10: room for those and the odd teleport, look or car.
+        rate: new RateLimit(75),
         worldRate: new RateLimit(WORLD_PER_SECOND),
         strikes: new Strikes(),
         change: 0,
@@ -603,6 +615,8 @@ export class CityRoom extends Room<{ state: CityState }> {
         perf: new SessionPerf(),
         drops: 0,
         endDetail: null,
+        company: [],
+        companyAt: 0,
       });
       // Driving in from next door: they're where they say (it's this room's ground), and their
       // first move is held to the speed limit from there, like any other.
@@ -798,6 +812,28 @@ export class CityRoom extends Room<{ state: CityState }> {
     }
   }
 
+  /** Everyone in someone's company here (company.ts), for the server's town to hold. */
+  *companyList(): Generator<CompanyEntry> {
+    for (const rt of this.runtime.values()) if (!rt.finished) yield* rt.company;
+  }
+
+  /**
+   * What a player says is in their company now (checked: company.ts), less anyone already in someone else's here:
+   * the first to stop someone keeps them, and the other's game sees they're taken (Player.company) and lets go.
+   */
+  private setCompany(rt: PlayerRuntime, list: CompanyEntry[], now: number): void {
+    const taken = new Set<number>();
+    for (const o of this.runtime.values()) if (o !== rt && !o.finished) for (const e of o.company) taken.add(e.record);
+    // Someone new in it has to be where the town has them (the server's, or the host's): you only stop someone you're by.
+    const had = new Set(rt.company.map((e) => e.record));
+    const town = list.length && this.state.host === SERVER_HOST ? sim()?.running(this.town, now) : null;
+    const people = town ? town.people : this.world && now - this.world.at < COMPANY_STALE_MS ? this.world.people : null;
+    rt.company = unclaimed(nearby(list, had, people), taken);
+    rt.companyAt = now;
+    const s = encodeCompany(rt.company);
+    if (rt.player.company !== s) rt.player.company = s;
+  }
+
   /** The cars someone's in here ("t3", "p12"). */
   takenList(): Iterable<string> {
     return this.taken;
@@ -873,6 +909,8 @@ export class CityRoom extends Room<{ state: CityState }> {
     const start = performance.now();
     const now = Date.now();
     for (const rt of this.runtime.values()) {
+      // Company not said again for a while (a frozen tab, dropped and maybe coming back): let go.
+      if (rt.company.length > 0 && now - rt.companyAt > COMPANY_STALE_MS) this.setCompany(rt, [], now);
       if (rt.finished || !rt.client) continue;
       if (rt.client.state === ClientState.JOINING && now - rt.connectedAt > joinAck.ms) {
         this.dropUnacked(rt);

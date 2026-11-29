@@ -7,6 +7,8 @@
 //        2 PLAYERS  u16 n, n × (u32 town, u16 count, count × (f32 x, f32 y)): where players are (tiles)
 //        3 TAKEN    JSON { id, taken: ["t3", …] }: the cars someone's in
 //        4 ASK      JSON { ask, town, kind: car|person|building|ground…, i }: about one car, person or building now
+//        5 COMPANY  JSON [{ id, people: [[record, mode, x, y, heading], …] }]: the townsfolk in the players'
+//                   company, town by town (Explore/Company.cs); a town not listed has nobody held
 //   out  1 READY    JSON { id, cars, people, roads, roadNames, zoning, buildings, parks } once a town's made (roads: its
 //                   streets, for Manage's map, SimTown.Roads; zoning and buildings: what each building
 //                   is for, Zoning.cs; parks: each one's middle and outline, Parks.cs), or { id, error }
@@ -42,7 +44,7 @@ namespace Porchlight.Sim
 {
     static class Program
     {
-        const byte IN_TOWNS = 1, IN_PLAYERS = 2, IN_TAKEN = 3, IN_ASK = 4;
+        const byte IN_TOWNS = 1, IN_PLAYERS = 2, IN_TAKEN = 3, IN_ASK = 4, IN_COMPANY = 5;
         const byte OUT_READY = 1, OUT_TICK = 2, OUT_LOOKS = 3, OUT_STATS = 4, OUT_LIFE = 5, OUT_ANSWER = 6;
         const int LIFE_MS = 1000;
         const int TICK_MS = 100;
@@ -145,6 +147,7 @@ namespace Porchlight.Sim
                         case IN_PLAYERS: SetPlayers(m.body); break;
                         case IN_TAKEN: SetTaken(m.body); break;
                         case IN_ASK: Ask(m.body); break;
+                        case IN_COMPANY: SetCompany(m.body); break;
                         default: Log($"unknown message {m.type}"); break;
                     }
                 }
@@ -215,6 +218,41 @@ namespace Porchlight.Sim
             }
             // Not listed: nobody's there.
             foreach (var town in towns.Values) if (!seen.Contains(town.id)) town.SetObstacles(new List<Vec2>());
+        }
+
+        /// <summary>The townsfolk in the players' company, town by town; a town not listed has nobody held (its players let everyone go).</summary>
+        static void SetCompany(byte[] body)
+        {
+            var list = JsonSerializer.Deserialize<List<CompanySpec>>(body) ?? new List<CompanySpec>();
+            var seen = new HashSet<int>();
+            foreach (var t in list)
+            {
+                if (t == null || !towns.TryGetValue(t.id, out var town)) continue;
+                seen.Add(t.id);
+                town.SetCompany(ReadCompany(t.people));
+            }
+            foreach (var town in towns.Values) if (!seen.Contains(town.id)) town.SetCompany(null);
+        }
+
+        /// <summary>[[record, mode, x, y, heading], …] as entries; anything malformed is left out.</summary>
+        public static List<Porchlight.Explore.CompanyEntry> ReadCompany(List<double[]> people)
+        {
+            var o = new List<Porchlight.Explore.CompanyEntry>();
+            if (people == null) return o;
+            foreach (var e in people)
+            {
+                if (e == null || e.Length < 5 || !e.All(double.IsFinite)) continue;
+                int mode = (int)e[1];
+                if (e[0] < 0 || e[0] > Porchlight.Explore.Company.MAX_RECORD || mode < 1 || mode > 3) continue;
+                o.Add(new Porchlight.Explore.CompanyEntry { record = (int)e[0], mode = (Porchlight.Explore.CompanyMode)mode, x = e[2], y = e[3], heading = e[4] });
+            }
+            return o;
+        }
+
+        sealed class CompanySpec
+        {
+            public int id { get; set; }
+            public List<double[]> people { get; set; }
         }
 
         static void SetTaken(byte[] body)

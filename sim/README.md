@@ -53,6 +53,7 @@ then the body. Log lines go to stderr.
 | 2 PLAYERS | u16 towns, then for each: u32 id, u16 n, n × (f32 x, f32 y), little-endian |
 | 3 TAKEN   | JSON `{ id, taken: ["t3", "p12"] }` |
 | 4 ASK     | JSON `{ ask, town, kind: "car" \| "person" \| "building" \| "focus-car" \| "focus-person", i, by? }`: about one car slot, person (townsfolk index) or building (zoning's index) now; or Manage's focus on a car or person (its decision tree, queue and way ahead: [docs/town-life.md](../docs/town-life.md) §11), `i` being where it's drawn (`by: "slot"`) or who it is (`by: "id"`) |
+| 5 COMPANY | JSON `[{ id, people: [[record, mode, x, y, heading], …] }]`: the townsfolk in the players' company, town by town, held where the players say till they're dropped from it ([docs/npc-company.md](../docs/npc-company.md)). Sent every 100 ms while any town has someone held, once more when none has; a town not listed has nobody held |
 
 | Out | Body |
 | --- | --- |

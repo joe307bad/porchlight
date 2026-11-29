@@ -10,7 +10,7 @@ import { startGameServer, type GameServer } from '../src/multiplayer/index.ts';
 import { joinAck } from '../src/multiplayer/CityRoom.ts';
 import { played } from '../src/multiplayer/played.ts';
 import { MemoryPersistence, STARTER_TOWNS } from '../src/multiplayer/persistence.ts';
-import { CLOSE_JOIN_UNACKED, CLOSE_SIGNED_IN_ELSEWHERE, HOST_SILENT_MS, IN_USE, MSG_CAR, MSG_CORRECT, MSG_DOTS, MSG_GOTO, MSG_LOOK, MSG_MISSION_DONE, MSG_NIGHT, MSG_PERF, MSG_PING, MSG_PONG, MSG_SPAWN, MSG_TAKE, MSG_UNLOCK, MSG_UNLOCKS, MSG_WORLD, type CorrectMessage, type GotoMessage, type SpawnMessage } from '../src/multiplayer/protocol.ts';
+import { CLOSE_JOIN_UNACKED, CLOSE_SIGNED_IN_ELSEWHERE, HOST_SILENT_MS, IN_USE, MSG_CAR, MSG_COMPANY, MSG_CORRECT, MSG_DOTS, MSG_GOTO, MSG_LOOK, MSG_MISSION_DONE, MSG_NIGHT, MSG_PERF, MSG_PING, MSG_PONG, MSG_SPAWN, MSG_TAKE, MSG_UNLOCK, MSG_UNLOCKS, MSG_WORLD, type CorrectMessage, type GotoMessage, type SpawnMessage } from '../src/multiplayer/protocol.ts';
 
 const SECRET = 'x'.repeat(40);
 const APP = 'http://localhost:5173';
@@ -448,6 +448,37 @@ test('the town is shared: one host sends its traffic, and night and taken cars a
   // The host leaves: the guest takes over.
   await a.leave();
   await until('the guest to host', () => b.state.host === b.sessionId);
+  await b.leave();
+});
+
+test("a player's company is on them for everyone near; the first to stop someone keeps them", async () => {
+  const ids: string[] = [];
+  for (const name of ['Leader', 'Other']) ids.push((await api('pals', 'POST', '/mp/characters', { name })).json.id);
+  const place = { town: 'seed=company', width: 128, height: 128 };
+  const a = await client('pals').joinOrCreate('city', { ...place, character: ids[0] });
+  a.onMessage(MSG_SPAWN, () => {});
+  const b = await client('pals').joinOrCreate('city', { ...place, character: ids[1] });
+  b.onMessage(MSG_SPAWN, () => {});
+  move(a, 30, 30);
+  move(b, 31, 30);
+  await until('each to see the other', () => !!a.state.players?.get(b.sessionId) && !!b.state.players?.get(a.sessionId));
+  const theirs = (room: Room, of: Room) => room.state.players.get(of.sessionId)?.company;
+
+  // Someone stopped for the leader: everyone near sees who, and where.
+  a.send(MSG_COMPANY, { c: '4,1,30.50,30.00,1.00' });
+  await until("the leader's company", () => theirs(b, a) === '4,1,30.50,30.00,1.00');
+  // The other wants the same person, and another: only the other.
+  b.send(MSG_COMPANY, { c: '4,1,31.00,30.00,0.00;5,2,31.50,30.00,0.00' });
+  await until("the other's company", () => theirs(a, b) === '5,2,31.50,30.00,0.00');
+  // Asked along; and someone across town isn't anyone's to lead.
+  a.send(MSG_COMPANY, { c: '4,2,30.50,30.00,1.00;6,2,60.00,60.00,0.00' });
+  await until('following the leader', () => theirs(b, a) === '4,2,30.50,30.00,1.00');
+  // Let go: theirs to stop now.
+  a.send(MSG_COMPANY, { c: '' });
+  await until('the leader to have nobody', () => theirs(b, a) === '');
+  b.send(MSG_COMPANY, { c: '4,1,31.00,30.00,0.00' });
+  await until("the other's turn", () => theirs(a, b) === '4,1,31.00,30.00,0.00');
+  await a.leave();
   await b.leave();
 });
 

@@ -27,6 +27,8 @@ namespace Porchlight.Net
         public const string MSG_UNLOCK = "unlock";
         /// <summary>{ id }: a mission played to its end.</summary>
         public const string MSG_MISSION_DONE = "mission_done";
+        /// <summary>{ c }: the townsfolk you've stopped or who follow you (Explore/Company.cs), every COMPANY_MS while any, once when none.</summary>
+        public const string MSG_COMPANY = "company";
 
         public const string MSG_SPAWN = "spawn";
         public const string MSG_CORRECT = "correct";
@@ -70,6 +72,9 @@ namespace Porchlight.Net
 
         /// <summary>How often the host sends the town's traffic and townsfolk (ms): about 10 a second.</summary>
         public const int WORLD_MS = 100;
+
+        /// <summary>How often a player with company says where it is (ms): about 10 a second, as the server's town ticks.</summary>
+        public const int COMPANY_MS = 100;
 
         public static int QuantizeYaw(double yaw) => (int)Math.Floor((yaw / (2 * Math.PI)) * 65536 + 0.5) & 0xffff;
 

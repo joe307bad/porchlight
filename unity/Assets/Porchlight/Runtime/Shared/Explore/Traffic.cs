@@ -269,7 +269,8 @@ namespace Porchlight.Explore
             for (int i = 0; i < walkers.Count; i++)
             {
                 var w = walkers[i];
-                if (w.following) continue;
+                // In a player's company (stopped, following, or someone else's): where they are is the player's to say.
+                if (w.following || w.lookAt != null || w.held) continue;
                 var p = life.personSlots[i];
                 if (!p.shown)
                 {
