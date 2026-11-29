@@ -1,0 +1,66 @@
+# Controls: walking, running and driving
+
+How the keys and the controller turn into movement, on foot and at the wheel. The rules are meant to be the same everywhere and easy for someone who has never held a controller.
+
+## The rules
+
+| | Keys | Controller |
+| --- | --- | --- |
+| Walk / run | W A S D, arrows (always a run) | Left stick: a little push walks, most of the way runs |
+| Sprint (on foot) | Shift | RT (as far as it's pulled), or click the left stick (sprints until you stop) |
+| Jump | Space | A |
+| Steer | A / D | Left stick across |
+| Gas / brake and reverse | W / S | RT / LT (analog), or the stick pushed up / pulled back while no trigger is touched |
+| Boost (at the wheel) | Shift | Hold A |
+
+**On foot, push where you want to go as the screen shows it, in either camera.** Overhead, the camera's heading is held from the moment you start moving, so a camera turn mid-walk doesn't turn you. In the close camera the frame is the camera's own: the camera comes round behind you only as you walk away from it (`FOOT_FOLLOW`, scaled by how directly away from it you're walking). Walk across the screen and it stays put, so you strafe; walk towards it and you can walk back at the camera. While auto-walking it follows wherever the walk goes. The right stick and Q / E turn it.
+
+**At the wheel, steering is car-relative in both cameras**: left turns the car left.
+
+## What it replaced
+
+| Before | Now |
+| --- | --- |
+| Close camera on foot: tank controls (left / right turned you on the spot, `TURN_RATE`), overhead screen-relative, and a `screenKeys` flag patching the switch between them on leaving a room | One on-foot path for both cameras (`ExploreView.Tick`) |
+| A swing of the close camera folded into your heading when you pressed forward | On foot the camera keeps its own yaw (`chaseSwing` eases in at `FOOT_SWING`) |
+| RT past 30% turned boost on, so a controller driver was nearly always on boost (17.7 tiles/s) | RT is plain gas up to top speed (5.2 tiles/s); boost is A held, as on boats and planes |
+| On foot, holding A ran into a sprint after 0.25 s (`A_SPRINT_AFTER`), so every sprint started with a jump | A only jumps; RT or a click of the left stick sprints |
+| The stick as gas was its raw y, so steering with a little forward in it held the car at a crawl | `Controls.Throttle`: all of it from half-way up (about 30° off straight across); straight across coasts |
+| The stick's push scaled your speed linearly, so there was barely a walk | `Controls.WalkShare`: a walking band up to `WALK_STICK`, eased into a run by `RUN_STICK` |
+| Your steering (`gentle`) blended "calm" and "quick" wheels by speed, plus a centre curve, a slow-speed multiplier (`QUICK_TURN`), a boost dampener (`GENTLE_FAST`) and a snap onto the map's grid when you let go (`ALIGN_*`); the autopilot and chasers had another wheel | One model for everyone, below |
+
+The grid snap is gone because it nudged the car towards the map's axes, not towards the road. On a diagonal or curved street it pulled you off the line you were holding.
+
+## The steering model (`Vehicle.Drive`)
+
+1. **Wheel.** It moves to where it's steered at `WHEEL_RATE` (5 full locks a second). It comes back to centre, or crosses to the other side, at `WHEEL_RETURN` (10). A key tap is a nudge, and letting go straightens up within a tenth of a second.
+2. **Centre curve.** `Shape(w) = w · (CENTRE + (1 − CENTRE)·|w|)` with `CENTRE = 0.4`. A wheel just off straight gives 40% of its turn, and full lock is unchanged. This is fine control for a light push of the stick or a short tap.
+3. **Turn rate by speed.** `CarTurn(v) = min(MAX_TURN, TURN_AT_TOP · √(TOP_SPEED / v)) · min(1, v / FULL_STEER_SPEED)`:
+
+| Speed (tiles/s) | Turn at full lock (rad/s) | Tightest radius (tiles) |
+| --- | --- | --- |
+| 2.3 (slowed down) | 3.6 | 0.7 |
+| 5.2 (top) | 2.6 | 2.0 |
+| 17.7 (full boost) | 1.4 | 12.5 |
+
+The turn falls with the square root of speed. The faster you go the wider you turn, so a straight line at boost speed holds itself and corners need braking for. Lateral grip still rises a little with speed, so a held turn at boost is still a turn. Reversing, the nose swings the opposite way to the steer.
+
+Boats and planes keep their own turn rates (the rudder; a taxiing plane's turn capped at speed; banking in the air) but share the wheel and the centre curve.
+
+## Checks
+
+```sh
+dotnet run --project "unity/Tools~/Checks" -- steering
+```
+
+`SteeringCheck.cs` covers:
+
+- the size of a tap and of a held turn at three speeds
+- turn radius growing with speed
+- the wheel straightening when let go
+- a light stick push giving a gentle curve
+- reversing
+- every `Controls.Throttle` / `Steer` / `WalkShare` case
+- the player's walk, run, sprint and part-pulled-RT speeds
+
+`chase` checks that police cars on the shared model still catch up (79/79).

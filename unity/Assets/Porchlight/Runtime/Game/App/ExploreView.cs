@@ -27,6 +27,7 @@ using UnityEngine.InputSystem;
 using Grid = Porchlight.Core.Grid;
 using Rect = Porchlight.Explore.Rect;
 using Avatar = Porchlight.Rendering.Avatar;
+using Controls = Porchlight.Explore.Controls;
 
 namespace Porchlight.App
 {
@@ -120,7 +121,6 @@ namespace Porchlight.App
         const double CHASE_FOV = 50;
         const double CHASE_LOOK_HEIGHT = 0.42;
         const double CHASE_LOOK_AHEAD = 0.6;
-        const double TURN_RATE = 2.6;
         /// <summary>
         /// The close camera sees this far into a haze and no further: drawing the whole
         /// town to the horizon cost too much frame time.
@@ -141,8 +141,13 @@ namespace Porchlight.App
         const double DRIVING_CHASE = 1.7;
         const double PAD_SWING_RATE = 2.4;
         const double PAD_ZOOM_RATE = 1.4;
-        /// <summary>Seconds A is held, on foot, before the jump it gave runs into a sprint.</summary>
-        const double A_SPRINT_AFTER = 0.25;
+        /// <summary>
+        /// On foot, the close camera eases round behind you this fast (per second) while you walk away from it,
+        /// less as you walk across it and not at all towards it: walk at the camera and it stays put.
+        /// </summary>
+        const double FOOT_FOLLOW = 2;
+        /// <summary>How fast a turn of the close camera (right stick, Q / E) comes in, on foot.</summary>
+        const double FOOT_SWING = 8;
 
         static readonly Dictionary<Key, (int x, int y)> KEYS = new Dictionary<Key, (int, int)>
         {
@@ -240,7 +245,9 @@ namespace Porchlight.App
         const double CATCH_UP_MS = 4;
         CameraMode mode = CameraMode.Iso;
         double chaseYawNow;
+        /// <summary>At the wheel, how far the close camera's turned aside from behind the car; on foot, a turn of it still to come in.</summary>
         double chaseSwing;
+        bool chaseInCar;
         double chaseDistance = CHASE_DISTANCE;
         double shownChaseDistance = CHASE_DISTANCE;
         /// <summary>The chase camera's distance after walls pull it in, eased (PlaceChase).</summary>
@@ -252,8 +259,8 @@ namespace Porchlight.App
         readonly HashSet<int> shownRooms = new HashSet<int>();
         readonly HashSet<int> wantedRooms = new HashSet<int>();
         int roomTurn;
+        /// <summary>The overhead camera's heading as you started to move, held while you keep moving (so a camera turn mid-walk doesn't turn you).</summary>
         double inputYaw = Orbit.StopYaw(Orbit.DEFAULT_STOP);
-        bool screenKeys;
         int isoTilt = Orbit.DEFAULT_ISO_TILT;
         int chaseTilt = Orbit.DEFAULT_CHASE_TILT;
         double pitch = Orbit.TiltPitch(Orbit.ISO_TILTS, Orbit.DEFAULT_ISO_TILT);
@@ -280,7 +287,8 @@ namespace Porchlight.App
         bool snap = true;
         readonly List<Key> held = new List<Key>();
         PadState padState = PadState.Idle;
-        double aHeldFor;
+        /// <summary>The left stick clicked while moving: sprint until you stop.</summary>
+        bool sprintLatch;
         readonly Flick lookFlickX = new Flick();
         readonly Flick lookFlickY = new Flick();
         readonly Flick moveFlick = new Flick();
@@ -2433,7 +2441,8 @@ namespace Porchlight.App
             }
             if (mode == CameraMode.Close)
             {
-                chaseSwing = 0;
+                // Behind the car again; on foot, round behind you (the camera's yours there, so it's a swing).
+                chaseSwing = InCar ? 0 : Orbit.ShortestTurn(chaseYawNow, Orbit.ChaseYaw(p.heading));
                 return;
             }
             var dir = p.AutoHeading() ?? new Vec2(Math.Sin(p.heading), Math.Cos(p.heading));
@@ -2611,8 +2620,9 @@ namespace Porchlight.App
                 return;
             }
             padState = s;
-            // The one place the pad's buttons are given their jobs (A jump, and A held or RT for turbo, are read in Tick).
+            // The one place the pad's buttons are given their jobs (RT / LT, A held to boost and RT to sprint are read in Tick).
             if (s.Pressed(Button.A) && !(OnPadA?.Invoke() ?? false)) Jump();
+            if (s.Pressed(Button.LeftStick)) sprintLatch = true;
             var actions = new[] { (Button.B, PadAction.Car), (Button.X, PadAction.Center), (Button.Y, PadAction.Night), (Button.View, PadAction.NewCharacter) };
             foreach (var (b, action) in actions) if (s.Pressed(b)) OnPadAction?.Invoke(action);
             if (s.Pressed(Button.Menu)) ToggleMap();
@@ -2697,16 +2707,16 @@ namespace Porchlight.App
                 scriptHidden = false;
             }
             steering = held.Count > 0 || pad.move.x != 0 || pad.move.y != 0;
-            // Turbo: RT, or A held (at once in a vehicle; on foot a tap of A is a jump, and holding it on runs into a sprint).
-            aHeldFor = pad.Held(Button.A) ? aHeldFor + dt : 0;
-            bool turbo = shift || pad.rt > 0.3 || (pad.Held(Button.A) && (InCar || aHeldFor >= A_SPRINT_AFTER));
-            if (p != null) p.sprinting = turbo;
-            if (p != null) p.jumpHeld = space || pad.Held(Button.A);
             if (!steering)
             {
                 inputYaw = ViewYaw;
-                screenKeys = false;
+                sprintLatch = false;
             }
+            // Faster: Shift on the keys either way; on the pad, RT (as far as it's pulled) or a click of the left
+            // stick sprints on foot, and A held boosts at the wheel (where RT is the gas).
+            bool turbo = shift || pad.Held(Button.A);
+            if (p != null) p.sprintLevel = shift || sprintLatch ? 1 : pad.rt;
+            if (p != null) p.jumpHeld = space || pad.Held(Button.A);
             if (p != null && riding != null) FollowRide();
             else if (p != null && driving != null)
             {
@@ -2725,11 +2735,10 @@ namespace Porchlight.App
                     car.Drive(Clamp1(apThrottle), Clamp1(apSteer), dt, OpenFor(car), apBoost, FloorAt);
                 else
                 {
-                    double triggers = pad.rt - pad.lt;
-                    double throttle = Clamp1(-Numbers.Sign(ky) + (triggers != 0 ? triggers : -pad.move.y));
+                    double throttle = Controls.Throttle(ky, pad.move, pad.rt, pad.lt);
                     // Boost on its own (shift, or A held) puts your foot down: a car speeds up with it.
                     if (turbo && throttle == 0 && car.kind == VehicleKind.Car) throttle = 1;
-                    car.Drive(throttle, Clamp1(inputV.x), dt, OpenFor(car), turbo, FloorAt, gentle: true);
+                    car.Drive(throttle, Controls.Steer(kx, pad.move.x), dt, OpenFor(car), turbo, FloorAt);
                 }
                 SyncDriver();
             }
@@ -2747,25 +2756,14 @@ namespace Porchlight.App
                 p.Halt();
                 scriptHidden = !s.shown;
             }
-            else if (p != null && mode == CameraMode.Close && !p.IsAuto && room == null && !screenKeys)
-            {
-                if (!double.IsFinite(chaseSwing)) chaseSwing = 0;
-                if (inputV.y < 0 && chaseSwing != 0)
-                {
-                    p.heading += chaseSwing;
-                    chaseSwing = 0;
-                }
-                double heading = p.heading - Clamp1(inputV.x) * TURN_RATE * dt;
-                var ahead = new Vec2(Math.Sin(heading), Math.Cos(heading));
-                double back = Clamp1(inputV.y);
-                if (p != null) p.barrier = Fences;
-                p.Update(back != 0 ? new Vec2(-ahead.x * back, -ahead.y * back) : (Vec2?)null, dt, world.model, open, world.solids, walkPaved);
-                p.heading = heading;
-            }
             else
             {
-                var d = Orbit.ScreenToWorld(inputV, inputYaw);
-                double k = Math.Min(1, Numbers.Hypot(inputV.x, inputV.y));
+                // On foot, in either camera: push where you want to go as the screen shows it. Overhead, the
+                // camera's heading is held from when you started moving; close behind you, it's the camera's own
+                // (it only comes round behind you as you walk away from it: PlaceChase).
+                double frame = mode == CameraMode.Close && room == null ? chaseYawNow : inputYaw;
+                var d = Orbit.ScreenToWorld(inputV, frame);
+                double k = Controls.WalkShare(Numbers.Hypot(inputV.x, inputV.y));
                 if (p != null) p.barrier = Fences;
                 p?.Update(d != null ? new Vec2(d.Value.x * k, d.Value.y * k) : (Vec2?)null, dt, world.model, open, world.solids, walkPaved);
             }
@@ -2896,7 +2894,6 @@ namespace Porchlight.App
             }
             if (left != null && now == null && mode == CameraMode.Close && p != null)
             {
-                if (steering) screenKeys = true;
                 var cp = MapOf(chasePos);
                 chaseYawNow = DetMath.Atan2(cp.x - p.x, cp.z - p.y);
                 shownChaseDistance = Math.Min(CHASE_MAX, Numbers.Hypot(cp.x - p.x, cp.z - p.y) / Math.Cos(CHASE_TILT_GUESS));
@@ -3129,7 +3126,7 @@ namespace Porchlight.App
                     overlay.SetPrompt(pad ? $"Sailing · {kmh} km/h · RT throttle, hold A boost, LT astern, stick steers · B to get out at a dock or the shore" : $"Sailing · {kmh} km/h · W/S throttle and astern, Shift boost, A/D steer · G to get out at a dock or the shore");
                 else overlay.SetPrompt(autoDrive != null
                     ? pad ? $"Auto drive · {kmh} km/h · stick or triggers take the wheel · B to get out" : $"Auto drive · {kmh} km/h · arrows take the wheel · T stop · G to get out"
-                    : pad ? $"Driving · {kmh} km/h · RT or hold A boost, LT brake, stick steers · B to get out" : $"Driving · {kmh} km/h · W/S speed and brake, Shift boost, A/D steer · T auto drive · G to get out");
+                    : pad ? $"Driving · {kmh} km/h · RT gas, LT brake, hold A boost, stick steers · B to get out" : $"Driving · {kmh} km/h · W/S speed and brake, Shift boost, A/D steer · T auto drive · G to get out");
             }
             else if (riding != null)
             {
@@ -3251,8 +3248,28 @@ namespace Porchlight.App
 
         void PlaceChase(Player p, double dt)
         {
-            double want = Orbit.ChaseYaw(p.heading) + chaseSwing;
-            chaseYawNow += Orbit.ShortestTurn(chaseYawNow, want) * (snap ? 1 : Orbit.EaseBy(3.5, dt));
+            if (!double.IsFinite(chaseSwing)) chaseSwing = 0;
+            // In or out of a car, the camera stays where it is: a swing at the wheel isn't one to make again on foot.
+            if (InCar != chaseInCar) chaseSwing = 0;
+            chaseInCar = InCar;
+            if (InCar || snap)
+            {
+                // At the wheel the camera keeps behind the car (turned aside by however far you've swung it).
+                double want = Orbit.ChaseYaw(p.heading) + chaseSwing;
+                chaseYawNow += Orbit.ShortestTurn(chaseYawNow, want) * (snap ? 1 : Orbit.EaseBy(3.5, dt));
+                if (!InCar) chaseSwing = 0;
+            }
+            else
+            {
+                // On foot the camera's yours to turn, and comes round behind you only as you walk away from it.
+                double swing = chaseSwing * Orbit.EaseBy(FOOT_SWING, dt);
+                chaseYawNow += swing;
+                chaseSwing -= swing;
+                double off = Orbit.ShortestTurn(chaseYawNow, Orbit.ChaseYaw(p.heading));
+                // (Auto walking, it follows you round wherever the walk goes.)
+                double away = (p.IsAuto ? 1 : Math.Max(0, Math.Cos(off))) * Math.Min(1, p.speed);
+                chaseYawNow += off * Orbit.EaseBy(FOOT_FOLLOW * away, dt);
+            }
             // A plane's camera stands back by as much again as it's long, so all of it is in view.
             var flown = driving != null ? cars[driving.Value].car : null;
             double wanted = chaseDistance * (InCar ? DRIVING_CHASE : 1) + (flown != null && flown.kind == VehicleKind.Plane ? flown.halfLength : 0);

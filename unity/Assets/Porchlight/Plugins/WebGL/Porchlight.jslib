@@ -1,6 +1,14 @@
 // The browser side of the WebGL build: WebSockets (polled from C#, so no
 // callbacks cross into the runtime), the page's URL, storage, downloads and
 // sign-out. Platform.cs is the C# half; other platforms use .NET there.
+//
+// Every pointer from C# is read `>>> 0` (unsigned). The heap may grow to 4 GB
+// (webGLMaximumMemorySize), and a pointer past 2 GB arrives here as a negative
+// int: HEAPU8.slice(-n) reads from the end of the heap (zeros) and
+// HEAPU8.set(m, -n) throws. A long Firefox session's heap got there and every
+// message the game sent became zeros: its join ack arrived as 0x00, so the
+// server sent it off ("never acked its join") every 30 seconds, and the player
+// saw "Lost the game server" over and over.
 
 mergeInto(LibraryManager.library, {
   $PL: {
@@ -17,7 +25,7 @@ mergeInto(LibraryManager.library, {
 
   PL_WsOpen__deps: ['$PL'],
   PL_WsOpen: function (urlPtr) {
-    var url = UTF8ToString(urlPtr);
+    var url = UTF8ToString(urlPtr >>> 0);
     var id = PL.next++;
     var s = { queue: [], state: 0, code: 0, reason: '' };
     PL.sockets[id] = s;
@@ -69,7 +77,7 @@ mergeInto(LibraryManager.library, {
     var s = PL.sockets[id];
     if (!s || !s.queue.length) return 0;
     var m = s.queue.shift();
-    HEAPU8.set(m, ptr);
+    HEAPU8.set(m, ptr >>> 0);
     return m.length;
   },
 
@@ -77,6 +85,7 @@ mergeInto(LibraryManager.library, {
   PL_WsSend: function (id, ptr, length) {
     var s = PL.sockets[id];
     if (!s || !s.ws || s.ws.readyState !== 1) return;
+    ptr >>>= 0;
     s.ws.send(HEAPU8.slice(ptr, ptr + length));
   },
 
@@ -101,22 +110,22 @@ mergeInto(LibraryManager.library, {
 
   PL_SetHash: function (hashPtr) {
     // replaceState doesn't fire hashchange, so this never loops back into a regenerate.
-    history.replaceState(null, '', '#' + UTF8ToString(hashPtr));
+    history.replaceState(null, '', '#' + UTF8ToString(hashPtr >>> 0));
   },
 
   PL_ReplaceUrl: function (urlPtr) {
-    history.replaceState(null, '', UTF8ToString(urlPtr));
+    history.replaceState(null, '', UTF8ToString(urlPtr >>> 0));
   },
 
   PL_Navigate: function (urlPtr) {
-    location.assign(UTF8ToString(urlPtr));
+    location.assign(UTF8ToString(urlPtr >>> 0));
   },
 
   // A page of the site in a new tab (the traffic view), the game left as it is.
   // Called on the frame after the click, still within the click's user
   // activation, so the browser allows it. 1 if it opened.
   PL_OpenTab: function (urlPtr) {
-    var w = window.open(UTF8ToString(urlPtr), '_blank');
+    var w = window.open(UTF8ToString(urlPtr >>> 0), '_blank');
     if (!w) return 0;
     try { w.opener = null; } catch (e) {}
     return 1;
@@ -126,7 +135,7 @@ mergeInto(LibraryManager.library, {
   // on underneath. The page asks for it to close (its "Back to the game", or Escape),
   // and the keys go back to the game.
   PL_ShowManage: function (urlPtr) {
-    var url = UTF8ToString(urlPtr);
+    var url = UTF8ToString(urlPtr >>> 0);
     var shown = document.getElementById('pl-manage');
     if (shown) {
       shown.querySelector('iframe').focus();
@@ -156,7 +165,7 @@ mergeInto(LibraryManager.library, {
   PL_PostForm: function (urlPtr) {
     var form = document.createElement('form');
     form.method = 'POST';
-    form.action = UTF8ToString(urlPtr);
+    form.action = UTF8ToString(urlPtr >>> 0);
     document.body.append(form);
     form.submit();
   },
@@ -165,7 +174,7 @@ mergeInto(LibraryManager.library, {
   PL_StorageGet: function (session, keyPtr) {
     try {
       var store = session ? sessionStorage : localStorage;
-      return PL.str(store.getItem(UTF8ToString(keyPtr)));
+      return PL.str(store.getItem(UTF8ToString(keyPtr >>> 0)));
     } catch (err) {
       return 0;
     }
@@ -174,18 +183,19 @@ mergeInto(LibraryManager.library, {
   PL_StorageSet: function (session, keyPtr, valuePtr) {
     try {
       var store = session ? sessionStorage : localStorage;
-      var key = UTF8ToString(keyPtr);
-      if (valuePtr) store.setItem(key, UTF8ToString(valuePtr));
+      var key = UTF8ToString(keyPtr >>> 0);
+      if (valuePtr) store.setItem(key, UTF8ToString(valuePtr >>> 0));
       else store.removeItem(key);
     } catch (err) {}
   },
 
   PL_Download: function (ptr, length, namePtr, typePtr) {
-    var blob = new Blob([HEAPU8.slice(ptr, ptr + length)], { type: UTF8ToString(typePtr) });
+    ptr >>>= 0;
+    var blob = new Blob([HEAPU8.slice(ptr, ptr + length)], { type: UTF8ToString(typePtr >>> 0) });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
     a.href = url;
-    a.download = UTF8ToString(namePtr);
+    a.download = UTF8ToString(namePtr >>> 0);
     a.click();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   },
@@ -199,7 +209,7 @@ mergeInto(LibraryManager.library, {
   },
 
   PL_Confirm: function (textPtr) {
-    return window.confirm(UTF8ToString(textPtr)) ? 1 : 0;
+    return window.confirm(UTF8ToString(textPtr >>> 0)) ? 1 : 0;
   },
 
   PL_Free: function (ptr) {
@@ -207,6 +217,6 @@ mergeInto(LibraryManager.library, {
   },
 
   PL_SetTitle: function (textPtr) {
-    document.title = UTF8ToString(textPtr);
+    document.title = UTF8ToString(textPtr >>> 0);
   },
 });
