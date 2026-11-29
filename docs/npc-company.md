@@ -31,6 +31,19 @@ Only someone out on foot has a person slot: walking, waiting to cross, at a bus 
 
 While held, `DoingOf` says "Stopped to chat" or "Following someone", and Manage's hover adds where they were off to.
 
+## In Manage: their history and what's next
+
+Each hold is kept on the person as an `Encounter` (`Person.met`, the last 6). It records when they were stopped and let go, what they were doing (the trip's purpose, or "At the market"), and how long they spent stood chatting and how long following. Switching between the two adds the time so far to one side or the other (`Accrue`), so one encounter can be "Stopped to chat with a player 2 min, then followed them 5 min".
+
+`FocusPerson` shows it in four places:
+
+- **Next steps** (`queue`): while held, the first, current step is the encounter so far. The trip's legs follow with no times, marked "Then:", because they wait for the player.
+- **The day** (`day.entries`): each of today's encounters goes in with status `met`, among the trips by start time. Its note says what it interrupted and when they were let go. The entries are sorted: past trips and encounters, the one under way, then what's planned.
+- **What decides what's next** (`day.decides`): while held, it starts with "A player has them …".
+- **`met`**: the raw list, in seconds, for anything that wants the numbers.
+
+Manage's focus panel shows the next few steps, then **Their day**: the latest 5 things they've done (✓ made, ✗ failed, ◆ a player stopped them), what's under way (▶), and the next 4 planned (→, ·), with counts for anything trimmed (`dayLines` in `manage/src/life.ts`).
+
 ## Everyone else's screen
 
 The player's game walks its company. Everyone else sees them through the town's usual stream:
@@ -44,7 +57,8 @@ The player's game walks its company. Everyone else sees them through the town's 
 
 ## Checks
 
-- `dotnet run --project "unity/Tools~/Checks" -c Release -- company` covers the wire string. On each starter town at the morning rush it also checks: people held for an hour and a half stand still with their trip waiting; asked along, they're wherever they're said to be; let go, they set off from there and finish the trip they were on. Someone held at a bus stop walks back to it. `HeldPeople` over the game's Traffic keeps a walker where a player says, then lets them walk on.
+- `dotnet run --project "unity/Tools~/Checks" -c Release -- company` covers the wire string. On each starter town at the morning rush it also checks: people held for an hour and a half stand still with their trip waiting; asked along, they're wherever they're said to be; after ten minutes following, Manage's focus puts the encounter first and the trip after, and once they're let go, the day lists "chatted 1 h 30 min, then followed 10 min" between the trip it interrupted and what's still to come; let go, they set off from there and finish the trip they were on. Someone held at a bus stop walks back to it. `HeldPeople` over the game's Traffic keeps a walker where a player says, then lets them walk on.
 - `server/test/company.test.ts` tests the room's checks.
+- `manage/test/focus.test.ts` checks how the day list is trimmed and marked.
 - `room.test.ts` checks that a player's company is on them for everyone, and that the first to stop someone keeps them.
 - `sim-room.test.ts` runs the real worker. One player leads a wanderer a tile and a half. Another player's stream shows them stopped, following, and held. Let go, they stroll on from where they were left.

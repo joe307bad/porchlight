@@ -1,6 +1,7 @@
 // Who's in the town's life: its people, their cars, their trips, and the queues
 // the cars wait in. Plain data; TownLife moves it. Pure.
 
+using System;
 using System.Collections.Generic;
 using Porchlight.Core;
 
@@ -246,6 +247,27 @@ namespace Porchlight.Life
         public string failed;
     }
 
+    /// <summary>
+    /// A time a player stopped them (Interrupt.cs): when, for how long they stood chatting and how long they followed
+    /// the player about, and what they were doing when they were stopped. Kept for Manage's focus view.
+    /// </summary>
+    public sealed class Encounter
+    {
+        /// <summary>When they were stopped, and let go (-1: they're still held).</summary>
+        public long started, ended = -1;
+        /// <summary>Time (ms) spent stood chatting, and following, up to `since`; and how they're held since `since`.</summary>
+        public long stoppedMs, followedMs, since;
+        public bool following;
+        /// <summary>The trip they were on (its purpose), or where they were (the market), when they were stopped.</summary>
+        public string during;
+        /// <summary>Whether they followed the player at all.</summary>
+        public bool followed;
+
+        /// <summary>Time (ms) stood chatting and following, as of `now`.</summary>
+        public long Stopped(long now) => stoppedMs + (ended < 0 && !following ? Math.Max(0, now - since) : 0);
+        public long Followed(long now) => followedMs + (ended < 0 && following ? Math.Max(0, now - since) : 0);
+    }
+
     public sealed class Person
     {
         public int id;
@@ -306,5 +328,7 @@ namespace Porchlight.Life
         public int slot = -1;
         /// <summary>Their last few trips, newest last (Manage's focus view); made when the first ends.</summary>
         public List<Trip> recent;
+        /// <summary>The last few times a player stopped them, newest last (Manage's focus view); made at the first.</summary>
+        public List<Encounter> met;
     }
 }

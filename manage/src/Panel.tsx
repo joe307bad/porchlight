@@ -19,7 +19,7 @@ import { ALL_WAY, LAMPS, PERSON, SPEEDS, STOP_SIGN, type Layers } from './render
 import { REACH, doing, type PlayerView } from './world.ts';
 import { PARK, ZONES } from './zoning.ts';
 import { editableTowns, openEditor } from './edit/api.ts';
-import { ENTITY_KINDS, describeInside, heldText, holdBars, streetBetween, streetName, streetText, untilText, type BuildingLife, type CongestedStreet, type Congestion, type EntityFocus, type FocusTarget, type TownLife, marketText } from './life.ts';
+import { ENTITY_KINDS, dayLines, describeInside, heldText, holdBars, streetBetween, streetName, streetText, untilText, type BuildingLife, type CongestedStreet, type Congestion, type EntityFocus, type FocusTarget, type TownLife, marketText } from './life.ts';
 import { CALENDAR, CONGESTION, PAGE, TABS, crumbLabel, population, tabEntities, type Crumb, type Memory, type TownMemory } from './crumbs.ts';
 
 const REFRESH_MS = 250;
@@ -686,7 +686,33 @@ function FocusView({
         ))}
         {next.length === 0 && <li className="sub line">Nothing next</li>}
       </ol>
+      <DayList f={f} />
     </section>
+  );
+}
+
+/** A person's day (a car's: its owner's): what they've done, the times a player stopped them, and what's to come. */
+function DayList({ f }: { f: EntityFocus }) {
+  const day = dayLines(f.day);
+  if (day.lines.length === 0) return null;
+  return (
+    <>
+      <h3 className="day-head">{f.kind === 'person' ? 'Their day' : "Its driver's day"}</h3>
+      <ol className="queue day" aria-label="Their day">
+        {day.earlier > 0 && <li className="sub line">{day.earlier} earlier</li>}
+        {day.lines.map((l, i) => (
+          <li key={i} className={`line ${l.status}`} title={l.note ? `${l.text} · ${l.note}` : l.text}>
+            <span className="when">{l.when}</span>
+            <span className="mark">{l.mark}</span>
+            <span className="what">
+              {l.text}
+              {l.note && <span className="note"> · {l.note}</span>}
+            </span>
+          </li>
+        ))}
+        {day.later > 0 && <li className="sub line">{day.later} more planned</li>}
+      </ol>
+    </>
   );
 }
 

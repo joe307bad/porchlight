@@ -104,14 +104,37 @@ static class CompanyCheck
         }
         life.Draw();
         expect(held.All(p => life.IsFollowing(p.id) && life.DoingOf(p.id) == "Following someone" && Geo.Dist(life.PersonPoint(p).at, to[p.id]) < 1e-9), $"{town}: stopped: asked along, each is where the player says, following");
-        // Let go: on from there, at once, and to where they were going.
+        // Ten minutes following the player about.
         int interrupted = life.interruptions;
+        for (int k = 0; k < 10; k++)
+        {
+            life.RunUntil(life.Now + TownClock.MINUTE);
+            foreach (var p in held) life.Hold(p.slot, to[p.id], true);
+        }
+        // Manage's focus while they're held: what they're doing now is the player's, and the trip's legs come after.
+        var f = life.FocusPerson(held[0].id);
+        var queue = (List<Dictionary<string, object>>)f["queue"];
+        string now0 = (string)queue[0]["what"];
+        expect((bool)queue[0]["now"] && now0 == "Stopped to chat with a player 1 h 30 min, then followed them 10 min so far" && queue.Skip(1).All(q => !(bool)q["now"]) && ((string)queue[1]["what"]).StartsWith("Then: "),
+            $"{town}: stopped: Manage's focus puts the player first, then the trip ({now0}; then {queue[1]["what"]})");
+        expect(((string)((Dictionary<string, object>)f["day"])["decides"]).StartsWith("A player has them (following them about)"), $"{town}: stopped: and says a player has them, and what happens when they're let go");
+        // Let go: on from there, at once, and to where they were going.
         foreach (var p in held) life.Release(p.slot, to[p.id]);
         life.RunUntil(life.Now + 1);
         life.Draw();
         double worst = held.Max(p => p.slot < 0 ? 0 : Geo.Dist(life.PersonPoint(p).at, to[p.id]));
         expect(held.All(p => !life.IsStopped(p.id)) && worst < 0.6, $"{town}: stopped: let go, each sets off from where they were let go ({worst:0.00} tiles off at most)");
         expect(life.interruptions == interrupted, $"{town}: stopped: held again while held isn't another interruption ({life.interruptions})");
+        // Their history: how long they stood chatting and how long they followed, among the day's trips in Manage.
+        var e = held[0].met?.LastOrDefault();
+        expect(e != null && e.ended >= 0 && Math.Abs(e.Stopped(life.Now) - 90 * TownClock.MINUTE) <= 1000 && Math.Abs(e.Followed(life.Now) - 10 * TownClock.MINUTE) <= 1000 && e.during == "Going to work",
+            $"{town}: stopped: the encounter's kept: {(e == null ? "none" : $"{e.Stopped(life.Now) / 1000} s chatting, {e.Followed(life.Now) / 1000} s following, while {e.during}")}");
+        var entries = (List<Dictionary<string, object>>)((Dictionary<string, object>)life.FocusPerson(held[0].id)["day"])["entries"];
+        var met = entries.FirstOrDefault(x => (string)x["status"] == "met");
+        int metAt = entries.IndexOf(met), nowAt = entries.FindIndex(x => (string)x["status"] == "now");
+        expect(met != null && (string)met["what"] == "Stopped to chat with a player 1 h 30 min, then followed them 10 min" && ((string)met["note"]).StartsWith("while going to work; let go at ") && metAt > nowAt && entries.Skip(metAt + 1).All(x => (string)x["status"] is "next" or "later"),
+            $"{town}: stopped: Manage's day lists it after the trip it interrupted began, before what's still to come ({met?["what"]}: {met?["note"]})");
+        expect(((List<Dictionary<string, object>>)life.FocusPerson(held[0].id)["met"]).Count == 1, $"{town}: stopped: and in the focus's encounters");
         life.RunUntil(life.Now + 3 * TownClock.HOUR);
         var made = held.Where(p => p.recent != null && p.recent.Any(t => t.id == trip[p.id] && t.made)).ToList();
         expect(made.Count == held.Count, $"{town}: stopped: let go, each gets where they were going ({made.Count} of {held.Count} made it within three hours)");

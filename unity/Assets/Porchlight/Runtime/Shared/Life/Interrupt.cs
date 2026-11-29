@@ -11,6 +11,7 @@
 // on the trip that came due while they were held. Nobody is put anywhere: they walk.
 // docs/npc-company.md has the whole of it.
 
+using System;
 using System.Collections.Generic;
 using Porchlight.Core;
 
@@ -23,6 +24,8 @@ namespace Porchlight.Life
 
         /// <summary>How many people have been stopped by a player today (the day's figures don't count it: it's for the checks and Manage's focus).</summary>
         public int interruptions;
+        /// <summary>Encounters kept a person (Manage's focus view: a day's worth).</summary>
+        const int MET_KEPT = 6;
 
         /// <summary>Is person `id` stopped by a player now?</summary>
         public bool IsStopped(int id) => stopped.ContainsKey(id);
@@ -51,7 +54,12 @@ namespace Porchlight.Life
                 if (p.trip != null && p.trip.legs[p.trip.leg].kind == LegKind.Wait) LeaveBus(p);
                 if (browsing) LeaveMarket(p);
                 interruptions++;
+                // Kept for Manage: when, what they were doing, and (as it goes on) how long chatting and following.
+                if (p.met == null) p.met = new List<Encounter>(MET_KEPT);
+                if (p.met.Count >= MET_KEPT) p.met.RemoveAt(0);
+                p.met.Add(new Encounter { started = Now, since = Now, following = following, followed = following, during = p.trip != null ? PurposeText(p.trip.purpose) : "At the market" });
             }
+            else if (stopped[id] != following) Accrue(p, following);
             stopped[id] = following;
             p.standing = at;
             return true;
@@ -67,6 +75,12 @@ namespace Porchlight.Life
             if (id < 0 || !stopped.Remove(id)) return;
             var p = people[id];
             p.standing = at;
+            var e = Current(p);
+            if (e != null)
+            {
+                Accrue(p, e.following);
+                e.ended = Now;
+            }
             var trip = p.trip;
             if (trip != null)
             {
@@ -96,6 +110,41 @@ namespace Porchlight.Life
             }
             // Nowhere to be (it can't happen: only those out are held): indoors where they were.
             FreePersonSlot(p);
+        }
+
+        /// <summary>The encounter they're in now, if they're held (or were, till this moment), or null.</summary>
+        static Encounter Current(Person p) => p.met != null && p.met.Count > 0 && p.met[p.met.Count - 1].ended < 0 ? p.met[p.met.Count - 1] : null;
+
+        /// <summary>The time since the last change in how they're held, added to chatting or following; held `following` from now.</summary>
+        void Accrue(Person p, bool following)
+        {
+            var e = Current(p);
+            if (e == null) return;
+            long d = Math.Max(0, Now - e.since);
+            if (e.following) e.followedMs += d;
+            else e.stoppedMs += d;
+            e.since = Now;
+            e.following = following;
+            e.followed |= following;
+        }
+
+        /// <summary>"2 min", "40 s", "1 h 5 min": how long, for Manage.</summary>
+        public static string Span(long ms)
+        {
+            long s = Math.Max(0, ms) / 1000;
+            if (s < 60) return $"{s} s";
+            long m = (s + 30) / 60;
+            return m < 60 ? $"{m} min" : $"{m / 60} h{(m % 60 > 0 ? $" {m % 60} min" : "")}";
+        }
+
+        /// <summary>An encounter in a line for Manage: "Chatted 2 min, then followed a player 5 min (on the way: going to work)".</summary>
+        public string EncounterText(Encounter e)
+        {
+            long chat = e.Stopped(Now), walk = e.Followed(Now);
+            string what = !e.followed ? $"Stopped to chat with a player, {Span(chat)}"
+                : chat < 1000 ? $"Followed a player, {Span(walk)}"
+                : $"Stopped to chat with a player {Span(chat)}, then followed them {Span(walk)}";
+            return e.ended < 0 ? $"{what} so far" : what;
         }
 
         /// <summary>Where the walk leg they're on goes: their car if they're walking to it (it's parked where it is now), else the leg's end.</summary>
