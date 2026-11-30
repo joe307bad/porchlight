@@ -8,6 +8,7 @@ import {
   addBlocks,
   addStreet,
   cornersOf,
+  junctionNotes,
   roadCurve,
   setBuilding,
   setJunction,
@@ -270,4 +271,32 @@ test("rebasing keeps the draft's building edits over a revision that changed oth
   const { skeleton, clashes } = rebase(base, draft, current);
   assert.equal(skeleton.buildings!.length, 2);
   assert.deepEqual(clashes, []);
+});
+
+test('a junction says why a roundabout asked for is not there', () => {
+  const j = { node: 1, at: [10, 10] as Pt, form: 'plain' as const, radius: 0, control: 'stop' as const, protectedLeft: false, slips: [], entering: 0 };
+  const notes = [
+    { at: [10.4, 10] as Pt, text: 'No room for a roundabout: a road out of it reaches the next junction in 4.0 tiles, and a ring here needs 6.5' },
+    { at: [40, 40] as Pt, text: 'Somewhere else' },
+  ];
+  // The town's own reason, and only the ones at this junction.
+  assert.deepEqual(junctionNotes(j, notes, 'roundabout', false), [notes[0].text]);
+  // No reason given: still says it couldn't be made.
+  assert.match(junctionNotes(j, [], 'roundabout', false)[0], /No roundabout here/);
+  // Nothing while the plan is on its way, nothing when it was made, nothing when none was asked for.
+  assert.deepEqual(junctionNotes(j, notes, 'roundabout', true), []);
+  assert.deepEqual(junctionNotes({ ...j, form: 'roundabout' }, [], 'roundabout', false), []);
+  assert.deepEqual(junctionNotes(j, [], 'signal', false), []);
+  // A slip road's reason shows too.
+  assert.deepEqual(junctionNotes(j, [{ at: [10, 10], text: 'No room for a slip road at that corner' }], 'auto', false), ['No room for a slip road at that corner']);
+});
+
+test('the mock refuses a roundabout where the main roads cross, and says why', () => {
+  const t = mockGrow(empty);
+  const crossing = t.junctions.find((j) => j.control === 'signal' && j.form === 'plain');
+  assert.ok(crossing);
+  const planned = mockPlan(setJunction(empty, crossing.at, { control: 'roundabout' })).town;
+  const after = planned.junctions.find((j) => j.node === crossing.node)!;
+  assert.equal(after.form, 'plain');
+  assert.match(junctionNotes(after, planned.notes, 'roundabout', false)[0], /No room for a roundabout/);
 });

@@ -321,6 +321,7 @@ function grow(skel: Skeleton): { town: Town; regions: RegionResult[] } {
     if (best) roundabouts.add(best.id);
     else results[index] = { index, ok: false, text: 'No room for a roundabout there' };
   });
+  const refusals: { at: Pt; text: string }[] = [];
   const junctions: TownJunction[] = nodes
     .filter((n) => n.legs >= 3)
     .map((n) => {
@@ -329,10 +330,13 @@ function grow(skel: Skeleton): { town: Town; regions: RegionResult[] } {
       const o = (s.junctions ?? []).find((j) => dist(j.at, n.at) <= 1.5);
       let control: TownJunction['control'] = mainsHere >= 3 ? 'signal' : mainsHere > 0 ? 'stop' : n.legs >= 4 ? 'allway' : 'stop';
       let form: TownJunction['form'] = 'plain';
-      if (roundabouts.has(n.id) || o?.control === 'roundabout' || (!o && n.legs >= 5)) {
+      // Asked for where the main roads cross, a roundabout won't fit (in the toy: the real worker says why it doesn't).
+      const refused = o?.control === 'roundabout' && mainsHere >= 3 && !roundabouts.has(n.id);
+      if (refused) refusals.push({ at: n.at, text: 'No room for a roundabout: a building other than a house stands in its way' });
+      if (roundabouts.has(n.id) || (o?.control === 'roundabout' && !refused) || (!o && n.legs >= 5)) {
         form = 'roundabout';
         control = 'yield';
-      } else if (o && o.control !== 'auto') control = o.control;
+      } else if (o && o.control !== 'auto' && o.control !== 'roundabout') control = o.control;
       // Its roads out by heading, and a slip road drawn round each corner asked for (the real worker lays them where they fit).
       const legs = here.map((r) => {
         const pts = r.from === n.id ? r.pts : [...r.pts].reverse();
@@ -424,7 +428,10 @@ function grow(skel: Skeleton): { town: Town; regions: RegionResult[] } {
     junctions,
     blocks,
     buildings,
-    notes: roads.filter((r) => (r.design?.vc ?? 0) > 1).map((r) => ({ at: r.pts[Math.floor(r.pts.length / 2)], text: `${r.name} is over capacity (${r.design!.vc.toFixed(2)})` })),
+    notes: [
+      ...refusals,
+      ...roads.filter((r) => (r.design?.vc ?? 0) > 1).map((r) => ({ at: r.pts[Math.floor(r.pts.length / 2)], text: `${r.name} is over capacity (${r.design!.vc.toFixed(2)})` })),
+    ],
     stats: {
       houses: count('house'),
       shops: count('shop'),

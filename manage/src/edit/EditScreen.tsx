@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from './api.ts';
 import { DEFAULT_EDIT_LAYERS, EditRenderer, type EditLayers, type EditTool, type RoadDraft } from './canvas.ts';
-import { addBlocks, addRegion, addStreet, buildingAt, junctionAt, canCommit, changeCount, CONTROLS, cornersOf, moveDowntown, NO_WANT, normalize, noteOf, rebase, reselect, roadCurve, sameHeading, sameSkeleton, setBuilding, setJunction, setStreet, toggleBlock, toggleSlip } from './skeleton.ts';
+import { addBlocks, addRegion, addStreet, buildingAt, junctionAt, junctionNotes, canCommit, changeCount, CONTROLS, cornersOf, moveDowntown, NO_WANT, normalize, noteOf, rebase, reselect, roadCurve, sameHeading, sameSkeleton, setBuilding, setJunction, setStreet, toggleBlock, toggleSlip } from './skeleton.ts';
 import type { Changes, CommitAnswer, Commands, Control, Day, DayProgress, EverydayKind, Pt, Skeleton, Town, TownBuilding, TownJunction, Want } from './types.ts';
 import { SHOP_TRADES } from './trades.ts';
 
@@ -540,6 +540,8 @@ export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () =>
             <JunctionPanel
               junction={town?.junctions.find((j) => j.node === pickedJunction) ?? null}
               skel={skel}
+              notes={town?.notes ?? []}
+              pending={pending}
               onControl={(j, c) => change(setJunction(skelRef.current, j.at, { control: c }), `Make it ${CONTROLS.find((x) => x.id === c)?.label.toLowerCase()}`)}
               onSlip={(j, heading, where) => change(toggleSlip(skelRef.current, j.at, heading), `Slip road, ${where} corner`)}
             />
@@ -697,12 +699,18 @@ const TOOLS: { id: EditTool; label: string; title: string }[] = [
 function JunctionPanel({
   junction: j,
   skel,
+  notes,
+  pending,
   onControl,
   onSlip,
 }: {
   junction: TownJunction | null;
   /** The draft: what's asked of the junction is read from it (at once, before the plan comes back). */
   skel: Skeleton;
+  /** The planned town's design notes (why a roundabout or a slip road asked for isn't there). */
+  notes: { at: Pt; text: string }[];
+  /** A plan on its way: the town's word on what was asked isn't in yet. */
+  pending: boolean;
   onControl: (j: TownJunction, c: Control) => void;
   onSlip: (j: TownJunction, heading: number, where: string) => void;
 }) {
@@ -740,6 +748,12 @@ function JunctionPanel({
         </div>
       )}
       {j.form === 'roundabout' && <p className="sub">A roundabout has no slip roads.</p>}
+      {pending && mine && <p className="sub edit-note">Planning…</p>}
+      {junctionNotes(j, notes, asked, pending).map((t) => (
+        <p key={t} className="sub edit-note warn" role="status">
+          {t}
+        </p>
+      ))}
     </section>
   );
 }

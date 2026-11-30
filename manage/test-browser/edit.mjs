@@ -75,7 +75,7 @@ try {
 
   // A junction: made a roundabout; another, a slip road at a corner.
   await page.getByRole('button', { name: 'Junctions', exact: true }).click();
-  const plain = await page.evaluate(() => window.editRenderer.town.junctions.filter((j) => j.form === 'plain' && (j.legs?.length ?? 0) >= 4).map((j) => j.at));
+  const plain = await page.evaluate(() => window.editRenderer.town.junctions.filter((j) => j.form === 'plain' && j.control !== 'signal' && (j.legs?.length ?? 0) >= 4).map((j) => j.at));
   check(plain.length >= 2, `crossroads to pick (${plain.length})`);
   await clickAt(plain[0]);
   await page.locator('.edit-junction').waitFor();
@@ -84,6 +84,18 @@ try {
   await planned();
   const formNow = await page.evaluate((at) => window.editRenderer.town.junctions.find((j) => Math.hypot(j.at[0] - at[0], j.at[1] - at[1]) < 1.5)?.form, plain[0]);
   check(formNow === 'roundabout', `made a roundabout, and planned so (${formNow})`);
+  check((await page.locator('.edit-junction .edit-note.warn').count()) === 0, 'a roundabout made: no reason given against it');
+  // Where the main roads cross, one won't fit: the panel says why, rather than nothing happening.
+  const mains = await page.evaluate(() => window.editRenderer.town.junctions.filter((j) => j.form === 'plain' && j.control === 'signal').map((j) => j.at));
+  check(mains.length >= 1, `a crossing of main roads to pick (${mains.length})`);
+  await clickAt(mains[0]);
+  await page.getByRole('combobox', { name: 'Control' }).selectOption('roundabout');
+  await planned();
+  const why = await page.locator('.edit-junction .edit-note.warn').allTextContents();
+  const stillPlain = await page.evaluate((at) => window.editRenderer.town.junctions.find((j) => Math.hypot(j.at[0] - at[0], j.at[1] - at[1]) < 1.5)?.form, mains[0]);
+  check(stillPlain === 'plain' && why.some((t) => t.includes('No room for a roundabout')), `a roundabout that won't fit: the panel says why (${why.join(' | ')})`);
+  await page.getByRole('combobox', { name: 'Control' }).selectOption('auto');
+  await planned();
   await clickAt(plain[1]);
   await page.locator('[aria-label="Slip roads"]').waitFor();
   const corners = page.locator('[aria-label="Slip roads"] input');

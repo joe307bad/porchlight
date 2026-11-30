@@ -1073,7 +1073,12 @@ namespace Porchlight.Gen
                 double otherR = d.nodes[other].form == JunctionForm.Roundabout ? d.nodes[other].radius : 0;
                 if (len < radius + otherR + 4)
                 {
-                    if (insisted) d.notes.Add(new DesignNote { at = at, text = "No room for a roundabout: a road out of it is too short" });
+                    if (insisted)
+                        d.notes.Add(new DesignNote
+                        {
+                            at = at,
+                            text = $"No room for a roundabout: a road out of it reaches the next junction in {Numbers.ToFixed(len, 1)} tiles, and a ring here needs {Numbers.ToFixed(radius + otherR + 4, 1)}" + (otherR > 0 ? " (that junction is a roundabout too)" : ""),
+                        });
                     return false;
                 }
             }
@@ -1091,7 +1096,7 @@ namespace Porchlight.Gen
                 if (e.from == node || e.to == node) continue;
                 if (Geo.DistToPolyline(at, e.points) < radius + Explore.Markings.RING_OUT + 0.3 + Raster.RoadReach(e.kind, model.@params))
                 {
-                    if (insisted) d.notes.Add(new DesignNote { at = at, text = "No room for a roundabout: another road runs too close" });
+                    if (insisted) d.notes.Add(new DesignNote { at = at, text = "No room for a roundabout: another road (a street alongside, or a cul-de-sac's end) runs where its ring would be" });
                     return false;
                 }
             }
@@ -1103,7 +1108,11 @@ namespace Porchlight.Gen
                     for (int x = Math.Max(0, (int)(at.x - reach - 1)); x <= Math.Min(w - 1, (int)(at.x + reach + 1)); x++)
                     {
                         int i = Grid.Index(x, y, w);
-                        if ((zoo[i] != 0 || airport[i] != 0) && Numbers.Hypot(x + 0.5 - at.x, y + 0.5 - at.y) < reach + 0.5) return false;
+                        if ((zoo[i] != 0 || airport[i] != 0) && Numbers.Hypot(x + 0.5 - at.x, y + 0.5 - at.y) < reach + 0.5)
+                        {
+                            if (insisted) d.notes.Add(new DesignNote { at = at, text = $"No room for a roundabout: its ring would run into the {(zoo[i] != 0 ? "zoo" : "airport")}" });
+                            return false;
+                        }
                     }
             }
             var inWay = new List<int>();

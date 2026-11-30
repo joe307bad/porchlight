@@ -5,7 +5,7 @@
 // `removed`, `roads` and `junctions`; they're kept as they are, but nothing here makes new ones.
 // Pure: no DOM, so the tests run it as it is.
 
-import type { BuildingOverride, Control, JunctionOverride, PlanAnswer, Pt, Region, RoadOverride, Skeleton, SkeletonRoad, TownBlock, Want } from './types.ts';
+import type { BuildingOverride, Control, JunctionOverride, PlanAnswer, Pt, Region, RoadOverride, Skeleton, SkeletonRoad, TownBlock, TownJunction, Want } from './types.ts';
 
 /** How near a saved end has to be to a road's end to be it (tiles). */
 export const MATCH = 1;
@@ -314,6 +314,20 @@ export function noteOf(a: PlanAnswer, planned: Skeleton): { ok: boolean; text: s
 /** How near (tiles) a junction edit is to its junction (Skeleton.JunctionAt), and a building edit to its building. */
 export const JUNCTION_MATCH = 1.5;
 export const BUILDING_MATCH = 1.5;
+
+/**
+ * What the town says about a junction (its design's notes there: no room for the roundabout or the slip road asked
+ * for, and why), and, if a roundabout was asked for and isn't there and the town gave no reason, that it couldn't
+ * be made. `asked` is the draft's control for it; `pending`, a plan on its way (the town's word is not in yet).
+ */
+export function junctionNotes(j: TownJunction, notes: { at: Pt; text: string }[], asked: Control, pending: boolean): string[] {
+  if (pending) return [];
+  const here = notes.filter((n) => dist(n.at, j.at) <= 1).map((n) => n.text);
+  if (asked === 'roundabout' && j.form !== 'roundabout' && !here.some((t) => /roundabout/i.test(t))) {
+    here.unshift('No roundabout here: the town couldn’t fit one at this junction.');
+  }
+  return [...new Set(here)];
+}
 
 /** A junction's controls as the panel offers them. */
 export const CONTROLS: { id: Control; label: string }[] = [
