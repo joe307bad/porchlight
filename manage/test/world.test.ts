@@ -129,3 +129,21 @@ test('a town not looked at closely: its players move, its traffic carries on as 
   for (let t = 1000; t <= 3000; t += 100) w.step(t);
   assert.ok(room.cars.x[0] > 105 + 2, `carried on: ${room.cars.x[0]}`);
 });
+
+test('a player followed into another town is still them: found by their character there, not lost', () => {
+  const w = new World();
+  const other: RoomMeta = { id: 8, key: 'seed=y', name: 'Why', ox: 300, oy: 0, host: 0, players: [] };
+  w.applyRooms([meta, other]);
+  assert.equal(w.followed('a', 'ca')?.name, 'Ann');
+  // Ann leaves Ex: between rooms she's nowhere (the camera waits).
+  w.applyRooms([{ ...meta, players: [meta.players[1]] }, other]);
+  assert.equal(w.followed('a', 'ca'), null);
+  // ... and turns up in Why with a new session: found by her character.
+  w.applyRooms([{ ...meta, players: [meta.players[1]] }, { ...other, players: [{ sid: 'z', id: 'ca', name: 'Ann', look: '' }] }]);
+  const ann = w.followed('a', 'ca');
+  assert.equal(ann?.sid, 'z');
+  assert.equal(ann?.town, 'Why');
+  // Without the character (an old follow), only the session finds them.
+  assert.equal(w.followed('a', null), null);
+  assert.equal(w.followed('b', null)?.name, 'Bo');
+});

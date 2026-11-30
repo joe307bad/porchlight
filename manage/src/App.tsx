@@ -198,6 +198,11 @@ function Live({ who, map, onSignedOut }: { who: Me; map: CountyMap; onSignedOut:
       r.select(sid);
     };
     r.onFollowEnd = () => setFollowing(null);
+    // Following a player into another town: the same player, another session there.
+    r.onFollowMoved = (sid) => {
+      setFollowing(sid);
+      setSelected(sid);
+    };
     r.onFocusFollowEnd = () => setFollowingFocus(false);
     r.onEntity = (e) => clicks.current.entity(e);
     // Hovering a car or townsperson: the map's own line straight away, then the simulation's (who, what they're

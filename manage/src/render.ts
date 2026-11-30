@@ -194,6 +194,8 @@ export class MapRenderer {
   private dpr = 1;
   private raf = 0;
   private following: string | null = null;
+  /** The character followed (their session changes from town to town: World.followed). */
+  private followingCharacter: string | null = null;
   private selected: string | null = null;
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private dragged = false;
@@ -207,6 +209,8 @@ export class MapRenderer {
   private fpsAt = 0;
   onSelect: (sid: string | null) => void = () => {};
   onFollowEnd: () => void = () => {};
+  /** The player followed went into another town: their session there, to follow from now on. */
+  onFollowMoved: (sid: string) => void = () => {};
   /** A building clicked (its town's key and index), or null (somewhere else). */
   onBuilding: (b: { key: string; i: number } | null) => void = () => {};
   onHover: (h: Hover | null) => void = () => {};
@@ -290,6 +294,7 @@ export class MapRenderer {
 
   follow(sid: string | null): void {
     this.following = sid;
+    this.followingCharacter = sid ? (this.world.find(sid)?.id ?? null) : null;
     this.selected = sid;
     if (sid) this.cam.scale = Math.max(this.cam.scale, 6);
   }
@@ -661,7 +666,14 @@ export class MapRenderer {
   frameAt(now: number): void {
     this.world.step(now);
     if (this.following) {
-      const p = this.world.find(this.following);
+      // Into another town they're another session: still them (by their character), and still followed. Between
+      // towns the camera waits where they were last.
+      const p = this.world.followed(this.following, this.followingCharacter);
+      if (p && p.sid !== this.following) {
+        this.following = p.sid;
+        this.selected = p.sid;
+        this.onFollowMoved(p.sid);
+      }
       if (p && p.seen) {
         this.cam.cx = p.x;
         this.cam.cy = p.y;
