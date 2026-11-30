@@ -250,6 +250,15 @@ export interface Committed {
   moved: string[];
 }
 
+/** An edited town's latest revision: what it's grown from, and the houses kept with it. */
+export interface EditedTown {
+  townId: string;
+  name: string;
+  key: string;
+  skeleton: unknown;
+  houses: [number, number][];
+}
+
 /** What a character whose house moved is told the next time they play. */
 export const movedNotice = (town: string, to: [number, number] | null): string =>
   to
@@ -350,6 +359,13 @@ export interface Persistence {
    * house is gone moved to the nearest free one (rehouse), each of them told by a notice.
    */
   commit(c: Commit): Promise<Committed>;
+  /** Each edited town as its latest revision has it (to check its houses against the generator now: settleEditedTowns). */
+  editedTowns(): Promise<EditedTown[]>;
+  /**
+   * The houses of the town's latest revision, as the generator has them now: households whose house is gone are
+   * moved as a commit moves them. Nothing, if the town's key isn't `key` any more (committed to meanwhile).
+   */
+  reviseHouses(townId: string, key: string, houses: [number, number][]): Promise<{ rehoused: number }>;
   /** Where characters last stood in the town as one key is where they stand in it as another (a revision on). */
   movePlaces(from: string, to: string): Promise<void>;
   /** What the character's to be told, now told (gone). */
@@ -906,25 +922,47 @@ export class PgPersistence implements Persistence {
       const key = withRev(town.key, rev);
       await tx.insert(townRevisions).values({ townId: c.townId, rev, key, skeleton: c.skeleton, houses: c.houses, committedBy: c.by, message: c.message });
       await tx.update(towns).set({ key }).where(eq(towns.id, c.townId));
-      const households = await tx.select({ key: homes.id, x: homes.x, y: homes.y }).from(homes).where(eq(homes.townId, c.townId));
-      const moves = rehouse(households, c.houses);
-      const moved: string[] = [];
-      for (const [home, to] of moves) {
-        const living = await tx.select({ id: characters.id }).from(characters).where(eq(characters.homeId, home));
-        // Out of theirs and into the nearest free one, a household together; with none free, out (they choose again).
-        if (to) await tx.update(homes).set({ x: to[0], y: to[1] }).where(eq(homes.id, home));
-        else await tx.delete(homes).where(eq(homes.id, home));
-        for (const l of living) moved.push(l.id);
-        if (living.length) await tx.insert(notices).values(living.map((l) => ({ characterId: l.id, text: movedNotice(town.name, to) })));
-      }
+      const { rehoused, moved } = await PgPersistence.moveHouseholds(tx, c.townId, town.name, c.houses);
       if (town.createdBy === null) starter = stripRev(town.key);
-      return { key, rev, rehoused: moves.size, moved };
+      return { key, rev, rehoused, moved };
     });
     if (starter) {
       const file = starterOf(starter);
       if (file) setStarterKey(file.key, done.key);
     }
     return done;
+  }
+
+  /** Those whose house isn't one of `houses` now: into the nearest free one, a household together; with none free, out (they choose again). */
+  private static async moveHouseholds(tx: Pick<NodePgDatabase, 'select' | 'update' | 'delete' | 'insert'>, townId: string, townName: string, houses: [number, number][]): Promise<{ rehoused: number; moved: string[] }> {
+    const households = await tx.select({ key: homes.id, x: homes.x, y: homes.y }).from(homes).where(eq(homes.townId, townId));
+    const moves = rehouse(households, houses);
+    const moved: string[] = [];
+    for (const [home, to] of moves) {
+      const living = await tx.select({ id: characters.id }).from(characters).where(eq(characters.homeId, home));
+      if (to) await tx.update(homes).set({ x: to[0], y: to[1] }).where(eq(homes.id, home));
+      else await tx.delete(homes).where(eq(homes.id, home));
+      for (const l of living) moved.push(l.id);
+      if (living.length) await tx.insert(notices).values(living.map((l) => ({ characterId: l.id, text: movedNotice(townName, to) })));
+    }
+    return { rehoused: moves.size, moved };
+  }
+
+  async editedTowns(): Promise<EditedTown[]> {
+    const rows = await this.db
+      .select({ townId: towns.id, name: towns.name, key: towns.key, skeleton: townRevisions.skeleton, houses: townRevisions.houses })
+      .from(towns)
+      .innerJoin(townRevisions, eq(townRevisions.key, towns.key));
+    return rows.map((r) => ({ ...r, houses: r.houses as [number, number][] }));
+  }
+
+  async reviseHouses(townId: string, key: string, houses: [number, number][]): Promise<{ rehoused: number }> {
+    return this.db.transaction(async (tx) => {
+      const [town] = await tx.select({ key: towns.key, name: towns.name }).from(towns).where(eq(towns.id, townId)).for('update');
+      if (!town || town.key !== key) return { rehoused: 0 };
+      await tx.update(townRevisions).set({ houses }).where(eq(townRevisions.key, key));
+      return { rehoused: (await PgPersistence.moveHouseholds(tx, townId, town.name, houses)).rehoused };
+    });
   }
 
   async movePlaces(from: string, to: string): Promise<void> {
@@ -1275,11 +1313,39 @@ export class MemoryPersistence implements Persistence {
     const key = withRev(town.key, rev);
     this.revisions.push({ townId: c.townId, rev, key, skeleton: c.skeleton, houses: c.houses, by: c.by, message: c.message, at: new Date().toISOString() });
     town.key = key;
+    const { rehoused, moved } = this.moveHouseholds(c.townId, town.name, c.houses);
+    if (town.createdBy === null) {
+      const file = starterOf(key);
+      if (file) setStarterKey(file.key, key);
+    }
+    return { key, rev, rehoused, moved };
+  }
+
+  async editedTowns(): Promise<EditedTown[]> {
+    this.check();
+    const out: EditedTown[] = [];
+    for (const [townId, t] of this.towns) {
+      const r = this.revisions.find((x) => x.key === t.key);
+      if (r) out.push({ townId, name: t.name, key: t.key, skeleton: r.skeleton, houses: r.houses });
+    }
+    return out;
+  }
+
+  async reviseHouses(townId: string, key: string, houses: [number, number][]): Promise<{ rehoused: number }> {
+    this.check();
+    const town = this.towns.get(townId);
+    const r = this.revisions.find((x) => x.key === key);
+    if (!town || town.key !== key || !r) return { rehoused: 0 };
+    r.houses = houses;
+    return { rehoused: this.moveHouseholds(townId, town.name, houses).rehoused };
+  }
+
+  private moveHouseholds(townId: string, townName: string, houses: [number, number][]): { rehoused: number; moved: string[] } {
     // A household is those of one account in one house.
-    const living = [...this.characters.values()].filter((ch) => ch.townId === c.townId && ch.house);
+    const living = [...this.characters.values()].filter((ch) => ch.townId === townId && ch.house);
     const households = new Map<string, { key: string; x: number; y: number }>();
     for (const ch of living) households.set(`${ch.house!.x},${ch.house!.y}`, { key: `${ch.house!.x},${ch.house!.y}`, x: ch.house!.x, y: ch.house!.y });
-    const moves = rehouse([...households.values()], c.houses);
+    const moves = rehouse([...households.values()], houses);
     const moved: string[] = [];
     for (const ch of living) {
       const tile = `${ch.house!.x},${ch.house!.y}`;
@@ -1287,13 +1353,9 @@ export class MemoryPersistence implements Persistence {
       const to = moves.get(tile)!;
       ch.house = to ? { x: to[0], y: to[1] } : null;
       moved.push(ch.id);
-      this.notices.set(ch.id, [...(this.notices.get(ch.id) ?? []), movedNotice(town.name, to)]);
+      this.notices.set(ch.id, [...(this.notices.get(ch.id) ?? []), movedNotice(townName, to)]);
     }
-    if (town.createdBy === null) {
-      const file = starterOf(key);
-      if (file) setStarterKey(file.key, key);
-    }
-    return { key, rev, rehoused: moves.size, moved };
+    return { rehoused: moves.size, moved };
   }
 
   async movePlaces(from: string, to: string): Promise<void> {

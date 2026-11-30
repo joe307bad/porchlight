@@ -7,6 +7,7 @@ import { Client } from '@colyseus/sdk';
 import { SESSION_COOKIE } from '../src/app.ts';
 import { seal } from '../src/cookies.ts';
 import { startGameServer, type GameServer } from '../src/multiplayer/index.ts';
+import { settleEditedTowns } from '../src/multiplayer/edit.ts';
 import { MemoryPersistence, STARTER_TOWNS, rehouse, revOf, starterTowns, withRev } from '../src/multiplayer/persistence.ts';
 import { CLOSE_TOWN_REBUILT, MSG_NOTICE, MSG_SPAWN, MSG_TOWN_REBUILDING } from '../src/multiplayer/protocol.ts';
 import type { DraftAnswer, DraftClient } from '../src/sim/draft.ts';
@@ -280,4 +281,48 @@ test('commit: errors turn it down; otherwise a revision, the key bumped, househo
   assert.equal((await api('editor', 'POST', '/mp/edit/commit', { town: newKey, skeleton, message: 'again' })).status, 200);
   const stale = await persistence.commit({ townId: town.id, key: newKey, skeleton, houses: NEW_HOUSES, message: 'late', by: 'x' }).catch((e: Error) => e);
   assert.ok(stale instanceof Error && /changed this town first/.test(stale.message));
+});
+
+test("on starting, an edited town's houses are the generator's now: a revision's kept list follows it, and those whose house went move", async () => {
+  // Its own store: Porchlight edited once, with a household in A and one in B.
+  const p = new MemoryPersistence();
+  const town = (await p.listTowns((await p.account('a', 'A')).id)).find((t) => t.key === PORCHLIGHT.key)!;
+  const people: string[] = [];
+  for (const [sub, [x, y]] of [['a', A], ['b', B]] as const) {
+    const acc = await p.account(sub, sub);
+    const c = await p.createCharacter(acc.id, `C${sub}`, null);
+    await p.moveToTown(acc.id, c.id, town.id);
+    await p.claimHome(acc.id, c.id, x, y);
+    people.push(c.id);
+  }
+  const { key } = await p.commit({ townId: town.id, key: PORCHLIGHT.key, skeleton: { v: 1 }, houses: PORCHLIGHT.houses, message: 'edit', by: 'x' });
+
+  // The generator now: the same, so nothing's asked of the store.
+  const asks: Record<string, unknown>[] = [];
+  let now: [number, number][] = PORCHLIGHT.houses;
+  const worker: DraftClient = { request: async (req) => (asks.push(req), { ok: true, houses: now }), close() {} };
+  const lines: string[] = [];
+  await settleEditedTowns(p, worker, (l) => lines.push(l));
+  assert.deepEqual(asks, [{ op: 'houses', key, skeleton: { v: 1 } }]);
+  assert.equal(lines.length, 0);
+
+  // A new build without house A: the revision takes the new list, A's household moves (and is told), B's stays.
+  now = NEW_HOUSES;
+  await settleEditedTowns(p, worker, (l) => lines.push(l));
+  assert.equal(lines.length, 1);
+  assert.deepEqual(p.revisions.find((r) => r.key === key)!.houses, NEW_HOUSES);
+  assert.notDeepEqual(p.characters.get(people[0])!.house, { x: A[0], y: A[1] });
+  assert.deepEqual(p.characters.get(people[1])!.house, { x: B[0], y: B[1] });
+  assert.match((await p.takeNotices(people[0]))[0], /house is gone/);
+  // And a claim of A's turned down, one of the new list's taken.
+  const acc = await p.account('c', 'c');
+  const c = await p.createCharacter(acc.id, 'Cc', null);
+  await p.moveToTown(acc.id, c.id, town.id);
+  await assert.rejects(p.claimHome(acc.id, c.id, A[0], A[1]), /no house there/);
+  const free = NEW_HOUSES.find(([x, y]) => ![...p.characters.values()].some((ch) => ch.house?.x === x && ch.house?.y === y))!;
+  await p.claimHome(acc.id, c.id, free[0], free[1]);
+
+  // A worker that can't answer leaves the town as it was.
+  await settleEditedTowns(p, { request: async () => ({ ok: false, error: 'down' }), close() {} }, (l) => lines.push(l));
+  assert.deepEqual(p.revisions.find((r) => r.key === key)!.houses, NEW_HOUSES);
 });

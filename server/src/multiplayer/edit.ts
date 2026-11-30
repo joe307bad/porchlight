@@ -27,7 +27,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { foreignOrigin, readJson, readSession, type GameDeps } from './accounts.ts';
 import { isAdmin } from '../admins.ts';
 import { openRooms } from './CityRoom.ts';
-import { CharacterError, revOf, type EditTown } from './persistence.ts';
+import { CharacterError, revOf, type EditTown, type Persistence } from './persistence.ts';
 import type { DraftAnswer, DraftClient, DraftProgress } from '../sim/draft.ts';
 import { sim } from '../sim/link.ts';
 
@@ -242,6 +242,33 @@ export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
     if (!rooms.length) void deps.persistence.movePlaces(town.key, key).catch((err: Error) => console.error('edit: places:', err.message));
     for (const r of openRooms()) if (r.countyAccount === town.createdBy && r.town !== town.key) void r.loadCounty();
     void sim()?.refreshTowns();
+  }
+}
+
+/**
+ * On starting: each edited town's houses as the generator has them now. A revision keeps the houses the draft
+ * worker found when it was committed, and the game grows the town with the code it has; once the generator changes
+ * (a new build), the two can differ, and a house the game offers would be turned down ("There's no house there").
+ * So each is asked for again, and where they've changed the revision takes them and those whose house is gone move,
+ * as a commit moves them. Once the database is ready; one town at a time, behind any plan the worker's asked.
+ */
+export async function settleEditedTowns(p: Persistence, draft: DraftClient, log: (line: string) => void = console.log): Promise<void> {
+  while (!p.ready) await new Promise((r) => setTimeout(r, 1000));
+  const same = (a: [number, number][], b: [number, number][]) => {
+    if (a.length !== b.length) return false;
+    const set = new Set(a.map(([x, y]) => `${x},${y}`));
+    return b.every(([x, y]) => set.has(`${x},${y}`));
+  };
+  for (const t of await p.editedTowns()) {
+    const a = await draft.request({ op: 'houses', key: t.key, skeleton: t.skeleton });
+    if (!a.ok || !Array.isArray(a.houses)) {
+      console.error(`edit: ${t.name}'s houses not checked: ${a.error ?? 'no answer'}`);
+      continue;
+    }
+    const houses = a.houses as [number, number][];
+    if (same(houses, t.houses)) continue;
+    const { rehoused } = await p.reviseHouses(t.townId, t.key, houses);
+    log(`edit: ${t.name}'s houses as the generator has them now: ${t.houses.length} -> ${houses.length}, ${rehoused} household(s) rehoused`);
   }
 }
 

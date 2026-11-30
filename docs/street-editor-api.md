@@ -181,6 +181,12 @@ it: with the file's key unchanged it stays as it is; if the file's key changed, 
 edit's `rev` and skeleton (and its households are rehoused into the file's houses, as for any regenerated
 starter town).
 
+Then, in the background, every edited town's houses are asked of the worker again (`settleEditedTowns`,
+edit.ts): a revision keeps the houses the worker found when it was committed, but the game grows the town
+with the generator it was built with, so once the generator changes the two can differ and a house the
+game offers is turned down ("There's no house there."). Where the worker's list now differs, the revision
+takes it, and households whose house is gone move as a commit moves them (each told by a notice).
+
 **The game:** before growing a town whose key has `rev` above 0 it fetches `/mp/towns/skeleton`
 and puts it in `Skeletons`. On `town-rebuilding` it shows a banner; on close code 4103 it grows the
 town from the new key and joins its room, where it stood if that's still open ground, else at the

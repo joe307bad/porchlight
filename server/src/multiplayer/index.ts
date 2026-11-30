@@ -27,7 +27,7 @@ import { CITY_ROOM } from './protocol.ts';
 import { SimPool, type SimCommand } from '../sim/pool.ts';
 import { SimLink, setSim } from '../sim/link.ts';
 import { openRooms } from './CityRoom.ts';
-import { createEditRoutes } from './edit.ts';
+import { createEditRoutes, settleEditedTowns } from './edit.ts';
 import { adminEmailsFrom } from '../admins.ts';
 import { DraftWorker, type DraftClient } from '../sim/draft.ts';
 
@@ -124,5 +124,6 @@ export async function startGameServer(opts: GameServerOptions): Promise<GameServ
     if (req.url?.startsWith('/mp/matchmake/')) req.url = req.url.slice('/mp'.length);
   });
   simLink?.start();
+  if (draft) void settleEditedTowns(opts.persistence, draft).catch((err: Error) => console.error('edit: houses not checked:', err.message));
   return { server, httpServer, port: (httpServer.address() as AddressInfo).port, traffic, sim: simLink };
 }
