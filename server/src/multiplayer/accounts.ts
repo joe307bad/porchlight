@@ -31,6 +31,8 @@ import { lookAllowed, MSG_GOTO, UNLOCK_NAMES, UNLOCKS, type GotoMessage } from '
 
 export interface GameDeps {
   persistence: Persistence;
+  /** ADMIN_EMAILS (../admins.ts): who may use what's admin-only (the street editor). */
+  admins: Set<string>;
   sessionSecret: string;
   appUrl: string;
   /** Is this character in a room right now? */

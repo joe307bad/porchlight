@@ -14,6 +14,7 @@ import { backToApp, backToGame, embedded } from './embed.ts';
 import { DEFAULT_LAYERS, MapRenderer, type Hover, type Layers } from './render.ts';
 import { World } from './world.ts';
 import { EditScreen } from './edit/EditScreen.tsx';
+import { AdminContext } from './admin.tsx';
 import { isMock, openEditor } from './edit/api.ts';
 
 type Phase = { state: 'loading' } | { state: 'signedOut' } | { state: 'error'; why: string } | { state: 'ready'; who: Me; map: CountyMap };
@@ -109,8 +110,22 @@ function Signed({ route }: { route: string | null }) {
         </button>
       </Card>
     );
-  if (route) return <EditScreen townKey={route} onBack={() => openEditor(null)} />;
-  return <Live who={phase.who} map={phase.map} onSignedOut={signedOut} />;
+  const admin = !!phase.who?.admin;
+  // The street editor is admin-only (the server refuses it to anyone else too).
+  if (route && !admin)
+    return (
+      <Card title="Edit streets">
+        <p>Only admins can edit streets.</p>
+        <button className="btn" onClick={() => openEditor(null)}>
+          Back to the map
+        </button>
+      </Card>
+    );
+  return (
+    <AdminContext.Provider value={admin}>
+      {route ? <EditScreen townKey={route} onBack={() => openEditor(null)} /> : <Live who={phase.who} map={phase.map} onSignedOut={signedOut} />}
+    </AdminContext.Provider>
+  );
 }
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {

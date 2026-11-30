@@ -329,6 +329,23 @@ jobs:
             echo "updated"
           fi
 
+      # Who's an admin (server/src/admins.ts): the repository secret ADMIN_EMAILS (comma-separated addresses), kept
+      # out of this public repo, into the box's secret, where deploy.sh writes it into the server's .env.
+      - name: Admins into Secrets Manager
+        env:
+          ADMIN_EMAILS: ${{ secrets.ADMIN_EMAILS }}
+        run: |
+          if [ -z "$ADMIN_EMAILS" ]; then
+            echo "::warning::ADMIN_EMAILS not set; leaving whatever the secret already holds (none: nobody is an admin)"
+            exit 0
+          fi
+          CURRENT=$(aws secretsmanager get-secret-value --secret-id "$SECRET_ID" --query SecretString --output text)
+          UPDATED=$(jq --arg a "$ADMIN_EMAILS" '.ADMIN_EMAILS = $a' <<<"$CURRENT")
+          if [ "$UPDATED" != "$CURRENT" ]; then
+            aws secretsmanager put-secret-value --secret-id "$SECRET_ID" --secret-string "$UPDATED" >/dev/null
+            echo "updated"
+          fi
+
       # --- Deploy --------------------------------------------------------------
       - name: Wait for the box
         run: |

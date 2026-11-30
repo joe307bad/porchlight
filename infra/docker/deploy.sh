@@ -6,7 +6,7 @@
 #   SECRET_ID=porchlight/prod AWS_REGION=us-east-1 DOMAIN=porchlight.joebad.com \
 #     /opt/porchlight/infra/docker/deploy.sh
 #
-# Secrets live in Secrets Manager. The ones nobody needs to choose (database
+# Secrets live in Secrets Manager. ADMIN_EMAILS (who's an admin) is one you choose; the ones nobody needs to choose (database
 # and admin passwords, the client and session secrets) are generated here the
 # first time and written back, so they exist in exactly one place.
 
@@ -48,6 +48,8 @@ GAME_DB_PASSWORD=$(get GAME_DB_PASSWORD)
 KEYCLOAK_ADMIN_PASSWORD=$(get KEYCLOAK_ADMIN_PASSWORD)
 KEYCLOAK_CLIENT_SECRET=$(get KEYCLOAK_CLIENT_SECRET)
 SESSION_SECRET=$(get SESSION_SECRET)
+# Who's an admin (server/src/admins.ts): ADMIN_EMAILS in the secret, comma-separated. Unset: nobody.
+ADMIN_EMAILS=$(get ADMIN_EMAILS)
 EOF
 umask 022
 

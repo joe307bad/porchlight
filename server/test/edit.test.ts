@@ -36,7 +36,10 @@ const fakeDraft: DraftClient = {
   close() {},
 };
 
-const token = (sub: string) => seal(SECRET, { sub, name: `Person ${sub}`, email: null, idToken: 't' }, 3600);
+// Everyone signs in with <sub>@example.com; `editor` is the admin (ADMIN_EMAILS), and `unvouched` has the admin's
+// address but the identity provider didn't vouch for it.
+const token = (sub: string) =>
+  seal(SECRET, { sub, name: `Person ${sub}`, email: sub === 'unvouched' ? 'editor@example.com' : `${sub}@example.com`, idToken: 't', ...(sub === 'unvouched' ? { verified: false } : {}) }, 3600);
 
 async function api(sub: string, method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
   const res = await fetch(`${base}${path}`, {
@@ -64,7 +67,6 @@ async function until(what: string, check: () => boolean, ms = 3000): Promise<voi
 const q = (key: string) => encodeURIComponent(key);
 
 before(async () => {
-  const editor = await persistence.account('editor', 'Person editor');
   game = await startGameServer({
     port: 0,
     appUrl: APP,
@@ -72,7 +74,7 @@ before(async () => {
     persistence,
     handleSignals: false,
     draft: fakeDraft,
-    editors: editor.id,
+    admins: new Set(['editor@example.com']),
     rebuildSeconds: 0.3,
     handler: async (_req, res) => {
       res.writeHead(404);
@@ -86,9 +88,8 @@ after(async () => {
   await game.server.gracefullyShutdown(false);
 });
 
-test('someone not in EDITORS can see the towns but not edit the ones that come with the game; their own, they can', async () => {
-  const theirs = (await api('stranger', 'GET', '/mp/edit/towns')).json;
-  assert.equal(theirs.find((t: { key: string }) => t.key === PORCHLIGHT.key).editable, false);
+test('only an admin can edit streets: everyone else is refused every editor route, even for a town of their own', async () => {
+  assert.equal((await api('stranger', 'GET', '/mp/edit/towns')).status, 403);
   assert.equal((await api('editor', 'GET', '/mp/edit/towns')).json.find((t: { key: string }) => t.key === PORCHLIGHT.key).editable, true);
 
   assert.equal((await api('stranger', 'GET', `/mp/edit/draft?town=${q(PORCHLIGHT.key)}`)).status, 403);
@@ -99,11 +100,16 @@ test('someone not in EDITORS can see the towns but not edit the ones that come w
   assert.equal(asked.length, 0, 'the worker was never asked');
   assert.equal((await fetch(`${base}/mp/edit/towns`)).status, 401);
 
-  // A town they made is theirs to edit, and nobody else's (not even an editor's: it's private).
+  // Not even a town they made: the editor is admin-only. An admin can't edit it either (it's private: not theirs to enter).
   const made = await api('stranger', 'POST', '/mp/towns', { name: 'Elsewhere', key: 'seed=elsewhere' });
   assert.equal(made.status, 201);
-  assert.equal((await api('stranger', 'GET', `/mp/edit/draft?town=${q('seed=elsewhere')}`)).status, 200);
+  assert.equal((await api('stranger', 'GET', `/mp/edit/draft?town=${q('seed=elsewhere')}`)).status, 403);
   assert.equal((await api('editor', 'GET', `/mp/edit/draft?town=${q('seed=elsewhere')}`)).status, 404);
+  // The admin's address, unvouched for by the identity provider, isn't an admin.
+  assert.equal((await api('unvouched', 'GET', `/mp/edit/draft?town=${q(PORCHLIGHT.key)}`)).status, 403);
+  assert.equal((await api('unvouched', 'GET', '/mp/edit/towns')).status, 403);
+  // The game's skeleton lookup is anyone's (it grows edited towns).
+  assert.notEqual((await api('stranger', 'GET', `/mp/towns/skeleton?key=${q(PORCHLIGHT.key)}`)).status, 403);
   // A revision of a town is that town: its key can't be made again.
   assert.equal((await api('editor', 'POST', '/mp/towns', { name: 'Copy', key: 'seed=elsewhere&rev=2' })).status, 409);
 });

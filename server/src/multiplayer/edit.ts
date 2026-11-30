@@ -12,8 +12,8 @@
 //   POST   /mp/edit/commit           { town, skeleton, message } the new revision (409 { problems } if it has errors)
 //   GET    /mp/edit/history?town=    its revisions, newest first
 //
-// An editor of a town is whoever made it, or, for the towns that come with the game, an account in EDITORS
-// (account ids, comma-separated; `*`: anyone signed in).
+// Only admins edit streets (../admins.ts: ADMIN_EMAILS), any town they can enter. Everyone else gets 403 from
+// every /mp/edit/ route (Manage doesn't show them the editor at all). The game's /mp/towns/skeleton is anyone's.
 //
 // Committing: the worker grows the town from scratch with every check (and refuses it with errors), then
 // says where its houses are; in one transaction the revision's kept, the town's key takes its `rev`, and
@@ -24,6 +24,7 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { foreignOrigin, readJson, readSession, type GameDeps } from './accounts.ts';
+import { isAdmin } from '../admins.ts';
 import { openRooms } from './CityRoom.ts';
 import { CharacterError, revOf, type EditTown } from './persistence.ts';
 import type { DraftAnswer, DraftClient } from '../sim/draft.ts';
@@ -35,18 +36,11 @@ export const REBUILD_SECONDS = 10;
 const BODY_LIMIT = 4 * 1024 * 1024;
 const MESSAGE_MAX = 200;
 
-/** EDITORS: who may edit the towns that come with the game. */
-export function editorsFrom(raw: string | undefined): '*' | Set<string> {
-  const list = (raw ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  return list.includes('*') ? '*' : new Set(list);
-}
-
 export interface EditOptions {
   /** The draft worker; none: the routes that need it answer 503. */
   draft: DraftClient | null;
   /** The worker that runs days (a minute or more each), so plans never wait behind one; the draft worker if none. */
   days?: DraftClient | null;
-  editors: '*' | Set<string>;
   rebuildSeconds?: number;
 }
 
@@ -60,8 +54,6 @@ const skeletonOf = (raw: unknown): Record<string, unknown> => {
 export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
   const committing = new Set<string>();
   const rebuildSeconds = opts.rebuildSeconds ?? REBUILD_SECONDS;
-  const mayEdit = (town: EditTown, accountId: string): boolean =>
-    town.createdBy === accountId || (town.createdBy === null && (opts.editors === '*' || opts.editors.has(accountId)));
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
     const url = new URL(req.url ?? '/', 'http://x');
@@ -80,6 +72,8 @@ export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
       if (!deps.persistence.ready) return send(503, { error: 'The game is starting up. Try again in a moment.' });
       const account = await deps.persistence.account(session.sub, session.name);
       if (account.banned) return send(403, { error: 'This account is banned.' });
+      const admin = isAdmin(session, deps.admins);
+      if (path.startsWith('/mp/edit/') && !admin) return send(403, { error: 'Only admins can edit streets.' });
       const p = deps.persistence;
       const method = req.method ?? 'GET';
       const body = async <T>(): Promise<T> => {
@@ -95,7 +89,6 @@ export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
         if (typeof key !== 'string' || !key || key.length > 512) throw new CharacterError('Which town?');
         const town = await p.townOf(key);
         if (!town || !(await p.mayEnter(account.id, town.key))) throw new CharacterError('No such town.', 404);
-        if (!mayEdit(town, account.id)) throw new CharacterError("You can't edit this town.", 403);
         return town;
       };
       /** The town's revision now, and its skeleton (null at revision 0). */
@@ -118,7 +111,7 @@ export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
         const towns = await p.listTowns(account.id);
         return send(
           200,
-          towns.map((t) => ({ key: t.key, name: t.name, rev: revOf(t.key), mine: t.mine, editable: t.mine || (t.place !== null && (opts.editors === '*' || opts.editors.has(account.id))) })),
+          towns.map((t) => ({ key: t.key, name: t.name, rev: revOf(t.key), mine: t.mine, editable: admin })),
         );
       }
 

@@ -1,3 +1,4 @@
+import { AdminRoleSync } from './admins.ts';
 import { createHandler } from './app.ts';
 import { loadConfig } from './config.ts';
 import { watchHealth } from './health.ts';
@@ -10,6 +11,14 @@ watchHealth();
 const persistence = config.databaseUrl ? new PgPersistence(config.databaseUrl) : new MemoryPersistence();
 if (!config.databaseUrl) console.warn('DATABASE_URL is not set: multiplayer runs, but nothing is saved.');
 persistence.start();
+
+// Keycloak's admin role, kept in step with ADMIN_EMAILS (src/admins.ts): anyone holding it who isn't on the list loses it now.
+const roles = new AdminRoleSync({ realmUrl: config.keycloakInternalUrl ?? config.issuer, clientId: config.clientId, clientSecret: config.clientSecret });
+console.log(`admins: ${config.adminEmails.size} address${config.adminEmails.size === 1 ? '' : 'es'} in ADMIN_EMAILS`);
+void roles.sweep(config.adminEmails).then(
+  (gone) => gone.length && console.log(`admins: took the admin role from ${gone.length} account(s) not in ADMIN_EMAILS`),
+  (err) => console.warn(`admins: couldn't check Keycloak's admin role: ${(err as Error).message}`),
+);
 
 // On SIGTERM Colyseus saves every room and exits; never let a hung database hold up a deploy.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
@@ -25,7 +34,8 @@ await startGameServer({
   appUrl: config.appUrl,
   sessionSecret: config.sessionSecret,
   persistence,
-  handler: createHandler(config),
+  handler: createHandler(config, undefined, undefined, roles),
+  admins: config.adminEmails,
   missionsDir: process.env.MISSIONS_DIR || undefined,
   sim: worker,
   simWorkers: Number(process.env.SIM_WORKERS) || 1,

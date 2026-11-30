@@ -19,6 +19,7 @@ import { ALL_WAY, LAMPS, PERSON, SPEEDS, STOP_SIGN, type Layers } from './render
 import { REACH, doing, type PlayerView } from './world.ts';
 import { PARK, ZONES } from './zoning.ts';
 import { editableTowns, openEditor } from './edit/api.ts';
+import { AdminOnly } from './admin.tsx';
 import { ENTITY_KINDS, dayLines, describeInside, heldText, holdBars, streetBetween, streetName, streetText, untilText, type BuildingLife, type CongestedStreet, type Congestion, type EntityFocus, type FocusTarget, type TownLife, marketText } from './life.ts';
 import { CALENDAR, CONGESTION, PAGE, TABS, crumbLabel, population, tabEntities, type Crumb, type Memory, type TownMemory } from './crumbs.ts';
 
@@ -261,13 +262,17 @@ function TownView({
   if (!life)
     return (
       <>
-        <EditStreets townKey={townKey} />
+        <AdminOnly>
+          <EditStreets townKey={townKey} />
+        </AdminOnly>
         <p className="sub line">Not running</p>
       </>
     );
   return (
     <div className="sections">
-      <EditStreets townKey={townKey} />
+      <AdminOnly>
+          <EditStreets townKey={townKey} />
+        </AdminOnly>
       {life.calendar && life.calendar.length > 0 && (
         <Section title="Calendar" open={m.open === CALENDAR} onToggle={() => toggle(CALENDAR)}>
           <CalendarView life={life} />

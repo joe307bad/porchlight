@@ -35,6 +35,8 @@ export interface Identity {
   sub: string;
   name: string;
   email: string | null;
+  /** Whether the identity provider vouches for the address (null: it didn't say). */
+  emailVerified: boolean | null;
   /** Handed back at sign-out so Keycloak ends its session without asking. */
   idToken: string;
   /** How long Keycloak's session lasts (refresh_expires_in), seconds. */
@@ -75,6 +77,7 @@ export async function exchangeCode(config: Config, code: string, verifier: strin
     sub,
     name: str(payload.name) ?? str(payload.preferred_username) ?? email ?? 'Signed in',
     email,
+    emailVerified: typeof payload.email_verified === 'boolean' ? payload.email_verified : null,
     idToken: tokens.id_token,
     sessionSeconds: tokens.refresh_expires_in || 86_400,
   };

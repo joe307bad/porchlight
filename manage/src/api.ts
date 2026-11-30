@@ -29,14 +29,15 @@ export interface CountyMap {
   highways: number[][];
 }
 
-export type Me = { name: string } | null;
+/** Who's signed in: `admin` if their address is in the server's ADMIN_EMAILS (../admin.tsx). */
+export type Me = { name: string; admin?: boolean } | null;
 
 /** Who's signed in, or null. */
 export async function me(): Promise<Me> {
   const res = await fetch('/auth/me', { cache: 'no-store', credentials: 'same-origin' });
   if (res.status === 401) return null;
   if (!res.ok) throw new Error(`Couldn't reach the server (${res.status}).`);
-  return (await res.json()) as { name: string };
+  return (await res.json()) as { name: string; admin?: boolean };
 }
 
 export async function county(): Promise<CountyMap> {

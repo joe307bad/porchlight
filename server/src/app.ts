@@ -24,6 +24,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Config } from './config.ts';
 import { clearCookie, parseCookies, seal, serializeCookie, unseal } from './cookies.ts';
+import { isAdmin, type AdminRoleSync } from './admins.ts';
 import { authorizeUrl, codeChallenge, exchangeCode, logoutUrl, randomToken, type Identity } from './oidc.ts';
 
 export const SESSION_COOKIE = 'pl_session';
@@ -79,6 +80,8 @@ export interface SessionPayload {
   name: string;
   email: string | null;
   idToken: string;
+  /** The identity provider vouched for `email` (absent in sessions from before it was kept: taken as vouched). */
+  verified?: boolean;
 }
 
 /** Only ever a path on this site: no scheme, no `//host`, no backslash tricks. */
@@ -89,7 +92,7 @@ export function safeReturnTo(raw: string | null): string {
 
 type Exchange = (config: Config, code: string, verifier: string, nonce: string) => Promise<Identity>;
 
-export function createHandler(config: Config, exchange: Exchange = exchangeCode, now: () => number = Date.now) {
+export function createHandler(config: Config, exchange: Exchange = exchangeCode, now: () => number = Date.now, roles: AdminRoleSync | null = null) {
   const signinCookie = { path: '/auth', secure: config.secureCookies };
   // The desktop app's codes waiting to be traded: in memory, as they last two minutes at most.
   const handoffs = new Map<string, Handoff>();
@@ -116,7 +119,7 @@ export function createHandler(config: Config, exchange: Exchange = exchangeCode,
       if (req.method === 'GET' && url.pathname === '/auth/me') {
         const s = session();
         if (!s) return send(401, { signIn: config.idpHint });
-        return send(200, { name: s.name, email: s.email });
+        return send(200, { name: s.name, email: s.email, admin: isAdmin(s, config.adminEmails) });
       }
 
       if (req.method === 'GET' && url.pathname === '/auth/login') {
@@ -161,7 +164,10 @@ export function createHandler(config: Config, exchange: Exchange = exchangeCode,
           name: identity.name,
           email: identity.email,
           idToken: identity.idToken,
+          ...(identity.emailVerified === false ? { verified: false } : {}),
         };
+        // Keycloak's admin role, in step with ADMIN_EMAILS (granted to an admin, taken from anyone else).
+        roles?.syncQuietly(identity.sub, isAdmin(payload, config.adminEmails));
         if (back && pending.native) {
           // The desktop app: a one-time code to its loopback address, and no cookie in this browser.
           sweep();
@@ -191,6 +197,7 @@ export function createHandler(config: Config, exchange: Exchange = exchangeCode,
           seconds: h.seconds,
           name: h.payload.name,
           email: h.payload.email,
+          admin: isAdmin(h.payload, config.adminEmails),
         });
       }
 

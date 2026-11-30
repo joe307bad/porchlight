@@ -125,9 +125,10 @@ minute by minute. `pockets` is `[]` until the road network's lanes say which are
 
 ## The server
 
-Signed-in, by the session cookie, as the rest of `/mp`. An **editor** of a town is its owner
-(`towns.createdBy`), or, for the towns that come with the game, an account in `EDITORS` (account
-ids, comma-separated; `*` for any signed-in account, which `dev.sh` sets).
+Signed-in, by the session cookie, as the rest of `/mp`. Only **admins** edit streets
+(`server/src/admins.ts`: the addresses in `ADMIN_EMAILS`; `infra/README.md#admins`), any town they
+can enter. Every `/mp/edit/` route answers 403 to anyone else; `/mp/towns/skeleton` is anyone's (the
+game grows edited towns with it). `EDITORS` is gone.
 
 | Call | Body or query | Answer |
 | --- | --- | --- |

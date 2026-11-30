@@ -23,6 +23,14 @@ browser ──https──> Caddy ──┬── /            the game: Unity We
    - `pl_session` holds the user and their id token, HMAC-signed. It lasts as long as Keycloak's session: 14 days idle, 30 days at most.
 5. **Sign out** POSTs to `/auth/logout`. The service clears the cookie and ends the Keycloak session using `id_token_hint`, so it goes straight back to the app with no "are you sure?" page.
 
+## Admins
+
+Admins are whoever `ADMIN_EMAILS` names (comma-separated addresses, in the server's environment), and nobody else (`server/src/admins.ts`). Anyone hosting Porchlight sets their own. Signing in with one of those addresses, verified by the identity provider (Google, in production), makes you an admin.
+
+- **Where it's set.** In dev it's `server/.env.development`, and `dev.sh` defaults it to the seeded user `dev@porchlight.local`. In production it's the repository secret `ADMIN_EMAILS`: the deploy copies it into Secrets Manager, and `deploy.sh` writes it into the box's `.env`. Unset means nobody is an admin.
+- **Keycloak's `admin` role** (`init-keycloak.sh` creates it) mirrors the list, so the admin console shows who the admins are. Each sign-in grants it to an admin and takes it from anyone else. When the server starts, it takes the role from anyone holding it who isn't on the list. This is done as the web client's service account, which has realm-management's `view-users`, `manage-users` and `query-users`. The list is what counts: if Keycloak can't be reached, that's logged and sign-in carries on.
+- **Admin-only:** the street editor. Manage hides **Edit streets** from everyone else (`<AdminOnly>`), and every `/mp/edit/` route answers 403. `GET /auth/me` says `admin: true | false`.
+
 ## How multiplayer works
 
 The auth service is also the game server: Colyseus on the same port, under `/mp`.
@@ -118,6 +126,7 @@ Without Docker there's no Keycloak or game server: the game finds no sign-in ser
    | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | the deploy user |
    | `EC2_SSH_PRIVATE_KEY` | a private key; its public half is installed on the box |
    | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | from step 2 |
+   | `ADMIN_EMAILS` | who's an admin: comma-separated Google addresses (below). Kept out of this public repo |
    | `UNITY_EMAIL`, `UNITY_PASSWORD` | the Unity account the build runs as |
    | `UNITY_LICENSE` | that account's licence file: the contents of `Unity_lic.ulf` (on a Mac, `/Library/Application Support/Unity/`) |
 
