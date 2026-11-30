@@ -73,15 +73,8 @@ namespace Porchlight.Sim
             parks = Parks.Encode(model);
             // ExploreView.Populate, in the same order, so each car and person here is the game's.
             traffic = new Traffic(model, layout, zoning, new Rng($"{model.seed}::traffic"), Catalog.PickCarModel);
-            var rng = new Rng($"{model.seed}::townsfolk");
-            var paths = layout.sidewalks.paths;
-            double walkable = paths.Sum(x => x.Length);
-            int count = paths.Count > 0 ? TownLife.Wanderers(walkable) : 0;
-            for (int k = 0; k < count; k++)
-            {
-                people.Add(Pedestrian.Create(Catalog.RandomLook(rng), layout.sidewalks, rng));
-                rng.Next(); // the game draws each one's avatar seed here
-            }
+            // Everyone out on foot is one of the town's people with a day of their own (no wanderers: a stroll is a
+            // Walk in someone's plan, TownLife.PlanDay).
             people.AddRange(traffic.walkers);
             basePeople = people.Count;
             if (start != null) traffic.StartAt(start.Value);
@@ -118,7 +111,7 @@ namespace Porchlight.Sim
         /// <summary>Is townsfolk record `record` in a player's company now?</summary>
         public bool IsHeld(int record) => held.Holds(record);
 
-        /// <summary>The townsfolk records that stroll by themselves (the town's walkers come after them).</summary>
+        /// <summary>Townsfolk records before the town's walkers: none since the wanderers went (kept as the offset Company takes).</summary>
         int Wanderers => basePeople - traffic.walkers.Count;
 
         /// <summary>
@@ -240,7 +233,7 @@ namespace Porchlight.Sim
         /// What each of the tick's car and person records is (Manage shows and hides each kind, and lists them), a
         /// letter a record, '-' for an empty one. Cars: r a resident's car, c a commuter's, t through traffic, v a van
         /// (or taxi) on its rounds, b a bus, g a bin lorry, e an ambulance or fire engine, s a boat. People: w a worker, s a student, h someone at home in the day
-        /// (out on errands), c a commuter on foot, m at the market (shopping, or at their stall), x a wanderer (strolling, with no day).
+        /// (out on errands), c a commuter on foot, m at the market (shopping, or at their stall).
         /// </summary>
         public object Kinds()
         {
@@ -261,11 +254,10 @@ namespace Porchlight.Sim
                 else cars.Append('r');
             }
             var people = new System.Text.StringBuilder(this.people.Count);
-            int wanderers = basePeople - life.personSlots.Length;
+            int before = basePeople - life.personSlots.Length;
             for (int i = 0; i < this.people.Count; i++)
             {
-                if (i < wanderers) { people.Append('x'); continue; }
-                int slot = i - wanderers;
+                int slot = i - before;
                 int id = slot < life.personSlots.Length ? life.PersonInSlot(slot) : -1;
                 people.Append(id >= 0 ? (life.people[id].browseSince >= 0 ? 'm' : PersonLetter(life.people[id].kind, onFoot: true)) : slot < life.personSlots.Length ? '-' : 'h');
             }
@@ -332,14 +324,7 @@ namespace Porchlight.Sim
                 {
                     // The townsfolk records: the wanderers, then the life's people slots, then drivers put out of cars someone took.
                     int slot = i - (basePeople - life.personSlots.Length);
-                    // A wanderer, out for a walk: nobody's record in the town's life, but named all the same (PersonNames).
-                    if (slot < 0 && i >= 0)
-                    {
-                        string name = PersonNames.Wanderer(life.seed, i);
-                        string doing = HeldDoing(i) ?? PersonNames.WANDERING;
-                        return new { wanderer = true, name, doing, line = $"{name} · {doing}" };
-                    }
-                    if (slot < 0 || slot >= life.personSlots.Length) return new { wanderer = true };
+                    if (slot < 0 || slot >= life.personSlots.Length) return new { empty = true };
                     id = life.PersonInSlot(slot);
                 }
                 if (id < 0) return new { empty = true };

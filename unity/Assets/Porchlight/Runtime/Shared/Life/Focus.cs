@@ -891,6 +891,7 @@ namespace Porchlight.Life
                 case Purpose.Market: return "Going to the market";
                 case Purpose.DropOff: return "Taking the children to school";
                 case Purpose.PickUp: return "Fetching the children from school";
+                case Purpose.Walk: return "Out for a walk";
                 default: return "Passing through";
             }
         }

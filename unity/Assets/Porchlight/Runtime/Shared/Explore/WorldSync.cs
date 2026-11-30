@@ -39,6 +39,8 @@ namespace Porchlight.Explore
         {
             public double x, y, heading, speed;
             public bool hidden;
+            /// <summary>A car's: parked (the heading's lowest bit, WorldSync.EncodeCars).</summary>
+            public bool parked;
         }
 
         /// <summary>
@@ -106,7 +108,7 @@ namespace Porchlight.Explore
             {
                 var c = list[i];
                 if (c.hidden && !c.taken) PutHidden(o, i * RECORD);
-                else Put(o, i * RECORD, c.x, c.y, c.heading, Math.Abs(c.speed));
+                else Put(o, i * RECORD, c.x, c.y, c.heading, Math.Abs(c.speed), c.parked ? 1 : 0);
             }
             return o;
         }
@@ -131,13 +133,20 @@ namespace Porchlight.Explore
             o[at + 6] = 0;
         }
 
-        static void Put(byte[] o, int at, double x, double y, double heading, double speed)
+        /// <summary>
+        /// A record. `flag` (cars only, 0 or 1): whether it's parked, in the heading's lowest bit. That costs a
+        /// hundredth of a degree of heading, and a client that doesn't know the bit sees no more than that.
+        /// -1: the heading's every bit (people).
+        /// </summary>
+        static void Put(byte[] o, int at, double x, double y, double heading, double speed, int flag = -1)
         {
             // Never the hidden sentinel by accident: the far corner's a hundredth of a tile in.
             U16(o, at, Math.Max(0, Math.Min(HIDDEN - 1, Numbers.RoundInt(x * SCALE))));
             U16(o, at + 2, Math.Max(0, Math.Min(HIDDEN - 1, Numbers.RoundInt(y * SCALE))));
             double turn = heading / (2 * Math.PI);
-            U16(o, at + 4, Numbers.RoundInt((turn - Math.Floor(turn)) * 65536) & 0xffff);
+            int h = Numbers.RoundInt((turn - Math.Floor(turn)) * 65536) & 0xffff;
+            if (flag >= 0) h = (h & 0xfffe) | flag;
+            U16(o, at + 4, h);
             o[at + 6] = (byte)Math.Max(0, Math.Min(255, Numbers.RoundInt(speed * SPEED_SCALE)));
         }
 
@@ -164,8 +173,9 @@ namespace Porchlight.Explore
         {
             int x = (b[at] << 8) | b[at + 1], y = (b[at + 2] << 8) | b[at + 3];
             if (x == HIDDEN && y == HIDDEN) return new Target { x = was.x, y = was.y, heading = was.heading, hidden = true };
-            double heading = ((b[at + 4] << 8) | b[at + 5]) / 65536.0 * 2 * Math.PI;
-            return new Target { x = x / SCALE, y = y / SCALE, heading = heading, speed = b[at + 6] / SPEED_SCALE };
+            int h = (b[at + 4] << 8) | b[at + 5];
+            double heading = h / 65536.0 * 2 * Math.PI;
+            return new Target { x = x / SCALE, y = y / SCALE, heading = heading, speed = b[at + 6] / SPEED_SCALE, parked = (h & 1) == 1 };
         }
 
         /// <summary>The host's latest.</summary>
@@ -463,6 +473,7 @@ namespace Porchlight.Explore
                 c.y = at.y;
                 c.heading = at.heading;
                 c.speed = going ? at.speed : 0;
+                c.parked = cars[i].parked;
             }
             for (int i = 0; i < Math.Min(people.Length, walkers.Count); i++)
             {

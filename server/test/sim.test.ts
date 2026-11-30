@@ -259,7 +259,6 @@ interface Focus {
   queue: { at: number | null; time: string | null; what: string; now: boolean }[];
   path: number[][];
   empty?: boolean;
-  wanderer?: boolean;
   day?: { decides: string; entries: { status: string }[] };
 }
 
@@ -313,23 +312,17 @@ test('Manage focuses on a car or townsperson: found where it\'s drawn, followed 
     assert.ok(person!.day && typeof person!.day.decides === 'string' && person!.day.decides.length > 0, 'what decides what they do next');
     assert.ok(person!.day!.entries.some((e) => e.status === 'next'), 'their next trip marked in their day');
 
-    // The first townsfolk records are the wanderers: they've no day to explain.
+    // Nobody wanders: the first townsfolk record is one of the town's life (or an empty slot), never someone with no day.
     const first = await focus('person', 'slot', 0);
-    assert.ok(first?.wanderer || first?.kind === 'person' || first?.empty, 'a wanderer, or someone of the town\'s life');
-    // Named all the same (PersonNames): the game's tag over them, Manage's list.
-    if (first?.wanderer) {
-      const w = (await pool.ask(key, 'brief-person', 0, 'slot')) as { name: string; doing: string; line: string };
-      assert.match(w.name, /^\S+( \S+)+$/, 'a wanderer has a first and last name');
-      assert.equal(w.doing, 'Out for a walk');
-      assert.equal(w.line, `${w.name} · Out for a walk`);
-    }
+    assert.ok(first?.kind === 'person' || first?.empty, 'the first record is someone of the town\'s life, or nobody');
+    assert.equal((first as { wanderer?: boolean } | null)?.wanderer, undefined, 'no wanderers');
 
     // Someone out and drawn: found by where, and back again by who.
     const people = new DataView(town.people.buffer, town.people.byteOffset, town.people.byteLength);
     for (let i = town.people.byteLength / RECORD - 1; i >= 0; i--) {
       if (hidden(people, i)) continue;
       const f = await focus('person', 'slot', i);
-      if (!f || f.wanderer || f.empty) continue;
+      if (!f || f.empty) continue;
       assert.equal(f.where, 'OnTrip');
       assert.ok(f.tree.some((w) => w.q === 'How are they getting there?'), 'how they chose to get there');
       const again = await focus('person', 'id', f.id);
@@ -341,7 +334,7 @@ test('Manage focuses on a car or townsperson: found where it\'s drawn, followed 
       assert.equal(brief!.name, (f as { name?: string }).name, 'the same name as their focus');
       assert.match(brief!.name, /^\S+( \S+)+$/);
       // (Every purpose Focus.PurposeText says: the market and the school run too, whatever day the shifted clock lands on.)
-      assert.match(brief!.doing, /^(Going (home|to work|to school|to the shops|to the market)|Out for lunch|Visiting|Leaving town|Taking the children to school|Fetching the children from school|Passing through)$/);
+      assert.match(brief!.doing, /^(Going (home|to work|to school|to the shops|to the market)|Out for lunch|Out for a walk|Visiting|Leaving town|Taking the children to school|Fetching the children from school|Passing through)$/);
       assert.equal(brief!.line.startsWith(`${brief!.name} · ${brief!.doing}, by `), true, brief!.line);
       assert.match(brief!.line, / · trip \d+ of \d+ today$/);
       break;

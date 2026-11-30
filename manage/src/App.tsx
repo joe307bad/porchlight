@@ -28,8 +28,7 @@ const SIGNALS_MS = 1_000;
 const FOCUS_MS = 1_000;
 
 /** What to say when a click finds nobody with a day to explain. */
-function nobody(a: FocusAnswer | null): string {
-  if (a && 'wanderer' in a) return 'A wanderer: they stroll the pavements with no day of their own, so there are no decisions to show.';
+function nobody(_a: FocusAnswer | null): string {
   return "Nobody's there now (or the server isn't running that town).";
 }
 

@@ -139,6 +139,17 @@ jobs:
         run: dotnet run --project "unity/Tools~/Checks" -c Release -- traffic-day server/towns 2
       - name: Game — the town's life, rule by rule (players in the road, signals, parking, buses, the wire)
         run: dotnet run --project "unity/Tools~/Checks" -c Release -- life server/towns
+      # Nobody wanders: a stroll is a Walk in someone's day, on foot and home again; and townsfolk a player stops or
+      # leads about are held where they're said to be, then back to their day (docs/npc-company.md).
+      - name: Game — everyone out has a day of their own; walks on foot and home; townsfolk in a player's company
+        run: |
+          dotnet run --project "unity/Tools~/Checks" -c Release -- walks server/towns
+          dotnet run --project "unity/Tools~/Checks" -c Release -- company server/towns
+      # Parked cars are dark (flagged parked by the life, and over the wire); no stars by day.
+      - name: Game — parked cars' lamps off, flagged over the wire; no stars by day
+        run: |
+          dotnet run --project "unity/Tools~/Checks" -c Release -- lamps server/towns
+          dotnet run --project "unity/Tools~/Checks" -c Release -- sky
       # The town's calendar (docs/town-calendar.md): holidays, school terms, rosters, the school run, market day.
       - name: Game — weekends and holidays, 180 school days, children taken to school, the Saturday market
         run: dotnet run --project "unity/Tools~/Checks" -c Release -- calendar server/towns

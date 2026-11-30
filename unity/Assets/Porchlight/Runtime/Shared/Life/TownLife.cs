@@ -168,12 +168,6 @@ namespace Porchlight.Life
             frontStamp = new long[cars.Count + 16];
         }
 
-        /// <summary>The most wanderers a town has: townsfolk strolling with nowhere to be (Pedestrian), besides those on their way somewhere.</summary>
-        public const int MOST_WANDERERS = 24;
-
-        /// <summary>How many wanderers a town with this much sidewalk (tiles) has.</summary>
-        public static int Wanderers(double walkable) => (int)Math.Min(MOST_WANDERERS, Math.Floor(walkable / 48));
-
         /// <summary>Car slots for a town of this many people: enough for its busiest hour, with room to spare.</summary>
         public static int CarSlotsFor(int population) => Math.Max(12, Math.Min(900, (int)Math.Ceiling(population * 0.05)));
 

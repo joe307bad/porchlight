@@ -597,20 +597,8 @@ namespace Porchlight.App
                 // Handed back on leaving the town, like those made ahead: in the county it's kept for coming back.
                 streets = new StreetLife { fleet = fleet, signage = signage, market = market };
             }
-            var rng = new Rng($"{model.seed}::townsfolk");
-            var paths = world.sidewalks.paths;
-            double walkable = paths.Sum(p => p.Length);
-            int count = paths.Count > 0 ? Porchlight.Life.TownLife.Wanderers(walkable) : 0;
-            // Everyone's there at once, but drawn a few a frame (MakeAvatars): all of them at once, driving
-            // into a town, stalls a frame. Their random numbers are drawn now, in the same order as ever.
-            for (int k = 0; k < count; k++)
-            {
-                var p = Pedestrian.Create(Catalog.RandomLook(rng), world.sidewalks, rng);
-                unmade.Add((people.Count, rng.Next()));
-                people.Add(p);
-                avatars.Add(null);
-            }
-            // Then those on their way somewhere (hidden while indoors).
+            // The town's people on their way somewhere (hidden while indoors); everyone out has a day of their own
+            // (no wanderers: a stroll is a Walk in someone's plan). Drawn a few a frame (MakeAvatars).
             var seeds = new Rng($"{model.seed}::walker-avatars");
             foreach (var w in traffic.walkers)
             {
@@ -2003,14 +1991,8 @@ namespace Porchlight.App
             int record = people.IndexOf(q);
             int wanderers = basePeople - traffic.walkers.Count;
             if (record < 0 || record >= basePeople) return;
-            var seed = world.model.seed;
             // In someone's company, that's what they're doing ("Following you").
             string with = CompanyDoing(q, record);
-            if (record < wanderers)
-            {
-                SetNameTag(Porchlight.Life.PersonNames.Wanderer(seed, record), with ?? Porchlight.Life.PersonNames.WANDERING);
-                return;
-            }
             if (authority)
             {
                 var life = traffic.life;
@@ -3037,7 +3019,8 @@ namespace Porchlight.App
                 // Santa's in his sleigh's seat only while you are (its own Santa, unless you're sat there yourself).
                 if (c.view.Sleigh != null) c.view.Sleigh.SantaAboard = i == driving && seatedIn == null;
                 c.view.Place(c.car.x, c.car.y, DetMath.Atan2(f.x, f.y), c.car.altitude, c.car.pitch, c.car.bank);
-                c.view.Lights(dusk);
+                // Lit only while someone's driving it; parked, it's dark.
+                c.view.Lights(i == driving ? dusk : 0);
             }
             if (seatedIn != null && p != null)
             {
@@ -3068,7 +3051,7 @@ namespace Porchlight.App
             // town's life isn't run here, so its clock and junctions stand still).
             if (traffic != null) signage?.Update(authority ? traffic.life.Now : Porchlight.Life.TownClock.Now(), dusk, authority ? null : sync);
             if (traffic != null) market?.Update(authority ? traffic.life.Now : Porchlight.Life.TownClock.Now());
-            foreach (var v in othersParked.Values) v.Lights(dusk);
+            foreach (var v in othersParked.Values) v.Lights(0);
             if (Attract) targetYaw += dt * 0.06;
             foreach (var k in keepers.Values) if (k.avatar.Visible) k.avatar.Update(k.walker, dt);
             world.UpdateZoo(dt, lookOverride ?? player?.look, player != null ? new Vec2(player.x, player.y) : (Vec2?)null);

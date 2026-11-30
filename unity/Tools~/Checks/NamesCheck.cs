@@ -93,10 +93,6 @@ static class NamesCheck
                 if (id < 0 || string.IsNullOrEmpty(life.NameOf(id)) || string.IsNullOrEmpty(life.DoingOf(id))) unnamed++;
             }
             Expect(shown > 0 && unnamed == 0, $"{town}: each of the {shown} out walking has a name and something they're doing ({unnamed} not)");
-
-            var wanderers = Enumerable.Range(0, 200).Select(k => PersonNames.Wanderer(seed, k)).ToList();
-            Expect(wanderers.Distinct().Count() >= 196 && wanderers.SequenceEqual(Enumerable.Range(0, 200).Select(k => PersonNames.Wanderer(seed, k))),
-                $"{town}: its wanderers named, each their own, the same every time");
         }
         if (firstOfTown.Count >= 2)
         {

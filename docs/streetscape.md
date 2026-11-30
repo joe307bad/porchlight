@@ -172,6 +172,18 @@ canton, and a porchlight on blue.
   is cheap on the CPU. The meshes are tracked by `MeshBuilder.Track`, so
   they're freed with the town.
 
+## Night: lamps and stars
+
+- **Parked cars are dark.** A car's head- and tail-lamps glow with the dusk only while it's driven. The town's life
+  marks a car in its spot (kerb, driveway, car park) as parked (`TrafficCar.parked`, set in `Traffic.Pose`). A game
+  following the server's town reads it from the wire: the lowest bit of a car record's heading (`WorldSync.EncodeCars`).
+  That costs a hundredth of a degree, and an older game reads no more than that. The server resends a car whose flag
+  changed (`sim/src/Delta.cs`). A player's own cars light up only while they drive them; other players' parked cars
+  stay dark. `Checks lamps` tests the flag against the life and over the wire in every starter town.
+- **No stars by day.** The stars' level is `Numbers.Edge(0.6, 0.95, dusk)`, which is GLSL's smoothstep. Unity's
+  `Mathf.SmoothStep(a, b, t)` eases *between* a and b, so `SmoothStep(0.6, 0.95, 0)` is 0.6, and that kept the stars
+  out at 60% all day. The clouds' sunset tint had the same slip. `Checks sky` tests it.
+
 ## The ground's colours
 
 `TownWorld.C` (in `Rendering/World.cs`) is a little brighter and cooler than

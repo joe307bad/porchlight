@@ -41,6 +41,8 @@ namespace Porchlight.Sim
         struct Sent
         {
             public double x, y, heading, speed, at;
+            /// <summary>The heading's lowest bit: a car's parked flag (WorldSync.EncodeCars).</summary>
+            public bool flag;
         }
 
         Sent[] cars = new Sent[0], people = new Sent[0];
@@ -100,6 +102,8 @@ namespace Porchlight.Sim
             double px = s.x + (car ? Math.Cos(s.heading) : Math.Sin(s.heading)) * s.speed * dt;
             double py = s.y + (car ? Math.Sin(s.heading) : Math.Cos(s.heading)) * s.speed * dt;
             if (Math.Abs(px - r.x) > OFF || Math.Abs(py - r.y) > OFF) return true;
+            // A car parking or pulling out: its lamps go off or on.
+            if (car && s.flag != r.flag) return true;
             double turn = Math.Abs(Math.IEEERemainder(r.heading - s.heading, 2 * Math.PI));
             return turn > TURNED || Math.Abs(r.speed - s.speed) > SPEED;
         }
@@ -110,6 +114,7 @@ namespace Porchlight.Sim
             y = ((b[at + 2] << 8) | b[at + 3]) / 100.0,
             heading = ((b[at + 4] << 8) | b[at + 5]) / 65536.0 * 2 * Math.PI,
             speed = b[at + 6] / 40.0,
+            flag = (b[at + 5] & 1) == 1,
         };
 
         static void U16(List<byte> o, int v)

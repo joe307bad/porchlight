@@ -18,6 +18,16 @@ namespace Porchlight.Core
 
         public static int RoundInt(double x) => (int)Math.Floor(x + 0.5);
 
+        /// <summary>
+        /// 0 at or below `lo`, 1 at or above `hi`, eased between (GLSL's smoothstep). Unity's Mathf.SmoothStep(a, b, t)
+        /// is not this: it eases between a and b, so SmoothStep(0.6, 0.95, 0) is 0.6 (the stars that shone all day).
+        /// </summary>
+        public static double Edge(double lo, double hi, double x)
+        {
+            double t = Math.Max(0, Math.Min(1, (x - lo) / (hi - lo)));
+            return t * t * (3 - 2 * t);
+        }
+
         /// <summary>Math.sign (0 for 0 and NaN for NaN, as a double).</summary>
         public static double Sign(double x) => x > 0 ? 1 : x < 0 ? -1 : x;
 

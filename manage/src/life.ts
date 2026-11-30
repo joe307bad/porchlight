@@ -337,7 +337,7 @@ export interface FocusTarget {
 }
 
 /** What a click found that has no day to explain. */
-export type FocusAnswer = EntityFocus | { wanderer: true } | { empty: true };
+export type FocusAnswer = EntityFocus | { empty: true };
 
 export const isFocus = (a: FocusAnswer | null): a is EntityFocus => !!a && 'id' in a;
 

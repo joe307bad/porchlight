@@ -568,7 +568,7 @@ function KeyModal({
             <b>Workers</b>, <b>students</b>, and those <b>out on errands</b> (at home in the day), on foot
           </li>
           <li>
-            <b>Commuters on foot</b>, to and from their cars; <b>wanderers</b> stroll with no day of their own
+            <b>Commuters on foot</b>, to and from their cars; anyone <b>out for a walk</b> is on a stroll that's part of their day
           </li>
         </ul>
         <h3>The rest</h3>

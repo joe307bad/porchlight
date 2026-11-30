@@ -1,13 +1,13 @@
 # Townsfolk in your company
 
-Walk up to someone out on foot and they stop and look at you. Jump to ask them along and they follow you about. Jump while facing them to send them off. This covers the wanderers (who just stroll) and the town's people on their way somewhere (who have a day: [town-life.md](town-life.md)). It also covers what everyone else in the town sees.
+Walk up to someone out on foot and they stop and look at you. Jump to ask them along and they follow you about. Jump while facing them to send them off. This covers the town's people out on foot, every one of them on their way somewhere with a day of their own ([town-life.md](town-life.md)); a stroll is a Walk in someone's day. It also covers what everyone else in the town sees.
 
 ## On your screen (ExploreView.Company.cs)
 
 - **Stopping.** The nearest free townsperson within `NOTICE` (1 tile) stops and turns to you. "Free" means not sent off lately (`aloof`), not out of sight, and not in another player's company. They stay stopped while you stay within `NOTICE_KEEP` (1.8 tiles), so stepping back doesn't let them go.
 - **Patience.** Left standing for `PATIENCE` (30 s) without being asked along, they turn away and get on with their day. They won't stop for you again for `IMPATIENT` (20 s).
 - **Following.** Asked along, they wave, then walk the way you walked (as before). You keep one follower at a time. Asking someone new along sends the last one off.
-- **Letting go.** Walking off from someone stopped, sending a follower off, or a follower being taken by someone else lets them go. A wanderer strolls on from where they are. One of the town's people walks back to their day (below).
+- **Letting go.** Walking off from someone stopped, sending a follower off, or a follower being taken by someone else lets them go. They walk back to their day (below).
 - **Name tag.** Someone in a company says so: "Stopped to chat with you", "Following you", "Chatting with Sam", "Following Sam".
 
 ## Their day, held and resumed (Life/Interrupt.cs)
@@ -48,9 +48,9 @@ Manage's focus panel shows the next few steps, then **Their day**: the latest 5 
 
 The player's game walks its company. Everyone else sees them through the town's usual stream:
 
-1. **The game** sends `company` (`{ c }`, [Explore/Company.cs](../unity/Assets/Porchlight/Runtime/Shared/Explore/Company.cs)) every 100 ms while it has anyone, and once more with `""` when it has nobody. The string is `record,mode,x,z,heading;…`. A record is the person's place in the town's townsfolk (WorldSync's order: wanderers, then the life's person slots, then drivers put out of cars). The modes are 1 stopped, 2 following and 3 aboard (following you in a car, out of sight). Positions are in the room's tiles, to a hundredth.
+1. **The game** sends `company` (`{ c }`, [Explore/Company.cs](../unity/Assets/Porchlight/Runtime/Shared/Explore/Company.cs)) every 100 ms while it has anyone, and once more with `""` when it has nobody. The string is `record,mode,x,z,heading;…`. A record is the person's place in the town's townsfolk (WorldSync's order: the life's person slots, then drivers put out of cars). The modes are 1 stopped, 2 following and 3 aboard (following you in a car, out of sight). Positions are in the room's tiles, to a hundredth.
 2. **The room** ([company.ts](../server/src/multiplayer/company.ts)) checks it like a move. At most 4 entries. Each one is in the town and within `COMPANY_REACH` (8 tiles) of the player. Someone aboard is put at the player. A *new* claim has to be within `COMPANY_CLAIM_REACH` (3 tiles) of where the town's latest records have that person, so you only stop someone you're by. The first player to claim someone keeps them. The result goes on the player as `Player.company`, which everyone near sees. If a player says nothing for `COMPANY_STALE_MS` (3 s), the room lets their company go.
-3. **The server's town** gets every room's company for the town ten times a second (sim `IN 5 COMPANY`, [sim/README.md](../sim/README.md)). `HeldPeople` holds each person where their player says. A wanderer stops strolling. One of the town's people is held in the life too. The records sent to every game carry those positions. Dropped from the list, a person is let go from their last position. A town's life that starts again holds them again on the next tick.
+3. **The server's town** gets every room's company for the town ten times a second (sim `IN 5 COMPANY`, [sim/README.md](../sim/README.md)). `HeldPeople` holds each person where their player says. They're held in the life too. The records sent to every game carry those positions. Dropped from the list, a person is let go from their last position. A town's life that starts again holds them again on the next tick.
 4. **Other games** draw them from the server's records as usual. They leave alone anyone in another player's company: those people can't be stopped, and the tag says whose they are. If your game finds someone it has is in another player's company, it lets them go.
 
 **Where a player hosts** (no sim worker, or an older game in the room), the host's game does step 3 for everyone else's company. It reads each `Player.company`, eases each person there, and holds them in its own town's life. The world it sends carries them. When it stops hosting, it lets them go.
@@ -61,4 +61,4 @@ The player's game walks its company. Everyone else sees them through the town's 
 - `server/test/company.test.ts` tests the room's checks.
 - `manage/test/focus.test.ts` checks how the day list is trimmed and marked.
 - `room.test.ts` checks that a player's company is on them for everyone, and that the first to stop someone keeps them.
-- `sim-room.test.ts` runs the real worker. One player leads a wanderer a tile and a half. Another player's stream shows them stopped, following, and held. Let go, they stroll on from where they were left.
+- `sim-room.test.ts` runs the real worker. With the town's clock set to a weekday's morning rush, one player leads someone out walking a tile and a half. Another player's stream shows them stopped, following, and held. Let go, they walk on from where they were left.

@@ -68,8 +68,7 @@ test("a day's trips are marked made, failed, under way, next and later", () => {
   assert.deepEqual((['done', 'failed', 'met', 'now', 'next', 'later'] as const).map(dayMark), ['✓', '✗', '◆', '▶', '→', '·']);
 });
 
-test('a click that finds a wanderer or an empty slot is no focus', () => {
-  assert.equal(isFocus({ wanderer: true }), false);
+test('a click that finds an empty slot is no focus', () => {
   assert.equal(isFocus({ empty: true }), false);
   assert.equal(isFocus(null), false);
   assert.equal(isFocus(focus({})), true);

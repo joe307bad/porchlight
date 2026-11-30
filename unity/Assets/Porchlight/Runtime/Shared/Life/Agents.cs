@@ -144,7 +144,7 @@ namespace Porchlight.Life
 
     public enum Mode { Walk, Drive, Bus }
 
-    public enum Purpose { Home, Work, School, Shop, Lunch, Visit, Leave, Through, Market, DropOff, PickUp }
+    public enum Purpose { Home, Work, School, Shop, Lunch, Visit, Leave, Through, Market, DropOff, PickUp, Walk }
 
     /// <summary>
     /// Which days a worker works (Calendar.cs, docs/town-calendar.md): Monday to Friday; the shops' week (five days of

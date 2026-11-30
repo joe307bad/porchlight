@@ -810,17 +810,16 @@ from faker-js's English lists (`@faker-js/faker`, MIT), copied in as data by
 names and 473 last. Only the lists come over; picking one is ours:
 
 - One of the town's people (`TownLife.people`) is named by
-  `Rng("<town seed>::person::<id>")`; a wanderer by
-  `Rng("<town seed>::wanderer::<k>")`, `k` its place among them (the first
-  townsfolk records).
+  `Rng("<town seed>::person::<id>")`. Everyone out is one of them: there
+  are no wanderers.
 - So the same person has the same name in every player's game, on the server
   and in Manage, every day, without it being sent anywhere. Their id in
   another town is someone else.
 
 `TownLife.DoingOf` says what they're doing in a few words: their trip's
 purpose ("Going to work", "Going home", "Going to the shops", "Visiting"…),
-or "Indoors" / "Out of town" between trips. A wanderer is always "Out for a
-walk".
+or "Indoors" / "Out of town" between trips. Someone on a walk round the
+neighbourhood is "Out for a walk".
 
 **Over them in the game.** Walk up to a townsperson and stay by them for
 0.9 s (`NAME_DELAY` in `ExploreView.cs`, within 1.6 tiles): a tag comes up
@@ -850,10 +849,22 @@ focus name its driver.
 - the same ids in the next town are other people.
 
 `server/test/sim.test.ts` checks the sim's brief answer: a name and doing
-for someone out walking, matching their focus, and "Out for a walk" for a
-wanderer.
+for someone out walking, matching their focus, and that the first townsfolk
+record is one of the town's people (no wanderers).
 
 ### A day
+
+**Walks, not wanderers.** Nobody strolls with nowhere to be: everyone out is
+one of the town's people with a day of their own. A walk round the
+neighbourhood is a stop in someone's plan (`Purpose.Walk`, `TownLife.Walk`):
+on foot, never by car or bus, to somewhere 8 to 28 tiles from home (a shop to
+look in, or a street of houses to turn round in), and straight back home at
+their own pace. A worker goes for one some evenings (15%, when they're not
+visiting), someone at home on a weekday some mornings (35%), and anyone on a
+day off some afternoons (30%; children 15%). Manage shows it in their day
+like any other trip ("Out for a walk"). `Checks walks` (in CI): walks are
+planned in every starter town, each followed by the way home, on foot, in
+town, and nearly every one gets there.
 
 Each person's plan is a chain of stops with departure times. It's seeded by
 `{seed}::day::{day}::{id}`, so the same day comes out the same everywhere
@@ -1325,7 +1336,7 @@ what each one is for:
 | Crumb | Shows |
 | --- | --- |
 | **County** | The towns, a line each with its people. |
-| **› A town** | Collapsible sections, as the game's own sidebar has them (`Sidebar.cs`: a heading with a › that turns when open). First its congestion (below), then one for each sort of thing out in it now, with how many: Cars (residents', commuters', through traffic), Vans, Buses, People (workers, students, out on errands, commuters on foot, wanderers), Parked, Boats. Sorts with none out are left out. Opening one closes the others, and clicking an open heading closes it. A list shows 40 at a time, each with the simulation's line ("Ada Brekke · Going to work, by car · trip 1 of 3 today"); "Show more" adds 40. |
+| **› A town** | Collapsible sections, as the game's own sidebar has them (`Sidebar.cs`: a heading with a › that turns when open). First its congestion (below), then one for each sort of thing out in it now, with how many: Cars (residents', commuters', through traffic), Vans, Buses, People (workers, students, out on errands, commuters on foot), Parked, Boats. Sorts with none out are left out. Opening one closes the others, and clicking an open heading closes it. A list shows 40 at a time, each with the simulation's line ("Ada Brekke · Going to work, by car · trip 1 of 3 today"); "Show more" adds 40. |
 | **› Car 12 / Ada Brekke** | One car or townsperson (by name, once their focus has answered), followed on the map: what it is, what it's doing and its next four steps. A car says whose it is ("Ada Brekke's car"). Its driver or car (the person/car button) takes its place, so toggling between them stays one crumb under the town or building. |
 | **› Building n** | Who's inside (a building clicked on the map, by its number). Each person is a crumb further on. |
 
@@ -1437,13 +1448,12 @@ empty one):
 | `c` | commuters' cars (driven in from out of town) | `s` | students |
 | `t` | through traffic (gate to gate) | `h` | at home in the day, out on errands |
 | `v` | vans on their rounds (deliveries, trades, the post, taxis) | `c` | commuters walking to and from their cars |
-| `b` | buses | `x` | wanderers (strolling, with no day of their own) |
+| `b` | buses | | |
 | `s` | boats | | |
 | `p` | parked cars | | |
 
 A car's kind comes from what's in its slot: parked, a bus, a van, or a
-person's car by its owner's kind. People's records start with the wanderers, then
-the life's person slots, then drivers put out of cars a player took
+person's car by its owner's kind. People's records are the life's person slots, then drivers put out of cars a player took
 (counted at home in the day). Hidden kinds aren't drawn, hovered, picked
 or left as trails; they're remembered in the browser, like the layers.
 
@@ -1470,7 +1480,7 @@ panel is asked for again every second:
 
 | Route | What it returns |
 | --- | --- |
-| `GET /mp/sim/focus?town=<key>&kind=car\|person&slot=<n>` | Who's drawn at that place in the feed's records (a click), and their focus. A wanderer or an empty slot: `{ wanderer: true }` or `{ empty: true }`. |
+| `GET /mp/sim/focus?town=<key>&kind=car\|person&slot=<n>` | Who's drawn at that place in the feed's records (a click), and their focus. An empty slot: `{ empty: true }`. |
 | `GET /mp/sim/focus?town=<key>&kind=car\|person&id=<n>` | The same, by who it is (the `id` an earlier answer gave). |
 
 A focus (`Life/Focus.cs`, read-only) has three parts.
