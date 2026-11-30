@@ -474,7 +474,7 @@ namespace Porchlight.Explore
                         // bookshop's bookcases) behind the counter.
                         double behind = Math.Min(0.5, (WINDOW_DEPTH + 0.1) / Math.Max(0.1, inner.v1 - inner.v0));
                         AlongWall("left", dressed.inside, behind);
-                        AlongWall("right", dressed.inside.Reverse().ToArray(), behind);
+                        AlongWall("right", Enumerable.Reverse(dressed.inside).ToArray(), behind);
                         AlongWall("back", shown == Display.Books ? Many(8, Shelf) : Many(8, () => Pick("bookcaseOpen", "bookcaseOpenLow", "displayGoodsShelf")), 0.02);
                         // A restaurant's tables between the window and the counter.
                         if (shown == Display.Restaurant)
