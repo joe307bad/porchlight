@@ -37,7 +37,7 @@ before(async () => {
   const handler = createHandler(config, async (_c, code, verifier, nonce) => {
     assert.equal(code, 'the-code');
     assert.ok(verifier && nonce);
-    return { sub: 'u1', name: 'Ada', email: 'ada@example.com', idToken: 'id.tok.en', sessionSeconds: 3600 };
+    return { sub: 'u1', name: 'Ada', email: 'ada@example.com', emailVerified: true, idToken: 'id.tok.en', sessionSeconds: 3600 };
   });
   server = createServer((req, res) => void handler(req, res));
   await new Promise<void>((r) => server.listen(0, r));
@@ -78,7 +78,7 @@ test('the full sign-in sets HttpOnly SameSite=Lax Secure cookies and never expos
   r = await fetch(`${base}/auth/me`, { headers: { cookie: session.split(';')[0] } });
   assert.equal(r.status, 200);
   const me = await r.json();
-  assert.deepEqual(me, { name: 'Ada', email: 'ada@example.com' }); // no token in the response
+  assert.deepEqual(me, { name: 'Ada', email: 'ada@example.com', admin: false }); // no token in the response; not in ADMIN_EMAILS
 
   r = await fetch(`${base}/auth/logout`, { method: 'POST', redirect: 'manual', headers: { cookie: session.split(';')[0] } });
   assert.equal(r.status, 303);
@@ -148,7 +148,7 @@ test('the desktop app signs in through a loopback address and trades a one-time 
 test('a desktop code runs out after two minutes', async () => {
   const { codeChallenge } = await import('../src/oidc.ts');
   let clock = Date.now();
-  const handler = createHandler(config, async () => ({ sub: 'u1', name: 'Ada', email: null, idToken: 't', sessionSeconds: 3600 }), () => clock);
+  const handler = createHandler(config, async () => ({ sub: 'u1', name: 'Ada', email: null, emailVerified: null, idToken: 't', sessionSeconds: 3600 }), () => clock);
   const s = createServer((req, res) => void handler(req, res));
   await new Promise<void>((r) => s.listen(0, r));
   const at = `http://127.0.0.1:${(s.address() as { port: number }).port}`;

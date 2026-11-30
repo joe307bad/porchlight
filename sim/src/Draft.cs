@@ -52,8 +52,23 @@ namespace Porchlight.Sim
 
         static readonly JsonSerializerOptions JSON = new JsonSerializerOptions { IncludeFields = true };
 
+        /// <summary>Where answers (and a day's progress lines) go.</summary>
+        static TextWriter writer;
+
+        /// <summary>
+        /// A long job's progress, a line on the way (`{"id", "progress": {"stage", "done"}}`, done 0..1): the server
+        /// keeps the latest for Manage's loader. Never an answer (it has no `ok`).
+        /// </summary>
+        static void Progress(JsonElement id, string stage, double done)
+        {
+            if (writer == null) return;
+            writer.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = IdOf(id), ["progress"] = new Dictionary<string, object> { ["stage"] = stage, ["done"] = Math.Round(done, 3) } }, JSON));
+            writer.Flush();
+        }
+
         public static int Run(TextReader input, TextWriter output)
         {
+            writer = output;
             Log("draft worker ready");
             string line;
             while ((line = input.ReadLine()) != null)
@@ -566,9 +581,24 @@ namespace Porchlight.Sim
                     if (jo.control == "roundabout") form = "roundabout";
                     else control = jo.control;
                 }
+                // Its roads out, by heading (degrees, the map's x towards y), for the editor's corners: each corner's
+                // slip leaves one road and runs round to the next on the right.
+                var legsOut = new List<object>();
+                foreach (var e in g.edges)
+                {
+                    if (e.from != n && e.to != n) continue;
+                    var pts = new List<Vec2>(e.points);
+                    if (e.from != n) pts.Reverse();
+                    var ahead = Geo.PolylinePointAt(pts, Math.Min(1.5, Geo.PolylineLength(pts) / 2));
+                    double heading = Math.Atan2(ahead.y - pts[0].y, ahead.x - pts[0].x) * 180 / Math.PI;
+                    legsOut.Add(new Dictionary<string, object> { ["road"] = e.id, ["heading"] = Math.Round(heading * 10) / 10, ["name"] = NameOf(e.id) });
+                }
+                var asked = skeleton?.JunctionAt(g.nodes[n].at);
                 junctions.Add(new Dictionary<string, object>
                 {
                     ["node"] = n,
+                    ["legs"] = legsOut,
+                    ["asked"] = asked == null ? null : new Dictionary<string, object> { ["control"] = asked.control, ["slips"] = asked.slips },
                     ["at"] = Pt(g.nodes[n].at),
                     ["form"] = form,
                     ["radius"] = R(nd?.radius ?? 0),
@@ -588,12 +618,36 @@ namespace Porchlight.Sim
                 ["era"] = Era(b.era),
                 ["park"] = parks.Contains(b.id),
             }).ToList();
-            var buildings = model.buildings.Where(b => b.footprint != null && b.footprint.Count >= 3).Select(b => new Dictionary<string, object>
+            // Each building, with its name if it's a business (Explore/Storefronts.cs) and the editor's word on it
+            // (Skeleton.buildings, matched as the sim and the game match them: Gen/BuildingEdits.cs).
+            var edits = BuildingEdits.Match(skeleton, model.buildings);
+            var buildings = model.buildings.Where(b => b.footprint != null && b.footprint.Count >= 3).Select(b =>
             {
-                ["id"] = b.id,
-                ["kind"] = Kind(b.kind),
-                ["poly"] = Pts(b.footprint),
-                ["floors"] = b.floors,
+                edits.TryGetValue(b.id, out var bo);
+                Trade? trade = bo?.trade != null && Enum.TryParse<Trade>(bo.trade, out var t) ? t : (Trade?)null;
+                var shop = Storefronts.Of(model.seed, b.id, 0, b.kind, bo?.name, trade);
+                var o = new Dictionary<string, object>
+                {
+                    ["id"] = b.id,
+                    ["kind"] = Kind(b.kind),
+                    ["poly"] = Pts(b.footprint),
+                    ["floors"] = b.floors,
+                    ["at"] = Pt(Geo.PolygonCentroid(b.footprint)),
+                    ["everyday"] = BuildingEdits.Everyday(b.kind),
+                };
+                if (shop != null)
+                {
+                    o["name"] = shop.name;
+                    o["trade"] = shop.trade.ToString();
+                    o["what"] = shop.what;
+                }
+                if (bo != null)
+                {
+                    o["named"] = bo.name != null;
+                    o["favorite"] = bo.favorite;
+                    if (bo.name != null) o["name"] = bo.name;
+                }
+                return o;
             }).ToList();
 
             return new Dictionary<string, object>
@@ -656,12 +710,18 @@ namespace Porchlight.Sim
             string sig = key + "\n" + (skeleton?.ToJson() ?? "");
             if (days.TryGetValue(sig, out var known))
                 return new Dictionary<string, object> { ["id"] = IdOf(id), ["ok"] = true, ["ms"] = sw.ElapsedMilliseconds, ["day"] = known };
+            Progress(id, "Growing the town", 0);
             var model = Grow(key, skeleton, false, out _, out _);
+            Progress(id, "Laying out its streets and lots", 0.04);
             var layout = Layout.Build(model);
             var zoning = Zoning.Plan(model, layout);
+            Progress(id, "Moving everyone in", 0.07);
             var life = new TownLife(model, layout, zoning, new LifeOptions());
             long start = TownClock.At(DAY, 0);
             life.Start(start);
+            // The day's 27 hours: the last nine tenths of the bar, a line each simulated half hour.
+            const double LIVED = 0.1;
+            long lastSaid = -1;
             // Each drive's time, to find the slowest tenth: watched minute by minute (a trip begun and ended
             // inside one minute between two others is missed; they're the shortest, so p90 is barely moved).
             var last = new Trip[life.people.Count];
@@ -680,7 +740,14 @@ namespace Porchlight.Sim
             {
                 life.RunUntil(t);
                 Watch();
+                long half = (t - start) / (30 * TownClock.MINUTE);
+                if (half != lastSaid)
+                {
+                    lastSaid = half;
+                    Progress(id, $"Living the day: {TownClock.Format(t)}{(t - start >= 24 * TownClock.HOUR ? " (the next morning)" : "")}", LIVED + (1 - LIVED) * (t - start) / (27.0 * TownClock.HOUR));
+                }
             }
+            Progress(id, "Counting the trips and the hold-ups", 1);
             foreach (var was in last)
                 if (was != null && was.ended >= 0 && was.mode == Mode.Drive) drives.Add(was.ended - was.started);
             drives.Sort();

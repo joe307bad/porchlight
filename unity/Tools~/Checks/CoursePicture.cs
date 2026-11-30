@@ -69,7 +69,7 @@ static class CoursePicture
         File.WriteAllBytes(path, Png(px, w, h));
     }
 
-    static byte[] Png(byte[] rgb, int w, int h)
+    public static byte[] Png(byte[] rgb, int w, int h)
     {
         var raw = new MemoryStream();
         for (int y = 0; y < h; y++)

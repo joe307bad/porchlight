@@ -30,7 +30,7 @@ namespace Porchlight.Gen
         const double DUPLICATE_DISTANCE = 1.5;
         const int MAX_DUPLICATE_PASSES = 200;
         /// <summary>A cul-de-sac runs at least this far from its junction to the middle of its bulb (tiles).</summary>
-        const double CUL_DE_SAC_LENGTH = 4;
+        public const double CUL_DE_SAC_LENGTH = 4;
         const int MAX_PRUNE_PASSES = 50;
         /// <summary>No street runs alongside another road nearer than this, centre to centre (tiles): the Check's limit, with no land at all between them.</summary>
         public const double MIN_APART = 4;
@@ -55,6 +55,13 @@ namespace Porchlight.Gen
         {
             int w = model.width, h = model.height;
             var p = model.@params;
+            // The land shaped round an editor's drawn streets first (Banks): no lake against a kerb, no cliff beside one.
+            var banked = Banks.AroundDrawn(model, p.skeleton?.streets);
+            if (banked != null)
+            {
+                model = model.With();
+                model.heightmap = banked;
+            }
             var C = model.center;
             double R = model.townRadius;
             var terrainInfo = Raster.RoadTerrain(model);
@@ -68,20 +75,17 @@ namespace Porchlight.Gen
             var pinnedStreets = skeleton?.streets ?? new List<SkeletonRoad>();
             if (pinnedStreets.Count > 0) AddPinned(g, pinnedStreets);
             // A street an editor laid stays, whatever the tidying below would make of it.
-            bool IsPinned(RoadEdge e)
-            {
-                if (pinnedStreets.Count == 0 || e.kind == RoadKind.Main) return false;
-                var mid = Geo.PolylinePointAt(e.points, Geo.PolylineLength(e.points) / 2);
-                foreach (var s in pinnedStreets)
-                    if (Geo.DistToPolyline(mid, s.points) < 0.35 && Geo.DistToPolyline(e.points[0], s.points) < 0.35 && Geo.DistToPolyline(e.points[e.points.Count - 1], s.points) < 0.35) return true;
-                return false;
-            }
+            bool IsPinned(RoadEdge e) => OnPinned(e, pinnedStreets);
             double Falloff(Vec2 pt) => Math.Max(0, 1 - Geo.Dist(pt, model.downtown) / R);
             var keep = new HashSet<int>();
             foreach (var n in g.nodes)
             {
                 bool near = Geo.Dist(C, n.at) < 0.01;
                 foreach (var q in model.gates) if (Geo.Dist(q, n.at) < 0.01) near = true;
+                // An editor's street's ends: merged through, a drawn street and the generated one it meets would be one
+                // road, no longer theirs, and could go as a duplicate of the one it replaced.
+                foreach (var ps in pinnedStreets)
+                    if (Geo.Dist(ps.points[0], n.at) < 0.01 || Geo.Dist(ps.points[ps.points.Count - 1], n.at) < 0.01) near = true;
                 if (near) keep.Add(n.id);
             }
 
@@ -254,35 +258,42 @@ namespace Porchlight.Gen
             }
 
             foreach (var part in ConnectDeadEnds(g, keep, p.streetSegment * p.deadEndReach, FirstHit, LandOk, AngleClash, Joinable, CulDeSac, Roomy)) yield return part;
+            if (pinnedStreets.Count > 0) JoinDrawnEnds(g, pinnedStreets, IsPinned, FirstHit, LandOk);
             foreach (var part in AddFootpaths(model, g, water, cost, slope, terrainInfo, C)) yield return part;
 
             RoadGraphOps.Planarize(g);
             yield return "/planarize";
             RoadGraphOps.MergePassThrough(g, keep);
             yield return "/merge";
-            foreach (var part in DropDuplicateStreets(g)) yield return part;
+            foreach (var part in DropDuplicateStreets(g, IsPinned)) yield return part;
             // Two streets between the same two junctions (a little loop): the shorter kept.
-            if (RoadGraphOps.DropDoubles(g)) RoadGraphOps.MergePassThrough(g, keep);
+            if (RoadGraphOps.DropDoubles(g, IsPinned)) RoadGraphOps.MergePassThrough(g, keep);
             yield return "/dedupe";
             // A dead end too short to serve anything, or without room for its bulb, is cut back, a stretch at a time.
-            for (int pass = 0; pass < MAX_PRUNE_PASSES; pass++)
+            // Two whose bulbs would overlap are joined, or the shorter cut, before and after (cutting makes dead ends).
+            double bulbApart = 2 * Raster.BulbReach(p);
+            for (int round = 0; round < 2; round++)
             {
-                var cut = new List<int>();
-                foreach (var b in Raster.Bulbs(RoadGraphOps.LiveEdges(g)))
+                if (ApartBulbs(g, keep, IsPinned, FirstHit, LandOk, bulbApart)) RoadGraphOps.MergePassThrough(g, keep);
+                for (int pass = 0; pass < MAX_PRUNE_PASSES; pass++)
                 {
-                    var e = g.edges[b.edge];
-                    if (keep.Contains(b.atEnd ? e.to : e.from) || IsPinned(e)) continue;
-                    if (!BulbFits(b.at, b.edge) || Geo.PolylineLength(e.points) < Math.Max(CUL_DE_SAC_LENGTH, floor)) cut.Add(b.edge);
-                    // The gridded core has no cul-de-sacs: one it couldn't join up goes, unless it's a street down to the water.
-                    else if (TownPlan.EraAt(model, b.at) == Era.Core && !NearWater(b.at, water, w, h)) cut.Add(b.edge);
+                    var cut = new List<int>();
+                    foreach (var b in Raster.Bulbs(RoadGraphOps.LiveEdges(g)))
+                    {
+                        var e = g.edges[b.edge];
+                        if (keep.Contains(b.atEnd ? e.to : e.from) || IsPinned(e)) continue;
+                        if (!BulbFits(b.at, b.edge) || Geo.PolylineLength(e.points) < Math.Max(CUL_DE_SAC_LENGTH, floor)) cut.Add(b.edge);
+                        // The gridded core has no cul-de-sacs: one it couldn't join up goes, unless it's a street down to the water.
+                        else if (TownPlan.EraAt(model, b.at) == Era.Core && !NearWater(b.at, water, w, h)) cut.Add(b.edge);
+                    }
+                    if (cut.Count == 0) break;
+                    foreach (int e in cut) g.dead.Add(e);
+                    RoadGraphOps.MergePassThrough(g, keep);
+                    yield return "/prune";
                 }
-                if (cut.Count == 0) break;
-                foreach (int e in cut) g.dead.Add(e);
-                RoadGraphOps.MergePassThrough(g, keep);
-                yield return "/prune";
             }
             // Cutting dead ends back can leave two streets between the same junctions again: the shorter kept.
-            if (RoadGraphOps.DropDoubles(g)) RoadGraphOps.MergePassThrough(g, keep);
+            if (RoadGraphOps.DropDoubles(g, IsPinned)) RoadGraphOps.MergePassThrough(g, keep);
             var roads = KeepConnected(RoadGraphOps.Compact(g), model.center, Regions.Count(model) > 0);
             bool droppedClose = false;
             // A street laid alongside a main road nearer than MIN_APART (beside a bend in it, say): it goes,
@@ -334,6 +345,13 @@ namespace Porchlight.Gen
                     any = true;
                 }
                 if (any) roads = KeepConnected(RoadGraphOps.Compact(g), model.center, Regions.Count(model) > 0);
+                // And merging the junctions it left can leave two streets between the same two: the shorter kept.
+                g = RoadGraphOps.BuilderFrom(roads);
+                if (RoadGraphOps.DropDoubles(g, IsPinned))
+                {
+                    RoadGraphOps.MergePassThrough(g, keepAgain);
+                    roads = KeepConnected(RoadGraphOps.Compact(g), model.center, Regions.Count(model) > 0);
+                }
             }
             if (skeleton != null && skeleton.removed.Count > 0) roads = DropRemoved(roads, skeleton, model);
             Classify(roads, model, collectors);
@@ -368,14 +386,205 @@ namespace Porchlight.Gen
             RoadGraphOps.Planarize(g);
         }
 
+        /// <summary>
+        /// Two dead ends whose bulbs would overlap (closer than `apart`): if each heads toward the other, joined by a
+        /// street curving out of one and into the other (a cubic, each end's heading its tangent), else the shorter
+        /// cut. Returns whether anything changed. A drawn street (`isPinned`) is never cut, a main road never touched.
+        /// </summary>
+        static bool ApartBulbs(GraphBuilder g, ISet<int> keep, Func<RoadEdge, bool> isPinned, Func<Vec2, Vec2, int[], int, Hit?> firstHit, Func<Vec2, Vec2, bool> landOk, double apart)
+        {
+            var bulbs = Raster.Bulbs(RoadGraphOps.LiveEdges(g));
+            var pairs = new List<(int a, int b, double d)>();
+            for (int i = 0; i < bulbs.Count; i++)
+                for (int j = i + 1; j < bulbs.Count; j++)
+                {
+                    double d = Geo.Dist(bulbs[i].at, bulbs[j].at);
+                    if (d < apart && bulbs[i].edge != bulbs[j].edge) pairs.Add((i, j, d));
+                }
+            if (pairs.Count == 0) return false;
+            pairs.Sort((x, y) => x.d.CompareTo(y.d));
+            var done = new HashSet<int>();
+            bool changed = false;
+            int NodeOf(Bulb b) => b.atEnd ? g.edges[b.edge].to : g.edges[b.edge].from;
+            Vec2 Heading(Bulb b)
+            {
+                var pts = g.edges[b.edge].points;
+                var before = b.atEnd ? pts[pts.Count - 2] : pts[1];
+                var d = Geo.Sub(b.at, before);
+                double l = Math.Sqrt(Geo.Dot(d, d));
+                return l < 1e-9 ? new Vec2(0, 0) : Geo.Scale(d, 1 / l);
+            }
+            foreach (var (i, j, d) in pairs)
+            {
+                var A = bulbs[i];
+                var B = bulbs[j];
+                if (done.Contains(A.edge) || done.Contains(B.edge)) continue;
+                var ea = g.edges[A.edge];
+                var eb = g.edges[B.edge];
+                int na = NodeOf(A), nb = NodeOf(B);
+                if (ea.kind == RoadKind.Main || eb.kind == RoadKind.Main || keep.Contains(na) || keep.Contains(nb)) continue;
+                var ha = Heading(A);
+                var hb = Heading(B);
+                var ab = Geo.Sub(B.at, A.at);
+                bool facing = Geo.Dot(ha, ab) > 0 && Geo.Dot(hb, ab) < 0;
+                if (facing && d > 1e-6)
+                {
+                    var p1 = Geo.Add(A.at, Geo.Scale(ha, d * 0.45));
+                    var p2 = Geo.Add(B.at, Geo.Scale(hb, d * 0.45));
+                    const int PARTS = 10;
+                    var curve = new List<Vec2> { A.at };
+                    for (int k = 1; k < PARTS; k++)
+                    {
+                        double t = k / (double)PARTS, u = 1 - t;
+                        curve.Add(Geo.Add(Geo.Add(Geo.Scale(A.at, u * u * u), Geo.Scale(p1, 3 * u * u * t)), Geo.Add(Geo.Scale(p2, 3 * u * t * t), Geo.Scale(B.at, t * t * t))));
+                    }
+                    curve.Add(B.at);
+                    bool ok = true;
+                    for (int k = 0; k + 1 < curve.Count && ok; k++)
+                        if (!landOk(curve[k], curve[k + 1]) || firstHit(curve[k], curve[k + 1], new[] { na, nb }, -1) != null) ok = false;
+                    if (ok)
+                    {
+                        RoadGraphOps.AddEdge(g, na, nb, ea.kind == RoadKind.Path && eb.kind == RoadKind.Path ? RoadKind.Path : RoadKind.Street, curve);
+                        done.Add(A.edge);
+                        done.Add(B.edge);
+                        changed = true;
+                        continue;
+                    }
+                }
+                // Else the shorter goes (not a drawn one).
+                bool pa = isPinned(ea), pb = isPinned(eb);
+                if (pa && pb) continue;
+                var cut = pa ? eb : pb ? ea : Geo.PolylineLength(ea.points) <= Geo.PolylineLength(eb.points) ? ea : eb;
+                g.dead.Add(cut.id);
+                done.Add(A.edge);
+                done.Add(B.edge);
+                changed = true;
+            }
+            return changed;
+        }
+
+        /// <summary>How far a drawn street's loose end reaches for the network (tiles): a street's dead end, or a street's side.</summary>
+        public const double DRAWN_JOIN = 5;
+
+        /// <summary>
+        /// A drawn street's end that nothing meets (the junction it was drawn to was planned away) joined up: the
+        /// nearest generated dead end within DRAWN_JOIN is brought to it (one street, not two bulbs side by side),
+        /// else a short street runs to the nearest road's side within DRAWN_JOIN, if the land and the roads allow.
+        /// </summary>
+        static void JoinDrawnEnds(GraphBuilder g, List<SkeletonRoad> streets, Func<RoadEdge, bool> isPinned, Func<Vec2, Vec2, int[], int, Hit?> firstHit, Func<Vec2, Vec2, bool> landOk)
+        {
+            List<RoadEdge> At(int node) => RoadGraphOps.LiveEdges(g).FindAll(e => e.from == node || e.to == node);
+            foreach (var s in streets)
+            {
+                if (s.points.Count < 2) continue;
+                foreach (var end in new[] { s.points[0], s.points[s.points.Count - 1] })
+                {
+                    int n = -1;
+                    for (int k = 0; k < g.nodes.Count; k++)
+                        if (Geo.Dist(g.nodes[k].at, end) <= RoadsStage.PIN_SNAP && At(k).Count > 0) { n = k; break; }
+                    if (n < 0) continue;
+                    var mine = At(n);
+                    if (mine.Count != 1) continue;
+                    var at = g.nodes[n].at;
+                    // A generated street's dead end nearby: its last stretch bent to this end.
+                    int bestNode = -1;
+                    RoadEdge bestEdge = null;
+                    double best = DRAWN_JOIN;
+                    for (int k = 0; k < g.nodes.Count; k++)
+                    {
+                        if (k == n) continue;
+                        double d = Geo.Dist(g.nodes[k].at, at);
+                        if (d >= best) continue;
+                        var theirs = At(k);
+                        if (theirs.Count != 1 || theirs[0].kind == RoadKind.Main || isPinned(theirs[0]) || theirs[0].from == n || theirs[0].to == n) continue;
+                        var e = theirs[0];
+                        var before = e.to == k ? e.points[e.points.Count - 2] : e.points[1];
+                        if (!landOk(before, at) || firstHit(before, at, new[] { n, k }, e.id) is Hit hit && hit.t < 1 - 1e-6) continue;
+                        best = d;
+                        bestNode = k;
+                        bestEdge = e;
+                    }
+                    if (bestEdge != null)
+                    {
+                        // One street on: out of the drawn end the way it was going, curving round to the other's last
+                        // bend (a quadratic through a control point ahead of the end), rather than a kink.
+                        var e = bestEdge;
+                        bool atTo = e.to == bestNode;
+                        var bend = atTo ? e.points[e.points.Count - 2] : e.points[1];
+                        var ahead = Geo.Sub(at, mine[0].from == n ? mine[0].points[1] : mine[0].points[mine[0].points.Count - 2]);
+                        double al = Math.Sqrt(Geo.Dot(ahead, ahead));
+                        var curve = new List<Vec2> { at };
+                        if (al > 1e-9)
+                        {
+                            var control = Geo.Add(at, Geo.Scale(ahead, Geo.Dist(at, bend) * 0.5 / al));
+                            const int PARTS = 8;
+                            for (int k = 1; k < PARTS; k++)
+                            {
+                                double t = k / (double)PARTS;
+                                curve.Add(Geo.Add(Geo.Add(Geo.Scale(at, (1 - t) * (1 - t)), Geo.Scale(control, 2 * t * (1 - t))), Geo.Scale(bend, t * t)));
+                            }
+                            for (int k = 0; k + 1 < curve.Count; k++)
+                                if (!landOk(curve[k], curve[k + 1]) || firstHit(curve[k], curve[k + 1], new[] { n, bestNode }, e.id) is Hit) { curve.RemoveRange(1, curve.Count - 1); break; }
+                        }
+                        // The old end goes; the curve (from the drawn end to just short of the bend) takes its place.
+                        var pts = new List<Vec2>(e.points);
+                        if (atTo)
+                        {
+                            pts.RemoveAt(pts.Count - 1);
+                            curve.Reverse();
+                            pts.AddRange(curve);
+                            e.to = n;
+                        }
+                        else
+                        {
+                            pts.RemoveAt(0);
+                            pts.InsertRange(0, curve);
+                            e.from = n;
+                        }
+                        e.points = pts;
+                        continue;
+                    }
+                    // Else the side of the nearest road, square to it if it can be.
+                    RoadEdge side = null;
+                    Vec2 onto = at;
+                    best = DRAWN_JOIN;
+                    foreach (var e in RoadGraphOps.LiveEdges(g))
+                    {
+                        if (e.from == n || e.to == n) continue;
+                        var c = Geo.ClosestOnPolyline(at, e.points);
+                        if (c.d >= best) continue;
+                        if (!landOk(at, c.point) || firstHit(at, c.point, new[] { n }, e.id) is Hit hit && hit.t < 1 - 1e-6) continue;
+                        best = c.d;
+                        side = e;
+                        onto = c.point;
+                    }
+                    if (side == null || best < RoadsStage.PIN_SNAP) continue;
+                    int m = RoadGraphOps.SplitEdgeAt(g, side.id, onto);
+                    RoadGraphOps.AddEdge(g, n, m, RoadKind.Street, new List<Vec2> { at, g.nodes[m].at });
+                }
+            }
+        }
+
         /// <summary>Generated roads an editor deleted (by their ends) taken out, and the graph tidied after them.</summary>
+        /// <summary>Whether a street is (a piece of) one an editor drew: its middle and both ends on one of theirs.</summary>
+        public static bool OnPinned(RoadEdge e, List<SkeletonRoad> pinned)
+        {
+            if (pinned == null || pinned.Count == 0 || e.kind == RoadKind.Main) return false;
+            var mid = Geo.PolylinePointAt(e.points, Geo.PolylineLength(e.points) / 2);
+            foreach (var s in pinned)
+                if (Geo.DistToPolyline(mid, s.points) < 0.35 && Geo.DistToPolyline(e.points[0], s.points) < 0.35 && Geo.DistToPolyline(e.points[e.points.Count - 1], s.points) < 0.35) return true;
+            return false;
+        }
+
         static RoadGraph DropRemoved(RoadGraph roads, Skeleton skeleton, TownModel model)
         {
             var g = RoadGraphOps.BuilderFrom(roads);
             bool any = false;
             foreach (var e in g.edges)
             {
-                if (e.kind == RoadKind.Main) continue;
+                // A street an editor drew in its place (a generated one bent: removed by its ends, drawn again
+                // between them) has the same ends, and stays.
+                if (e.kind == RoadKind.Main || OnPinned(e, skeleton.streets)) continue;
                 if (skeleton.Removed(g.nodes[e.from].at, g.nodes[e.to].at))
                 {
                     g.dead.Add(e.id);
@@ -671,13 +880,13 @@ namespace Porchlight.Gen
             }
         }
 
-        static IEnumerable<string> DropDuplicateStreets(GraphBuilder g)
+        static IEnumerable<string> DropDuplicateStreets(GraphBuilder g, Func<RoadEdge, bool> pinned = null)
         {
             for (int pass = 0; pass < MAX_DUPLICATE_PASSES; pass++)
             {
                 var copy = new GraphBuilder { nodes = g.nodes, edges = g.edges, dead = new HashSet<int>(g.dead) };
                 var graph = RoadGraphOps.Compact(copy);
-                var dup = FindDuplicate(graph, true);
+                var dup = FindDuplicate(graph, true, pinned);
                 if (dup == null) yield break;
                 RoadEdge victim = null;
                 foreach (var e in RoadGraphOps.LiveEdges(g))
@@ -778,7 +987,8 @@ namespace Porchlight.Gen
             public List<Vec2> points;
         }
 
-        static Duplicate? FindDuplicate(RoadGraph graph, bool droppable = false)
+        /// <param name="pinned">An editor's street: beside a generated street, the generated one goes.</param>
+        static Duplicate? FindDuplicate(RoadGraph graph, bool droppable = false, Func<RoadEdge, bool> pinned = null)
         {
             var edges = graph.edges;
             // Asked of every half tile of every road: the nodes by cell, not all of them each time.
@@ -806,6 +1016,13 @@ namespace Porchlight.Gen
                         if (run >= 4)
                         {
                             var street = A.kind == RoadKind.Street ? A : B.kind == RoadKind.Street ? B : A.kind == RoadKind.Path ? A : B;
+                            if (droppable && pinned != null && pinned(street))
+                            {
+                                // A generated street beside it goes instead; beside a main road or another of theirs,
+                                // theirs goes as before (a street may not run alongside a road).
+                                var other = street == A ? B : A;
+                                if (other.kind != RoadKind.Main && !pinned(other)) street = other;
+                            }
                             return new Duplicate { a = A.id, b = B.id, at = pt, points = street.points };
                         }
                     }

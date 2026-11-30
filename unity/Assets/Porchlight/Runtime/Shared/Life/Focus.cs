@@ -280,6 +280,7 @@ namespace Porchlight.Life
                 ["time"] = TownClock.Format(at),
                 ["tomorrow"] = TownClock.DayOf(at) > today,
                 ["what"] = $"{PurposeText(why)}: {PlaceText(to, building)}",
+                ["place"] = PlaceMap(to, building),
                 ["mode"] = mode,
                 ["status"] = status,
                 ["note"] = note,
@@ -891,19 +892,69 @@ namespace Porchlight.Life
                 case Purpose.Market: return "Going to the market";
                 case Purpose.DropOff: return "Taking the children to school";
                 case Purpose.PickUp: return "Fetching the children from school";
+                case Purpose.Walk: return "Out for a walk";
                 default: return "Passing through";
             }
         }
 
         static string ModeText(Mode m) => m == Mode.Drive ? "car" : m == Mode.Bus ? "bus" : "foot";
 
-        static string PlaceText(Place p, Func<int, int> building) =>
-            p.border ? $"gate {p.id + 1}" : p.id == MARKET ? "the market" : $"building {(building != null ? building(p.id) : p.id)}";
+        /// <summary>
+        /// A place in words: a gate, the market, a shop or civic building by its name ("Brekke's Bakery", "Town
+        /// Hall"; Explore/Storefronts.cs, or an admin's), else "building N" (N: Manage's number for it).
+        /// </summary>
+        string PlaceText(Place p, Func<int, int> building)
+        {
+            if (p.border) return $"gate {p.id + 1}";
+            if (p.id == MARKET) return "the market";
+            string name = BusinessName(p.id);
+            return name ?? $"building {(building != null ? building(p.id) : p.id)}";
+        }
 
-        static Dictionary<string, object> PlaceMap(Place p, Func<int, int> building) =>
-            p.border ? new Dictionary<string, object> { ["gate"] = p.id }
-            : p.id == MARKET ? new Dictionary<string, object> { ["market"] = true }
-            : new Dictionary<string, object> { ["building"] = building != null ? building(p.id) : p.id };
+        Dictionary<string, object> PlaceMap(Place p, Func<int, int> building)
+        {
+            if (p.border) return new Dictionary<string, object> { ["gate"] = p.id };
+            if (p.id == MARKET) return new Dictionary<string, object> { ["market"] = true };
+            var o = new Dictionary<string, object> { ["building"] = building != null ? building(p.id) : p.id };
+            string name = BusinessName(p.id);
+            if (name != null) o["name"] = name;
+            return o;
+        }
+
+        Dictionary<int, string> businessNames;
+
+        /// <summary>
+        /// Admins' names and trades for buildings, by the model's building id (Skeleton.buildings, set by the sim when
+        /// the town starts or its skeleton changes): they win over the made-up ones.
+        /// </summary>
+        public Dictionary<int, (string name, Explore.Trade? trade)> buildingOverrides;
+
+        /// <summary>Set the admins' names and trades (null: none), forgetting the names worked out so far.</summary>
+        public void SetBuildingOverrides(Dictionary<int, (string name, Explore.Trade? trade)> overrides)
+        {
+            buildingOverrides = overrides;
+            businessNames = null;
+        }
+
+        /// <summary>The name of the business (or civic building) in building `id`, or null for a house or church.</summary>
+        public string BusinessName(int id)
+        {
+            businessNames ??= new Dictionary<int, string>();
+            if (businessNames.TryGetValue(id, out var n)) return n;
+            n = null;
+            foreach (var b in zoning.buildings)
+                if (b.buildingId == id)
+                {
+                    var o = Override(id);
+                    n = Explore.Storefronts.Of(seed, id, 0, b.kind, o.name, o.trade)?.name;
+                    break;
+                }
+            return businessNames[id] = n;
+        }
+
+        /// <summary>An admin's name and trade for building `id` (nulls: none).</summary>
+        public (string name, Explore.Trade? trade) Override(int id) =>
+            buildingOverrides != null && buildingOverrides.TryGetValue(id, out var o) ? o : (null, null);
 
         static string Minutes(double s) => s < 90 ? $"{s:0} s" : $"{s / 60:0.0} min";
 

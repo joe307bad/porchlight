@@ -211,7 +211,11 @@ namespace Porchlight.Explore
             layout.roads = roads;
             layout.bridges = bridges;
             layout.bulbs = Raster.Bulbs(model.roads.edges);
-            foreach (var part in SidewalkNetworkOf(roads, layout.bulbs, Raster.BulbRadius(model.@params), n => layout.sidewalks = n)) yield return part;
+            var rings = new List<(int node, Vec2 at, double radius)>();
+            if (model.design != null && model.design.edges.Count == roads.Count)
+                foreach (var nd in model.design.nodes)
+                    if (nd.form == JunctionForm.Roundabout && nd.radius > 0) rings.Add((nd.node, model.roads.nodes[nd.node].at, nd.radius));
+            foreach (var part in SidewalkNetworkOf(roads, layout.bulbs, Raster.BulbRadius(model.@params), rings, n => layout.sidewalks = n)) yield return part;
             yield return "/sidewalks";
             Ports.Add(model, layout);
             layout.kerbs = Kerbs.Of(model, layout);
@@ -589,6 +593,63 @@ namespace Porchlight.Explore
             return o;
         }
 
+        /// <summary>How far a bridge's side walls stand out past its sidewalks, how thick its parapets are, and how far in from the walls their middles (tiles).</summary>
+        public const double BRIDGE_MARGIN = 0.25, PARAPET = 0.12, PARAPET_INSET = 0.07;
+        /// <summary>The shortest stretch of parapet left standing between two streets it stops short of (tiles).</summary>
+        const double SHORTEST_PARAPET = 0.3;
+
+        /// <summary>How far each side wall of a bridge stands from its middle.</summary>
+        public static double BridgeHalf(LayoutBridge br) => br.width / 2 + PARKING + SIDEWALK + BRIDGE_MARGIN;
+
+        /// <summary>
+        /// The stretches of a bridge's middle line along which each side (+1 left, -1 right) gets its wall and parapet:
+        /// all of it, but where a side would stand on another street (its carriageway or sidewalk), as one meeting
+        /// it at the water's edge or crossing it on the bridge, which it stops short of instead of walling off.
+        /// </summary>
+        public static List<(List<Vec2> run, int side)> BridgeSides(LayoutBridge br, Kerbs kerbs)
+        {
+            const double STEP = 0.1;
+            var o = new List<(List<Vec2>, int)>();
+            double half = BridgeHalf(br), length = Geo.PolylineLength(br.points);
+            int n = Math.Max(1, (int)Math.Ceiling(length / STEP));
+            double step = length / n;
+            foreach (int side in new[] { 1, -1 })
+            {
+                int start = -1;
+                for (int k = 0; k <= n + 1; k++)
+                {
+                    bool clear = k <= n && SideClear(br.points, k * step, side, half, kerbs);
+                    if (clear && start < 0) start = k;
+                    if (clear || start < 0) continue;
+                    // A cut end backs off a step, so the wall stops short of the street rather than at its sidewalk's edge.
+                    double from = start == 0 ? 0 : (start + 1) * step, to = k == n + 1 ? length : (k - 2) * step;
+                    if (to - from >= SHORTEST_PARAPET) o.Add((Geo.SubPolyline(br.points, from, to), side));
+                    start = -1;
+                }
+            }
+            return o;
+        }
+
+        /// <summary>
+        /// Whether a bridge's side, `at` along its middle line, keeps off every street: both faces of its parapet (the
+        /// wall's is the outer), offset as OffsetPolyline does. Its own street's sidewalk ends short of the inner face,
+        /// so a face nearer a street than a sidewalk reaches is on another's.
+        /// </summary>
+        static bool SideClear(IReadOnlyList<Vec2> line, double at, int side, double half, Kerbs kerbs)
+        {
+            double length = Geo.PolylineLength(line);
+            var p = Geo.PolylinePointAt(line, at);
+            var a = Geo.PolylinePointAt(line, Math.Max(0, at - 0.1));
+            var b = Geo.PolylinePointAt(line, Math.Min(length, at + 0.1));
+            double tx = b.x - a.x, ty = b.y - a.y, len = Numbers.Hypot(tx, ty);
+            if (len < 1e-9) return true;
+            tx /= len;
+            ty /= len;
+            foreach (double d in new[] { half, half - PARAPET_INSET - PARAPET / 2 })
+                if (kerbs.Edge(p.x + ty * d * side, p.y - tx * d * side) < Kerbs.REACH) return false;
+            return true;
+        }
+
         /// <summary>A polyline shifted sideways by d (positive = left of travel direction in y-down space).</summary>
         public static List<Vec2> OffsetPolyline(IReadOnlyList<Vec2> pts, double d)
         {
@@ -656,8 +717,12 @@ namespace Porchlight.Explore
             return points;
         }
 
-        static IEnumerable<string> SidewalkNetworkOf(List<RoadStroke> roads, List<Bulb> bulbs, double bulbRadius, Action<SidewalkNetwork> done)
+        static IEnumerable<string> SidewalkNetworkOf(List<RoadStroke> roads, List<Bulb> bulbs, double bulbRadius, List<(int node, Vec2 at, double radius)> rings, Action<SidewalkNetwork> done)
         {
+            // Round a roundabout, the sidewalk keeps out past its ring's asphalt as it does beside a street.
+            double RoundRing(double radius) => radius + Markings.RING_OUT + SIDEWALK / 2;
+            // Where each street's sidewalks meet the sidewalk round a ring: by its node, each (point, road).
+            var ringMeets = new Dictionary<int, List<(Vec2 at, int road)>>();
             var net = new SidewalkNetwork();
             // Round a bulb, the sidewalk keeps the distance it keeps beside a street from its asphalt.
             double roundBulb = bulbRadius + PARKING + SIDEWALK / 2;
@@ -676,7 +741,14 @@ namespace Porchlight.Explore
                 if (r.kind == RoadKind.Path) continue;
                 widest = Math.Max(widest, r.width);
                 double d = r.width / 2 + PARKING + SIDEWALK / 2;
-                foreach (int side in new[] { 1, -1 }) lines.Add((Unloop(OffsetPolyline(r.points, d * side)), side, road));
+                // Inside a bend tighter than the sidewalk is far out, the offset line folds back over the road: what's
+                // left of the fold, nearer the road's middle than the sidewalk, goes.
+                foreach (int side in new[] { 1, -1 })
+                {
+                    var line = Unloop(OffsetPolyline(r.points, d * side));
+                    var kept = line.FindAll(q => Geo.DistToPolyline(q, r.points) > d - 0.05);
+                    lines.Add((kept.Count >= 2 ? kept : line, side, road));
+                }
             }
             // Each sidewalk stops at the corner, where it meets the sidewalk of a
             // street joining at that junction, rather than running on into the road.
@@ -717,6 +789,13 @@ namespace Porchlight.Explore
                 double bulbTo = endBulb != null ? LeaveCircle(points, at, endBulb.Value.at, roundBulb, true) : length;
                 from = Math.Max(from, bulbFrom);
                 to = Math.Min(to, bulbTo);
+                // Into a roundabout, only as far as the sidewalk round its ring.
+                int ringFrom = -1, ringTo = -1;
+                foreach (var (node, c, radius) in rings)
+                {
+                    if (roads[road].from == node) { double f = LeaveCircle(points, at, c, RoundRing(radius), false); if (f >= from) { from = f; ringFrom = node; } }
+                    if (roads[road].to == node) { double t = LeaveCircle(points, at, c, RoundRing(radius), true); if (t <= to) { to = t; ringTo = node; } }
+                }
                 if (to <= from) continue;
                 var trimmed = from > 0 || to < length ? Geo.SubPolyline(points, from, to) : points;
                 if (trimmed.Count < 2) continue;
@@ -725,6 +804,41 @@ namespace Porchlight.Explore
                 net.paths.Add(new SidewalkPath { points = trimmed, at = tat, side = side, road = road });
                 if (startBulb != null && from == bulbFrom) meets[(road, false, side)] = trimmed[0];
                 if (endBulb != null && to == bulbTo) meets[(road, true, side)] = trimmed[trimmed.Count - 1];
+                void RingMeet(int node, Vec2 p)
+                {
+                    if (!ringMeets.TryGetValue(node, out var l)) ringMeets[node] = l = new List<(Vec2, int)>();
+                    l.Add((p, road));
+                }
+                if (ringFrom >= 0) RingMeet(ringFrom, trimmed[0]);
+                if (ringTo >= 0) RingMeet(ringTo, trimmed[trimmed.Count - 1]);
+            }
+            // And the sidewalk round each roundabout: an arc round each corner, from one street's sidewalk to the next
+            // street's (the walk over a street's mouth is a crossing, joined below like any other).
+            foreach (var (node, c, radius) in rings)
+            {
+                if (!ringMeets.TryGetValue(node, out var ms) || ms.Count < 2) continue;
+                double r = RoundRing(radius);
+                var round = ms.ConvertAll(q => (q.at, q.road, angle: DetMath.Atan2(q.at.y - c.y, q.at.x - c.x)));
+                round.Sort((a, b) => a.angle != b.angle ? a.angle.CompareTo(b.angle) : a.road.CompareTo(b.road));
+                for (int k = 0; k < round.Count; k++)
+                {
+                    var a = round[k];
+                    var b = round[(k + 1) % round.Count];
+                    // Between two sidewalks of one street is its mouth, not a corner.
+                    if (a.road == b.road) continue;
+                    double a0 = a.angle, a1 = b.angle;
+                    while (a1 <= a0) a1 += Math.PI * 2;
+                    if (a1 - a0 > Math.PI * 1.5) continue;
+                    int steps = Math.Max(2, (int)Math.Ceiling((a1 - a0) * r / 0.3));
+                    var arc = new List<Vec2> { a.at };
+                    for (int q = 1; q < steps; q++)
+                    {
+                        double t = a0 + (a1 - a0) * q / steps;
+                        arc.Add(new Vec2(c.x + DetMath.Cos(t) * r, c.y + DetMath.Sin(t) * r));
+                    }
+                    arc.Add(b.at);
+                    net.paths.Add(new SidewalkPath { points = arc, at = ArcPositions(arc), side = 1, road = a.road });
+                }
             }
             // And the sidewalk round each bulb, from one side of its street the long way to the other.
             foreach (var b in bulbs)

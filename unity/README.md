@@ -69,10 +69,23 @@ This starts Keycloak, the database and the server. It builds the game if there's
 dotnet run --project "unity/Tools~/Checks" -- towns 60     # towns grow with every invariant checked, and repeat exactly
 dotnet run --project "unity/Tools~/Checks" -- plan         # towns planned like real ones: road hierarchy, ring road, eras, transect, neighbourhoods, second centre (docs/city-research.md §1)
 dotnet run --project "unity/Tools~/Checks" -- zoning       # every building zoned, towns balanced; shops, services, parks and industry where real towns put them (docs/town-shops.md)
+dotnet run --project "unity/Tools~/Checks" -- bridges      # every bridge's walls and parapets stop short of the streets it meets at the water's edge or crosses on its deck
+dotnet run --project "unity/Tools~/Checks" -c Release -- design server/towns          # the junction design: lanes, pockets, roundabouts, slip roads; each slip road driven, no sidewalk over a ring or slip
+dotnet run --project "unity/Tools~/Checks" -c Release -- junctions server/towns/porchlight.json /tmp/j rings   # PNGs of the designed junctions from above (rings, slips, pockets or all; ZOOM=1 closer)
 dotnet run --project "unity/Tools~/Checks" -c Release -- traffic-day server/towns 2   # a whole day of each town's life: nobody stuck, the same twice
 dotnet run --project "unity/Tools~/Checks" -c Release -- life server/towns            # the town's life rule by rule (docs/town-life.md §12)
 dotnet run --project "unity/Tools~/Checks" -c Release -- calendar server/towns        # weekends, holidays, 180 school days, the school run, market day (docs/town-calendar.md)
 dotnet run --project "unity/Tools~/Checks" -c Release -- company server/towns         # townsfolk stopped and led about by a player: held where they're said to be, then back to their day (docs/npc-company.md)
+dotnet run --project "unity/Tools~/Checks" -c Release -- walks server/towns           # nobody wanders: walks are part of people's days, on foot, there and home again
+dotnet run --project "unity/Tools~/Checks" -c Release -- lamps server/towns           # parked cars flagged parked (their lamps off), over the wire too
+dotnet run --project "unity/Tools~/Checks" -- sky                                    # no stars by day
+dotnet run --project "unity/Tools~/Checks" -- storefronts server/towns               # every shop a name, display and sign of its own; each town's signs coherent
+dotnet run --project "unity/Tools~/Checks" -- buildingedits server/towns             # an editor's buildings taken away, changed, named, favourites rematched; slips asked for
+dotnet run --project "unity/Tools~/Checks" -- drawnroads server/towns 4              # the land shaped round a drawn street: no lake against it, no puddle, no new rock, graded; its ends joined
+dotnet run --project "unity/Tools~/Checks" -- editroads server/towns 3               # an existing road changed: a street curved, cornered, squared off; a main road bent; laid as drawn, the old one gone
+dotnet run --project "unity/Tools~/Checks" -- bulbs server/towns 24                  # no two cul-de-sacs' bulbs overlap
+dotnet run --project "unity/Tools~/Checks" -- displays                             # shop windows and floors dressed for what each sells; the models' real sizes
+dotnet run --project "unity/Tools~/Checks" -- camera                                 # running, the close camera comes round behind you: the side arrows turn you
 dotnet run --project "unity/Tools~/Checks" -c Release -- arrival server/towns          # driving into a town hands over its street life made ahead: the same cars, signals and stalls on a fresh traffic, caught up a few ms a frame
 dotnet run --project "unity/Tools~/Checks" -- county server/test/county-vectors.json   # the county lays out, drives end to end, and the server's copy agrees
 

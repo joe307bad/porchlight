@@ -1790,6 +1790,9 @@ namespace Porchlight.App
         {
             door.Close();
             root.AddToClassList("choosing");
+            // An edited town's houses are its edit's: grown without it, the picker would offer the unedited town's,
+            // and the server turns those down ("There's no house there.").
+            await FetchSkeleton(c.home.townKey);
             await Run(ShowTownSteps(c.home.townKey), "town/");
             autoFit = true;
             map.Fit();
@@ -1833,7 +1836,8 @@ namespace Porchlight.App
 
         IEnumerable<string> ShowTownSteps(string key)
         {
-            if (key == TownKey) yield break;
+            // The same town, unless it was grown from its key alone and its edit's here now.
+            if (key == TownKey && !(@params.rev > 0 && @params.skeleton == null && Skeletons.Has(key))) yield break;
             var state = ParseUrlState(key);
             sidebar.SetParams(state.@params);
             foreach (var step in RegenerateSteps(state.seed ?? RandomSeed(), state.@params)) yield return step;
@@ -2734,7 +2738,21 @@ namespace Porchlight.App
                 int x = h.x, y = h.y;
                 rows.Add((name, h.townKey == TownKey ? null : h.townName, tripTo == c.id, () => DirectionsTo(id, townKey, townName, x, y, label)));
             }
-            sidebar.SetDirections(rows);
+            // The town's favourites (an editor's stars, Skeleton.buildings: they last through its regenerations,
+            // perhaps a few doors along), the way to each as to a house.
+            var favorites = new List<(string name, string where, bool on, Action go)>();
+            var m = iso.world?.model;
+            string here = TownSpace(TownKey)?.name ?? (townNames.TryGetValue(TownKey, out var tn) ? tn : null);
+            if (m != null)
+                foreach (var (building, fname) in BuildingEdits.Favorites(m))
+                {
+                    var b = m.buildings[building];
+                    if (b.tiles.Count == 0) continue;
+                    string id = $"favorite:{building}", townKey = TownKey, townName = here, label = fname;
+                    int x = b.tiles[0].x, y = b.tiles[0].y;
+                    favorites.Add((fname, null, tripTo == id, () => DirectionsTo(id, townKey, townName, x, y, label)));
+                }
+            sidebar.SetDirections(rows, favorites);
         }
 
         /// <summary>The county's space for this town (by its key), if it's one of the county's.</summary>

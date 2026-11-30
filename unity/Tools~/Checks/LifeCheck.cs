@@ -79,6 +79,7 @@ static class LifeCheck
     {
         yield return ("the event queue: in time order, ties by key, cancelled and moved events never fire", Events);
         yield return ("the wire: an empty slot goes as the hidden sentinel and comes back hidden; a shown one where it was", Wire);
+        yield return ("the wire: a parked car comes back parked (its lamps off), a driven one not, its heading all but the same", WireParked);
         yield return ("the wire: a car going round a corner is drawn round it between the server's words, not cut across", WireCorner);
     }
 
@@ -150,6 +151,40 @@ static class LifeCheck
         sync.Receive(WorldSync.EncodeCars(cars), WorldSync.EncodePeople(people));
         sync.Step(0.0, theirCars, theirPeople);
         if (theirCars[1].hidden || Math.Abs(theirCars[1].x - 40) > 0.02) return $"car 1 out again at ({theirCars[1].x}, {theirCars[1].y}), hidden {theirCars[1].hidden}";
+        return null;
+    }
+
+    /// <summary>
+    /// Given a host with a car parked and one driving, when packed and followed, then the follower has the parked one
+    /// parked and the driving one not (the heading's lowest bit), each facing within two of the wire's steps of the host;
+    /// and when they swap, so does the follower. People's headings keep every bit.
+    /// </summary>
+    static string WireParked()
+    {
+        var cars = new List<TrafficCar>
+        {
+            new TrafficCar { x = 10, y = 20, heading = 1.234, speed = 0, parked = true },
+            new TrafficCar { x = 30, y = 40, heading = -2.5, speed = 2 },
+        };
+        var people = new List<Walker> { new Walker("a", 3, 4) { heading = 0.7 } };
+        var sync = new WorldSync();
+        var theirCars = cars.Select(_ => new TrafficCar()).ToList();
+        var theirPeople = people.Select(p => new Walker(p.look, 0, 0)).ToList();
+        double step = 2 * Math.PI / 65536;
+        for (int round = 0; round < 2; round++)
+        {
+            sync.Receive(WorldSync.EncodeCars(cars), WorldSync.EncodePeople(people));
+            sync.Step(0.0, theirCars, theirPeople);
+            for (int i = 0; i < cars.Count; i++)
+            {
+                if (theirCars[i].parked != cars[i].parked) return $"round {round}, car {i}: parked {theirCars[i].parked}, the host's {cars[i].parked}";
+                double off = Math.Abs(Math.IEEERemainder(theirCars[i].heading - cars[i].heading, 2 * Math.PI));
+                if (off > 2.5 * step) return $"round {round}, car {i}: heading {off / step:0.0} steps off";
+            }
+            foreach (var c in cars) c.parked = !c.parked;
+            cars[1].speed = 0;
+            cars[0].speed = 2;
+        }
         return null;
     }
 
@@ -535,7 +570,8 @@ static class LifeCheck
                     if (o["dest"] is double[] d && path.Count < 400)
                     {
                         double end = Numbers.Hypot(path[^1][0] - d[0], path[^1][1] - d[1]);
-                        if (end > 1.5) return $"car {c.id} (service {c.service}, bus {c.bus}, van {c.van}, siren {c.siren}, pulled {c.pulledOver}, {c.state}, dest {c.dest}, route end {c.route[^1]} at {c.goal:0.0}): its way ends {end:0.00} tiles from where it's going";
+                        // Out by a gate it ends in its own lane, a divided road's half width from the gate's middle line.
+                        if (end > (c.dest.border ? 2.2 : 1.5)) return $"car {c.id} (service {c.service}, bus {c.bus}, van {c.van}, siren {c.siren}, pulled {c.pulledOver}, {c.state}, dest {c.dest}, route end {c.route[^1]} at {c.goal:0.0}): its way ends {end:0.00} tiles from where it's going";
                     }
                 }
                 if (c.slot >= 0 && life.carSlots[c.slot].shown && life.CarInSlot(c.slot) != c.id) return $"car {c.id}: slot {c.slot} leads to {life.CarInSlot(c.slot)}";

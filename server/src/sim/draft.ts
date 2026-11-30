@@ -16,10 +16,19 @@ const TIMEOUT_MS: Record<string, number> = { plan: 60_000, houses: 60_000, day: 
 
 export type DraftAnswer = { id?: number; ok: boolean; error?: string; [k: string]: unknown };
 
+/** A long job's progress (a day's): what it's doing, and how far through (0..1). */
+export interface DraftProgress {
+  stage: string;
+  done: number;
+}
+
 /** What the edit routes ask (edit.ts): the worker, or a test's stand-in. */
 export interface DraftClient {
-  /** Ask the worker; `coalesce` names a request a newer one with the same name replaces while it waits. */
-  request(req: Record<string, unknown>, coalesce?: string): Promise<DraftAnswer>;
+  /**
+   * Ask the worker; `coalesce` names a request a newer one with the same name replaces while it waits. `progress`
+   * hears how a long job's going (a day's), once it's begun.
+   */
+  request(req: Record<string, unknown>, coalesce?: string, progress?: (p: DraftProgress) => void): Promise<DraftAnswer>;
   close(): void;
 }
 
@@ -27,6 +36,7 @@ interface Job {
   req: Record<string, unknown>;
   coalesce?: string;
   resolve: (a: DraftAnswer) => void;
+  progress?: (p: DraftProgress) => void;
 }
 
 export class DraftWorker implements DraftClient {
@@ -81,14 +91,14 @@ export class DraftWorker implements DraftClient {
     });
   }
 
-  request(req: Record<string, unknown>, coalesce?: string): Promise<DraftAnswer> {
+  request(req: Record<string, unknown>, coalesce?: string, progress?: (p: DraftProgress) => void): Promise<DraftAnswer> {
     if (this.closed) return Promise.resolve({ ok: false, error: 'the draft worker is closed' });
     return new Promise((resolve) => {
       if (coalesce) {
         for (const waiting of this.queue.filter((j) => j.coalesce === coalesce)) waiting.resolve({ ok: false, error: 'superseded' });
         this.queue = this.queue.filter((j) => j.coalesce !== coalesce);
       }
-      this.queue.push({ req, coalesce, resolve });
+      this.queue.push({ req, coalesce, resolve, progress });
       if (!this.proc && !this.restart) this.start();
       this.pump();
     });
@@ -151,6 +161,11 @@ export class DraftWorker implements DraftClient {
       }
       const c = this.current;
       if (!c || answer.id !== c.id) continue; // an answer to something given up on
+      // A line on the way (no `ok`): how it's going, not the answer.
+      if (answer.ok === undefined && answer.progress) {
+        c.job.progress?.(answer.progress as DraftProgress);
+        continue;
+      }
       this.current = null;
       clearTimeout(c.timer);
       c.job.resolve(answer);

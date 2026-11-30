@@ -601,6 +601,7 @@ namespace Porchlight.Life
                     }
                     Go(off, p.home, Purpose.Home);
                     if (!p.home.border && rng.Chance(BACKGROUND)) Visit(rng, p, Hours() + rng.Range(1, 3), Go, Hours);
+                    else if (!p.home.border && rng.Chance(EVENING_WALK)) Walk(rng, p, Hours() + rng.Range(0.75, 2.5), Go, Hours);
                     break;
                 }
                 case PersonKind.Through:
@@ -648,6 +649,7 @@ namespace Porchlight.Life
                         GoAt(run.drop, run.school, Purpose.DropOff);
                         Go(Hours() + 0.2, p.home, Purpose.Home);
                     }
+                    if (rng.Chance(MORNING_WALK)) Walk(rng, p, Math.Max(Hours() + 0.25, rng.Range(7.5, 9.25)), Go, Hours);
                     if (shops.Count > 0 && td.shopsOpen) Go(Math.Max(Hours() + 0.25, rng.Range(9.5, 11.5)), Place.Building(Shop(p.home.id, rng)), Purpose.Shop);
                     Go(Hours() + rng.Range(0.5, 1.5), p.home, Purpose.Home);
                     bool fetching = escorting && run.fetch;
@@ -695,9 +697,37 @@ namespace Porchlight.Life
                 go(now() + rng.Range(0.4, 1.2), p.home, Purpose.Home);
             }
             if (rng.Chance(0.5)) Visit(rng, p, Math.Max(now() + 0.5, rng.Range(14, 17.5)), go, now);
+            else if (rng.Chance(child ? 0.15 : DAY_OFF_WALK)) Walk(rng, p, Math.Max(now() + 0.5, rng.Range(13, 17)), go, now);
             bool evening = td.weekday == 6 || (td.holiday != null && td.weekday != 0);
             if (rng.Chance(evening && !child ? 0.25 : BACKGROUND)) Visit(rng, p, Math.Max(now() + 0.5, rng.Range(18.5, 21)), go, now);
         }
+
+        /// <summary>
+        /// A walk round the neighbourhood: on foot to somewhere WALK_MIN to WALK_MAX tiles from home (a shop to look in,
+        /// or a street of houses to turn round in), and straight back. Everyone out has a day of their own: this is
+        /// what used to be the town's wanderers, now a part of someone's plan.
+        /// </summary>
+        void Walk(Rng rng, Person p, double hours, Action<double, Place, Purpose> go, Func<double> now)
+        {
+            if (p.home.border || homesList.Count == 0) return;
+            var home = Door(p.home);
+            for (int k = 0; k < 8; k++)
+            {
+                int b = shops.Count > 0 && rng.Chance(0.4) ? rng.Pick(shops) : rng.Pick(homesList);
+                if (b == p.home.id) continue;
+                double d = Geo.Dist(home, Door(Place.Building(b)));
+                if (d < WALK_MIN || d > WALK_MAX) continue;
+                go(hours, Place.Building(b), Purpose.Walk);
+                // Back as soon as they're there: a walk's minutes there and back, at a stroll.
+                go(now() + d * 2 * PATH_LONGER / (p.pace * 3600) + rng.Range(0.05, 0.2), p.home, Purpose.Home);
+                return;
+            }
+        }
+
+        /// <summary>A walk's turning point: this far from home (tiles); the sidewalks' way is about this much longer than the straight line.</summary>
+        const double WALK_MIN = 8, WALK_MAX = 28, PATH_LONGER = 1.3;
+        /// <summary>The odds of a walk: a worker's in the evening, someone at home on a weekday morning, and on a day off.</summary>
+        const double EVENING_WALK = 0.15, MORNING_WALK = 0.35, DAY_OFF_WALK = 0.3;
 
         /// <summary>Out to see someone (or a shop), and home again.</summary>
         void Visit(Rng rng, Person p, double hours, Action<double, Place, Purpose> go, Func<double> now)
@@ -820,14 +850,16 @@ namespace Porchlight.Life
             trip.why.hasCar = c != null;
             trip.why.dist = Geo.Dist(Door(from), Door(to));
             trip.why.carHere = c != null && !c.offMap && c.parkedBy == from.id;
-            if (c != null && WouldDrive(p, c, from, to))
+            // A walk is on foot, whatever's in the drive.
+            bool stroll = why == Purpose.Walk;
+            if (c != null && !stroll && WouldDrive(p, c, from, to))
             {
                 trip.mode = Mode.Drive;
                 if (!from.border) trip.legs.Add(new Leg { kind = LegKind.Walk, from = origin });
                 trip.legs.Add(new Leg { kind = LegKind.Drive, dest = to });
                 if (!to.border) trip.legs.Add(new Leg { kind = LegKind.Walk, to = Door(to) });
             }
-            else if (BusBetter(p, origin, Door(to), out int board, out int alight, ref trip.why))
+            else if (!stroll && BusBetter(p, origin, Door(to), out int board, out int alight, ref trip.why))
             {
                 trip.mode = Mode.Bus;
                 trip.legs.Add(new Leg { kind = LegKind.Walk, from = origin, to = busStops[board].at });

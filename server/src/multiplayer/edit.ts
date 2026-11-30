@@ -9,11 +9,12 @@
 //   DELETE /mp/edit/draft?town=      throw it away
 //   POST   /mp/edit/plan             { town, skeleton, seq } the town grown with this skeleton, against the town as it is
 //   POST   /mp/edit/day              { town, skeleton } a day of the draft's traffic, and of the town as it is
+//   GET    /mp/edit/day/progress?town= how that day's going (Manage's loader): each run's stage and how far through
 //   POST   /mp/edit/commit           { town, skeleton, message } the new revision (409 { problems } if it has errors)
 //   GET    /mp/edit/history?town=    its revisions, newest first
 //
-// An editor of a town is whoever made it, or, for the towns that come with the game, an account in EDITORS
-// (account ids, comma-separated; `*`: anyone signed in).
+// Only admins edit streets (../admins.ts: ADMIN_EMAILS), any town they can enter. Everyone else gets 403 from
+// every /mp/edit/ route (Manage doesn't show them the editor at all). The game's /mp/towns/skeleton is anyone's.
 //
 // Committing: the worker grows the town from scratch with every check (and refuses it with errors), then
 // says where its houses are; in one transaction the revision's kept, the town's key takes its `rev`, and
@@ -24,9 +25,10 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { foreignOrigin, readJson, readSession, type GameDeps } from './accounts.ts';
+import { isAdmin } from '../admins.ts';
 import { openRooms } from './CityRoom.ts';
-import { CharacterError, revOf, type EditTown } from './persistence.ts';
-import type { DraftAnswer, DraftClient } from '../sim/draft.ts';
+import { CharacterError, revOf, type EditTown, type Persistence } from './persistence.ts';
+import type { DraftAnswer, DraftClient, DraftProgress } from '../sim/draft.ts';
 import { sim } from '../sim/link.ts';
 
 /** How long players are given between the warning and the move (s). */
@@ -35,10 +37,11 @@ export const REBUILD_SECONDS = 10;
 const BODY_LIMIT = 4 * 1024 * 1024;
 const MESSAGE_MAX = 200;
 
-/** EDITORS: who may edit the towns that come with the game. */
-export function editorsFrom(raw: string | undefined): '*' | Set<string> {
-  const list = (raw ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  return list.includes('*') ? '*' : new Set(list);
+/** One editor's day under way in a town: each run's progress (null: waiting its turn), and when it was asked for. */
+interface DayRun {
+  started: number;
+  draft: DraftProgress | null;
+  live: DraftProgress | null;
 }
 
 export interface EditOptions {
@@ -46,7 +49,6 @@ export interface EditOptions {
   draft: DraftClient | null;
   /** The worker that runs days (a minute or more each), so plans never wait behind one; the draft worker if none. */
   days?: DraftClient | null;
-  editors: '*' | Set<string>;
   rebuildSeconds?: number;
 }
 
@@ -58,10 +60,10 @@ const skeletonOf = (raw: unknown): Record<string, unknown> => {
 };
 
 export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
+  /** The days under way, by editor and town. */
+  const dayRuns = new Map<string, DayRun>();
   const committing = new Set<string>();
   const rebuildSeconds = opts.rebuildSeconds ?? REBUILD_SECONDS;
-  const mayEdit = (town: EditTown, accountId: string): boolean =>
-    town.createdBy === accountId || (town.createdBy === null && (opts.editors === '*' || opts.editors.has(accountId)));
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
     const url = new URL(req.url ?? '/', 'http://x');
@@ -80,6 +82,8 @@ export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
       if (!deps.persistence.ready) return send(503, { error: 'The game is starting up. Try again in a moment.' });
       const account = await deps.persistence.account(session.sub, session.name);
       if (account.banned) return send(403, { error: 'This account is banned.' });
+      const admin = isAdmin(session, deps.admins);
+      if (path.startsWith('/mp/edit/') && !admin) return send(403, { error: 'Only admins can edit streets.' });
       const p = deps.persistence;
       const method = req.method ?? 'GET';
       const body = async <T>(): Promise<T> => {
@@ -95,7 +99,6 @@ export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
         if (typeof key !== 'string' || !key || key.length > 512) throw new CharacterError('Which town?');
         const town = await p.townOf(key);
         if (!town || !(await p.mayEnter(account.id, town.key))) throw new CharacterError('No such town.', 404);
-        if (!mayEdit(town, account.id)) throw new CharacterError("You can't edit this town.", 403);
         return town;
       };
       /** The town's revision now, and its skeleton (null at revision 0). */
@@ -118,7 +121,7 @@ export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
         const towns = await p.listTowns(account.id);
         return send(
           200,
-          towns.map((t) => ({ key: t.key, name: t.name, rev: revOf(t.key), mine: t.mine, editable: t.mine || (t.place !== null && (opts.editors === '*' || opts.editors.has(account.id))) })),
+          towns.map((t) => ({ key: t.key, name: t.name, rev: revOf(t.key), mine: t.mine, editable: admin })),
         );
       }
 
@@ -149,6 +152,14 @@ export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
         return send(405, { error: 'Method not allowed.' });
       }
 
+      if (path === '/mp/edit/day/progress') {
+        if (method !== 'GET') return send(405, { error: 'Method not allowed.' });
+        const town = await editable(url.searchParams.get('town'));
+        const run = dayRuns.get(`${account.id}:${town.key}`);
+        if (!run) return send(200, { running: false });
+        return send(200, { running: true, seconds: Math.round((Date.now() - run.started) / 1000), draft: run.draft, live: run.live });
+      }
+
       if (path === '/mp/edit/history') {
         if (method !== 'GET') return send(405, { error: 'Method not allowed.' });
         const town = await editable(url.searchParams.get('town'));
@@ -173,11 +184,17 @@ export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
         const town = await editable(b.town);
         const now = await current(town);
         const w = opts.days ?? worker();
+        // How it's going, for the loader (GET /mp/edit/day/progress), till it's answered.
+        const runKey = `${account.id}:${town.key}`;
+        const run: DayRun = { started: Date.now(), draft: null, live: null };
+        dayRuns.set(runKey, run);
         // A second press while the first still waits replaces it.
         const [draft, live] = await Promise.all([
-          w.request({ op: 'day', key: town.key, skeleton: skeletonOf(b.skeleton) }, `day-draft:${account.id}:${town.key}`),
-          w.request({ op: 'day', key: town.key, skeleton: now.skeleton }, `day-live:${account.id}:${town.key}`),
-        ]);
+          w.request({ op: 'day', key: town.key, skeleton: skeletonOf(b.skeleton) }, `day-draft:${runKey}`, (p) => (run.draft = p)),
+          w.request({ op: 'day', key: town.key, skeleton: now.skeleton }, `day-live:${runKey}`, (p) => (run.live = p)),
+        ]).finally(() => {
+          if (dayRuns.get(runKey) === run) dayRuns.delete(runKey);
+        });
         const failed = [draft, live].find((a) => !a.ok);
         if (failed) return send(502, { error: failed.error ?? 'The day could not be run.' });
         return send(200, { draft: draft.day, live: live.day });
@@ -225,6 +242,33 @@ export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
     if (!rooms.length) void deps.persistence.movePlaces(town.key, key).catch((err: Error) => console.error('edit: places:', err.message));
     for (const r of openRooms()) if (r.countyAccount === town.createdBy && r.town !== town.key) void r.loadCounty();
     void sim()?.refreshTowns();
+  }
+}
+
+/**
+ * On starting: each edited town's houses as the generator has them now. A revision keeps the houses the draft
+ * worker found when it was committed, and the game grows the town with the code it has; once the generator changes
+ * (a new build), the two can differ, and a house the game offers would be turned down ("There's no house there").
+ * So each is asked for again, and where they've changed the revision takes them and those whose house is gone move,
+ * as a commit moves them. Once the database is ready; one town at a time, behind any plan the worker's asked.
+ */
+export async function settleEditedTowns(p: Persistence, draft: DraftClient, log: (line: string) => void = console.log): Promise<void> {
+  while (!p.ready) await new Promise((r) => setTimeout(r, 1000));
+  const same = (a: [number, number][], b: [number, number][]) => {
+    if (a.length !== b.length) return false;
+    const set = new Set(a.map(([x, y]) => `${x},${y}`));
+    return b.every(([x, y]) => set.has(`${x},${y}`));
+  };
+  for (const t of await p.editedTowns()) {
+    const a = await draft.request({ op: 'houses', key: t.key, skeleton: t.skeleton });
+    if (!a.ok || !Array.isArray(a.houses)) {
+      console.error(`edit: ${t.name}'s houses not checked: ${a.error ?? 'no answer'}`);
+      continue;
+    }
+    const houses = a.houses as [number, number][];
+    if (same(houses, t.houses)) continue;
+    const { rehoused } = await p.reviseHouses(t.townId, t.key, houses);
+    log(`edit: ${t.name}'s houses as the generator has them now: ${t.houses.length} -> ${houses.length}, ${rehoused} household(s) rehoused`);
   }
 }
 

@@ -1,6 +1,6 @@
 # Porchlight
 
-Porchlight is a multiplayer town game. You make a character, pick a house in a procedurally grown town, and walk, drive or fly around a county of towns joined by highways, with other players and a full simulated day of traffic and townsfolk. Missions are [ink](https://github.com/inkle/ink) stories the server serves, so new ones ship without a new game build.
+Porchlight is an online multiplayer game set inside a cozy town simulation. Every town is grown from a seed, with its streets, lots, shops and homes, and it lives through a whole simulated day: each resident keeps a routine of work, errands, school and evening walks, and the traffic on every road and junction comes from those trips. Players make a character, move into a house and explore a county of these towns together, on foot, by car or by plane, with [ink](https://github.com/inkle/ink) story missions the server serves as they go.
 
 ## Tech stack
 
@@ -46,13 +46,14 @@ Without Docker there's no sign-in. The game opens in dev mode and you play alone
 
 **Needs**, on the Mac: Unity 6000.6.5f1 with Mac Build Support, and Node 23.6+. Close the editor on `unity/` before building.
 
-The dev app connects to a dev server, which is usually the box called `jbhs` on the tailnet:
+The dev app connects to a dev server, which is your own dev machine (`devbox` here; any name on your tailnet or LAN):
 
 ```sh
-# on jbhs: the server, sign-in and Manage at http://jbhs:5173, without the web game
-./dev.sh --host jbhs --no-game
+# on devbox: the server, sign-in and Manage at http://devbox:5173, without the web game
+./dev.sh --host devbox --no-game
 
-# on the Mac: pull, build "Porchlight Dev" and open it pointed at jbhs (sign in as dev / dev)
+# on the Mac: pull, build "Porchlight Dev" and open it pointed at devbox (sign in as dev / dev)
+export PORCHLIGHT_SERVER=http://devbox:5173     # once, in your shell's profile
 desktop/dev-mac.sh
 desktop/dev-mac.sh --no-pull                    # build your local changes without pulling
 desktop/dev-mac.sh --server http://other:5173   # another server (--server live for production)
@@ -65,8 +66,8 @@ desktop/dev-mac.sh --open                       # reopen the last build, no pull
 
 - **Player log:** `tail -f ~/Library/Logs/Porchlight/Porchlight\ Dev/Player.log`.
 - **Build log:** `unity/Logs/build-mac.log`, when a build fails.
-- **Server side:** the logs are in the `./dev.sh` terminal on jbhs, and Manage is at http://jbhs:5173/manage/. Restart `./dev.sh` there after server changes, so the Mac tests current code.
-- **Breakpoints:** run the game in the Unity editor on the Mac with `PORCHLIGHT_ORIGIN=http://jbhs:5173`, as in the web section above.
+- **Server side:** the logs are in the `./dev.sh` terminal on devbox, and Manage is at http://devbox:5173/manage/. Restart `./dev.sh` there after server changes, so the Mac tests current code.
+- **Breakpoints:** run the game in the Unity editor on the Mac with `PORCHLIGHT_ORIGIN=http://devbox:5173`, as in the web section above.
 - **Headless smoke test:** build macOS (**Porchlight ▸ Build macOS**), then run `PORCHLIGHT_SMOKE=1 unity/Builds/macOS/Porchlight.app/Contents/MacOS/Porchlight -batchmode -logFile -`.
 - **Released app:** `desktop/prod-mac.sh` wipes every trace of Porchlight and installs the newest GitHub release, exactly as a player gets it. The released app always plays on the live server. Its updater log is `~/Library/Logs/velopack_Porchlight.log`.
 

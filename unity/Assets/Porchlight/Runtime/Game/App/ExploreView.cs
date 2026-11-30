@@ -141,11 +141,6 @@ namespace Porchlight.App
         const double DRIVING_CHASE = 1.7;
         const double PAD_SWING_RATE = 2.4;
         const double PAD_ZOOM_RATE = 1.4;
-        /// <summary>
-        /// On foot, the close camera eases round behind you this fast (per second) while you walk away from it,
-        /// less as you walk across it and not at all towards it: walk at the camera and it stays put.
-        /// </summary>
-        const double FOOT_FOLLOW = 2;
         /// <summary>How fast a turn of the close camera (right stick, Q / E) comes in, on foot.</summary>
         const double FOOT_SWING = 8;
 
@@ -597,20 +592,8 @@ namespace Porchlight.App
                 // Handed back on leaving the town, like those made ahead: in the county it's kept for coming back.
                 streets = new StreetLife { fleet = fleet, signage = signage, market = market };
             }
-            var rng = new Rng($"{model.seed}::townsfolk");
-            var paths = world.sidewalks.paths;
-            double walkable = paths.Sum(p => p.Length);
-            int count = paths.Count > 0 ? Porchlight.Life.TownLife.Wanderers(walkable) : 0;
-            // Everyone's there at once, but drawn a few a frame (MakeAvatars): all of them at once, driving
-            // into a town, stalls a frame. Their random numbers are drawn now, in the same order as ever.
-            for (int k = 0; k < count; k++)
-            {
-                var p = Pedestrian.Create(Catalog.RandomLook(rng), world.sidewalks, rng);
-                unmade.Add((people.Count, rng.Next()));
-                people.Add(p);
-                avatars.Add(null);
-            }
-            // Then those on their way somewhere (hidden while indoors).
+            // The town's people on their way somewhere (hidden while indoors); everyone out has a day of their own
+            // (no wanderers: a stroll is a Walk in someone's plan). Drawn a few a frame (MakeAvatars).
             var seeds = new Rng($"{model.seed}::walker-avatars");
             foreach (var w in traffic.walkers)
             {
@@ -2003,14 +1986,8 @@ namespace Porchlight.App
             int record = people.IndexOf(q);
             int wanderers = basePeople - traffic.walkers.Count;
             if (record < 0 || record >= basePeople) return;
-            var seed = world.model.seed;
             // In someone's company, that's what they're doing ("Following you").
             string with = CompanyDoing(q, record);
-            if (record < wanderers)
-            {
-                SetNameTag(Porchlight.Life.PersonNames.Wanderer(seed, record), with ?? Porchlight.Life.PersonNames.WANDERING);
-                return;
-            }
             if (authority)
             {
                 var life = traffic.life;
@@ -3037,7 +3014,8 @@ namespace Porchlight.App
                 // Santa's in his sleigh's seat only while you are (its own Santa, unless you're sat there yourself).
                 if (c.view.Sleigh != null) c.view.Sleigh.SantaAboard = i == driving && seatedIn == null;
                 c.view.Place(c.car.x, c.car.y, DetMath.Atan2(f.x, f.y), c.car.altitude, c.car.pitch, c.car.bank);
-                c.view.Lights(dusk);
+                // Lit only while someone's driving it; parked, it's dark.
+                c.view.Lights(i == driving ? dusk : 0);
             }
             if (seatedIn != null && p != null)
             {
@@ -3068,7 +3046,7 @@ namespace Porchlight.App
             // town's life isn't run here, so its clock and junctions stand still).
             if (traffic != null) signage?.Update(authority ? traffic.life.Now : Porchlight.Life.TownClock.Now(), dusk, authority ? null : sync);
             if (traffic != null) market?.Update(authority ? traffic.life.Now : Porchlight.Life.TownClock.Now());
-            foreach (var v in othersParked.Values) v.Lights(dusk);
+            foreach (var v in othersParked.Values) v.Lights(0);
             if (Attract) targetYaw += dt * 0.06;
             foreach (var k in keepers.Values) if (k.avatar.Visible) k.avatar.Update(k.walker, dt);
             world.UpdateZoo(dt, lookOverride ?? player?.look, player != null ? new Vec2(player.x, player.y) : (Vec2?)null);
@@ -3284,14 +3262,13 @@ namespace Porchlight.App
             }
             else
             {
-                // On foot the camera's yours to turn, and comes round behind you only as you walk away from it.
+                // On foot the camera's yours to turn (Q / E, the right stick). Running, it keeps behind you, so the
+                // side arrows turn you; walking, it comes round only as you walk away from it (Orbit.FootFollow).
                 double swing = chaseSwing * Orbit.EaseBy(FOOT_SWING, dt);
                 chaseYawNow += swing;
                 chaseSwing -= swing;
                 double off = Orbit.ShortestTurn(chaseYawNow, Orbit.ChaseYaw(p.heading));
-                // (Auto walking, it follows you round wherever the walk goes.)
-                double away = (p.IsAuto ? 1 : Math.Max(0, Math.Cos(off))) * Math.Min(1, p.speed);
-                chaseYawNow += off * Orbit.EaseBy(FOOT_FOLLOW * away, dt);
+                chaseYawNow += off * Orbit.EaseBy(Orbit.FootFollow(off, p.speed, p.IsAuto), dt);
             }
             // A plane's camera stands back by as much again as it's long, so all of it is in view.
             var flown = driving != null ? cars[driving.Value].car : null;

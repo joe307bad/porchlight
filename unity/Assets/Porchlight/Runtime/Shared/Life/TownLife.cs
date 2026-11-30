@@ -166,18 +166,18 @@ namespace Porchlight.Life
             }
             frontMemo = new double[cars.Count + 16];
             frontStamp = new long[cars.Count + 16];
+            // The names and trades an editor gave its buildings (Skeleton.buildings): what the town calls them.
+            if (model != null) buildingOverrides = Gen.BuildingEdits.NamesOf(model);
         }
-
-        /// <summary>The most wanderers a town has: townsfolk strolling with nowhere to be (Pedestrian), besides those on their way somewhere.</summary>
-        public const int MOST_WANDERERS = 24;
-
-        /// <summary>How many wanderers a town with this much sidewalk (tiles) has.</summary>
-        public static int Wanderers(double walkable) => (int)Math.Min(MOST_WANDERERS, Math.Floor(walkable / 48));
 
         /// <summary>Car slots for a town of this many people: enough for its busiest hour, with room to spare.</summary>
         public static int CarSlotsFor(int population) => Math.Max(12, Math.Min(900, (int)Math.Ceiling(population * 0.05)));
 
-        public static int PersonSlotsFor(int population) => Math.Max(16, Math.Min(1200, (int)Math.Ceiling(population * 0.06)));
+        /// <summary>
+        /// Walkers drawn at once, at most: 7% of the town (a busy town's peak is about 6% out walking at once on
+        /// 6 m streets with 3.3 m lanes, whose walks are a little longer than they were on narrower ones).
+        /// </summary>
+        public static int PersonSlotsFor(int population) => Math.Max(16, Math.Min(1200, (int)Math.Ceiling(population * 0.07)));
 
         // --- Time ------------------------------------------------------------------------------
 

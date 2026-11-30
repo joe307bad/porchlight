@@ -466,7 +466,8 @@ namespace Porchlight.Rendering
                 v.Visible = !c.taken && !c.hidden && (hidden == null || !hidden(c.x, c.y));
                 if (!v.Visible) continue;
                 v.Place(c.x, c.y, CarView.RotOf(c.heading));
-                v.Lights(dusk);
+                // Parked, nobody at the wheel: dark.
+                v.Lights(c.parked ? 0 : dusk);
             }
         }
 

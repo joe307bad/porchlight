@@ -22,6 +22,8 @@ namespace Porchlight.Model
         public bool left;
         /// <summary>Its storage, from the stop line back (tiles), not counting the taper.</summary>
         public double length;
+        /// <summary>A right pocket that's a slip road's way in: it leaves the road Slip.leave short of the junction.</summary>
+        public bool slip;
     }
 
     public sealed class EdgeDesign
@@ -46,10 +48,15 @@ namespace Porchlight.Model
         public bool OneWay => lanesFwd == 0 || lanesBack == 0;
     }
 
-    /// <summary>A slip road: a short one-way road taking right-turners from one leg to the next, round the junction.</summary>
+    /// <summary>
+    /// A slip road (a channelized right turn): right-turners leave one leg by a pocket short of the junction, go round
+    /// an island on the corner, and give way where they join the next leg just past it, never waiting for a signal.
+    /// </summary>
     public sealed class Slip
     {
         public int fromEdge, toEdge;
+        /// <summary>How far from the junction's middle (tiles) it leaves the one road and joins the other.</summary>
+        public double leave, join;
         /// <summary>Its curve, from where it leaves the one road to where it joins the other.</summary>
         public List<Vec2> points = new List<Vec2>();
     }

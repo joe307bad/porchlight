@@ -364,6 +364,17 @@ export class World {
     for (const r of this.order) for (const p of r.players) if (p.sid === sid) return p;
     return null;
   }
+
+  /**
+   * The player being followed: by their session in the room they were in, or, once they've gone into another town
+   * (another room, another session), by their character. Null while they're between rooms.
+   */
+  followed(sid: string, character: string | null): PlayerView | null {
+    const p = this.find(sid);
+    if (p || !character) return p;
+    for (const r of this.order) for (const q of r.players) if (q.id === character) return q;
+    return null;
+  }
 }
 
 /** How many of the layer are within reach of the player (and mark them so). */

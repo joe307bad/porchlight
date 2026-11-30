@@ -146,14 +146,69 @@ shell's stretch. As a result:
 | **Turrets** | About one two-storey house in five gets a turret on a front corner, only at the outer end of a row of houses. It takes the house's colour variation, so the cap's cone matches its roof. |
 | **Cupolas** | Halls (town halls, schools, fire stations, clinics) get one in the middle of their roof, at the roof's real height there. |
 | **Roof kit** | Placed on the cells of a non-house roof that are flat all round. Some tall buildings get a billboard over the middle, facing the street. Workshops sometimes get one of Kenney's tanks. Up to three air conditioners go on top, never on each other. |
-| **Billboards** | Both faces are lit panels with a line of text, e.g. "FRESH PIE DAILY". |
-| **Hanging signs** | Most shops, and the civic buildings, hang one from an iron bracket over the sidewalk, just above the ground floor. It's a lit panel on both faces, in one of the palette's colours, with the shop's trade (BAKERY, RECORDS, TACOS) or the building's purpose (TOWN HALL, FIRE DEPT) in dark or light letters to suit. |
+| **Billboards** | Most advertise one of the town's own shops in that shop's style, with a slogan under its name, framed plain, in bulbs, in neon or in wood. The rest are lit panels with one of the town's lines, e.g. "FRESH PIE DAILY". |
+| **Shop signs** | Nearly every shop, and the civic buildings, has one, in the shop's own style (see [Signs](#signs)): hung from an iron bracket over the sidewalk, lit on both faces, or a fascia board flat across the front over the door. |
 | **Flags** | Halls, schools and fire stations (and some clinics and supermarkets) fly one: on a pole in front when there's yard there, else on the roof. |
 
 The billboard and sign panels are built in one `MeshBuilder` through the
 town's palette, with each panel's colour as its glow. This way they light up
 with the windows at night (`Materials.WindowGlow`). The text is TextMeshPro,
 like the street signs.
+
+### Signs
+
+Each shop has an identity (`Shared/Explore/Storefronts.cs`, worked out from the town's seed and
+the building, so every player's game, the server and Manage agree):
+
+- **A trade and a name.** It sells something (bakery, café, boutique, electronics, gallery, bistro,
+  and about thirty more, weighted so clothes, food and cafés are commonest). Its name is made
+  from that: "Brekke's Bakery", "The Copper Café", "Hahn & Lowe", "Maple Books", "Wilma's",
+  "Ortiz Hardware Works". The owner's surname comes from the townsfolk's name lists. The few words
+  that fit a small sign are the name, or its telling part.
+- **A window display.** Clothes, food, electronics, art, books, a restaurant's, or general wares,
+  from its trade.
+- **A sign style.** One of eight board shapes (rectangle, rounded, arched, notched, oval,
+  swallowtail banner, shield, pill), six edges (plain, inset border, double line, drop shadow,
+  scalloped, a marquee of bulbs that glow at night), a face, a board colour with an ink picked to
+  read on it (3:1 contrast or better), and a mount (bracket or fascia).
+
+To keep a town's signs coherent, the town picks a palette family (heritage, seaside pastel or
+neon) and five faces: always Inter, one script, and three more. Each trade leans towards the
+faces that suit it, so a bakery leans to a script and a hardware store to a slab. A neon town
+favours bulbs and double lines, and a heritage one borders and shadows. A street reads like one
+place with many owners.
+
+The faces are in `Resources/Porchlight/Fonts`. Besides the game's own Inter and Times New Normal,
+there are Bebas Neue, Lobster, Pacifico, Abril Fatface, Righteous, Rye, Bungee and Alfa Slab One
+(Google Fonts, SIL Open Font License, each licence beside it in `Signs/`). The game makes each
+into a dynamic TextMeshPro font the first time a sign wants it (`Rendering/SignBoards.cs`). The
+board, its edge and its bulbs are a fan of the lit sign mesh. `Checks storefronts` covers all of
+this.
+
+### Shop windows and floors
+
+A shop's ground-floor room (`Interiors.FurnishRoom`, given the shop's `Storefront.display`) is dressed
+for what it sells. Props facing the street stand just inside the glass, spread along the front either
+side of the door. What the shop sells lines the side walls behind the window, and shelves stand behind
+the counter. A restaurant also gets café tables between the window and the counter.
+
+| Display | In the window | Inside |
+| --- | --- | --- |
+| Clothes | mannequins, a clothes rack | racks, mannequins |
+| Food | a cake under glass, a bread shelf, produce crates | bread, crates, a goods shelf |
+| Electronics | a wall of screens, a gadget table | gadget tables, screens |
+| Art | easels, a sculpture on a plinth | plinths, easels |
+| Books | book tables | a book table; bookcases behind the counter |
+| Restaurant | an A-frame menu board, a café table | café tables |
+| General | a goods shelf, produce crates | goods shelves |
+
+The 13 models (`Models/furniture/display*.glb`) come from `unity/Tools~/storefronts/displays.py`. Run it with
+`blender --background --python unity/Tools~/storefronts/displays.py` to make them again. They are sized
+like the furniture kit's pieces, face +z, and use flat colours with no textures. A shop with no display
+(a supermarket, a petrol station) is furnished as before. `Checks displays` furnishes shop rooms of every
+size and facing for every display, using each model's real size read from its `.glb`. It checks that the
+window is dressed and faces the street, that the goods stand inside, that a restaurant has its tables,
+and that nothing overlaps or leaves the room.
 
 ### Flags (`Rendering/Flags.cs`)
 
@@ -171,6 +226,18 @@ canton, and a porchlight on blue.
 - **Cost.** A town has at most a few dozen flags of 480 corners each, so this
   is cheap on the CPU. The meshes are tracked by `MeshBuilder.Track`, so
   they're freed with the town.
+
+## Night: lamps and stars
+
+- **Parked cars are dark.** A car's head- and tail-lamps glow with the dusk only while it's driven. The town's life
+  marks a car in its spot (kerb, driveway, car park) as parked (`TrafficCar.parked`, set in `Traffic.Pose`). A game
+  following the server's town reads it from the wire: the lowest bit of a car record's heading (`WorldSync.EncodeCars`).
+  That costs a hundredth of a degree, and an older game reads no more than that. The server resends a car whose flag
+  changed (`sim/src/Delta.cs`). A player's own cars light up only while they drive them; other players' parked cars
+  stay dark. `Checks lamps` tests the flag against the life and over the wire in every starter town.
+- **No stars by day.** The stars' level is `Numbers.Edge(0.6, 0.95, dusk)`, which is GLSL's smoothstep. Unity's
+  `Mathf.SmoothStep(a, b, t)` eases *between* a and b, so `SmoothStep(0.6, 0.95, 0)` is 0.6, and that kept the stars
+  out at 60% all day. The clouds' sunset tint had the same slip. `Checks sky` tests it.
 
 ## The ground's colours
 

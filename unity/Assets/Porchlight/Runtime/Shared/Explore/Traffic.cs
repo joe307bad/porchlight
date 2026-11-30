@@ -32,6 +32,8 @@ namespace Porchlight.Explore
         public bool taken;
         /// <summary>An empty slot: nobody's driving it now (not drawn).</summary>
         public bool hidden;
+        /// <summary>Stood in its spot (kerb, driveway, car park), nobody at the wheel: its lamps are off.</summary>
+        public bool parked;
         /// <summary>The lake loop a boat sails (layout.boatLoops); -1 for a car on the roads.</summary>
         public int loop = -1;
         /// <summary>How far round its loop a boat is.</summary>
@@ -224,12 +226,14 @@ namespace Porchlight.Explore
                 {
                     c.hidden = true;
                     c.speed = 0;
+                    c.parked = false;
                     continue;
                 }
                 // Parking or pulling out, it steps between the lane and its spot: placed, not swung round.
                 bool parkedNow = life.cars[p.who].seg < 0;
                 bool same = !c.hidden && drawn[i] == p.who && parked[i] == parkedNow;
                 parked[i] = parkedNow;
+                c.parked = parkedNow;
                 // The car's front is where the town's life has it; its back wheels follow the front as a car's
                 // do (pulled after it, never sideways), so it swings round a tight corner the way a car would.
                 double wheelbase = WheelBase(life.cars[p.who].length);

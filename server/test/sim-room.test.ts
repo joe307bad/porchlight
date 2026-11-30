@@ -36,6 +36,19 @@ async function until(what: string, check: () => boolean, ms = 20_000): Promise<v
   }
 }
 
+// The town's clock (US Eastern) at the next weekday's 8:30 am, whenever the tests run: the morning rush, with people out
+// walking (nobody wanders, so at midnight there'd be nobody to meet). The worker reads SIM_CLOCK_SHIFT_MS.
+function shiftToMorningRush(now = Date.now()): number {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date(now)).map((p) => [p.type, p.value]));
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  let day = days.indexOf(parts.weekday);
+  let minutes = 8 * 60 + 30 - (Number(parts.hour) * 60 + Number(parts.minute));
+  if (minutes <= 0) { minutes += 24 * 60; day = (day + 1) % 7; }
+  while (day === 0 || day === 6) { minutes += 24 * 60; day = (day + 1) % 7; }
+  return minutes * 60_000;
+}
+process.env.SIM_CLOCK_SHIFT_MS ??= String(shiftToMorningRush());
+
 before(async () => {
   if (!worker) return;
   persistence.start();
@@ -129,7 +142,7 @@ function follow(room: { onMessage: (type: string, cb: (m: any) => void) => void 
 
 const personAt = (people: Uint8Array, i: number) => ({ x: ((people[i * 7] << 8) | people[i * 7 + 1]) / 100, z: ((people[i * 7 + 2] << 8) | people[i * 7 + 3]) / 100 });
 
-test("a townsperson following a player is seen following them by everyone in the town, and let go they stroll on from there", { skip }, async () => {
+test("a townsperson following a player is seen following them by everyone in the town, and let go they walk on from there", { skip }, async () => {
   const join = async (sub: string) => {
     const c = new Client(`${base}/mp`);
     c.auth.token = token(sub);
@@ -141,8 +154,16 @@ test("a townsperson following a player is seen following them by everyone in the
   const leader = await join('leader');
   const seen = follow(leader);
   await until('the leader to have the town', () => !!seen.people());
-  // The first wanderer, wherever they are: the leader walks up to them (a first move is taken as given).
-  const start = personAt(seen.people()!, 0);
+  // Someone out walking (every townsperson has a day of their own; the hidden sentinel is someone indoors): the
+  // leader walks up to them (a first move is taken as given).
+  const shown = (p: Uint8Array, i: number) => !(personAt(p, i).x >= 655.35 && personAt(p, i).z >= 655.35);
+  let who = -1;
+  await until('someone out walking', () => {
+    const p = seen.people()!;
+    for (let i = 0; i < p.byteLength / 7; i++) if (shown(p, i)) return (who = i) >= 0;
+    return false;
+  }, 30_000);
+  const start = personAt(seen.people()!, who);
   let seq = 0;
   const moveTo = (x: number, z: number) => leader.send('move', { seq: ++seq, t: Math.round(performance.now()), epoch: 0, x, y: 0, z, yaw: 0, anim: 1, car: 0, ride: '' });
   moveTo(start.x + 0.6, start.z);
@@ -153,12 +174,12 @@ test("a townsperson following a player is seen following them by everyone in the
   await until('the watcher to have the town', () => !!watched.people());
 
   // Stopped, then led off a tile and a half east: the watcher sees them there, and the leader's company says so.
-  const say = (x: number, mode: number) => leader.send(MSG_COMPANY, { c: `0,${mode},${x.toFixed(2)},${start.z.toFixed(2)},1.57` });
+  const say = (x: number, mode: number) => leader.send(MSG_COMPANY, { c: `${who},${mode},${x.toFixed(2)},${start.z.toFixed(2)},1.57` });
   say(start.x + 0.2, 1);
   const near = (x: number) => {
     const p = watched.people();
     if (!p) return false;
-    const at = personAt(p, 0);
+    const at = personAt(p, who);
     return Math.abs(at.x - x) < 0.05 && Math.abs(at.z - start.z) < 0.05;
   };
   await until('the watcher to see them stopped', () => near(start.x + 0.2), 5000);
@@ -168,7 +189,7 @@ test("a townsperson following a player is seen following them by everyone in the
     await new Promise((r) => setTimeout(r, 100));
   }
   await until('the watcher to see them following', () => near(start.x + 1.7), 5000);
-  assert.match(watcher.state.players.get(leader.sessionId)?.company ?? '', /^0,2,/);
+  assert.match(watcher.state.players.get(leader.sessionId)?.company ?? '', new RegExp(`^${who},2,`));
   // Held: still there a second on, the leader standing still.
   for (let k = 0; k < 10; k++) {
     say(start.x + 1.7, 2);
@@ -176,12 +197,12 @@ test("a townsperson following a player is seen following them by everyone in the
   }
   assert.ok(near(start.x + 1.7), 'held where the leader says');
 
-  // Let go: they stroll on from there (never jumping back to where they were).
+  // Let go: they walk on to where they were going, from there (never jumping back to where they were).
   leader.send(MSG_COMPANY, { c: '' });
   await until('the leader to have nobody', () => watcher.state.players.get(leader.sessionId)?.company === '');
   let far = 0;
   await until('them to stroll on', () => {
-    const at = personAt(watched.people()!, 0);
+    const at = personAt(watched.people()!, who);
     far = Math.max(far, Math.hypot(at.x - (start.x + 1.7), at.z - start.z));
     return far > 0.2;
   }, 10_000);

@@ -122,11 +122,80 @@ export interface LifeSummary {
   population?: [string, ...number[]][];
 }
 
-/** GET /mp/sim/building: who's inside, and when each goes out next. */
+/** Someone a building names (who lives or works there): click to follow them. */
+export interface Named {
+  id: number;
+  name: string;
+  kind: string;
+}
+
+/** GET /mp/sim/building: what it is (a shop's name, trade, window and sign), today's hours, who lives and works there, who's inside. */
 export interface BuildingLife {
   town: string;
   building: number;
+  /** BuildingKind (House, Shop, Supermarket, School...) and Zone. Older servers: none. */
+  kind?: string;
+  zone?: string;
+  floors?: number;
+  /** Floor area, every floor, m². */
+  area?: number;
+  homes?: number;
+  jobs?: number;
+  /** A shop's or civic building's name, what it is ("Bakery"), and what's in its window. */
+  name?: string;
+  what?: string;
+  trade?: string;
+  display?: string;
+  /** Named by an admin. */
+  named?: boolean;
+  sign?: { words: string; shape: string; edge: string; mount: string; font: string; board: string; ink: string; slogan: string };
+  /** A shop's or supermarket's hours today. */
+  hours?: { open: boolean; opens?: string; closes?: string; shut?: string };
+  residents?: Named[];
+  residentCount?: number;
+  staff?: Named[];
+  staffCount?: number;
   inside: { id: number; kind: string; next: string | null; to: string | null; purpose: string | null }[];
+}
+
+const KIND_WORDS: Record<string, string> = {
+  House: 'House',
+  Shop: 'Shop',
+  Workshop: 'Workshop',
+  Church: 'Church',
+  Hall: 'Town hall',
+  School: 'School',
+  Supermarket: 'Supermarket',
+  PetrolStation: 'Gas station',
+  FireStation: 'Fire station',
+  Clinic: 'Clinic',
+};
+
+/** A building's title: its name, else what it is and its number ("House 12"). */
+export function buildingTitle(b: Pick<BuildingLife, 'name' | 'kind' | 'building'>): string {
+  return b.name ?? `${(b.kind && KIND_WORDS[b.kind]) ?? 'Building'} ${b.building}`;
+}
+
+/** A building's facts in a line: what it is, how tall and big, homes and jobs ("Bakery · 2 floors · 180 m² · 1 home · 4 jobs"). */
+export function buildingFacts(b: BuildingLife): string {
+  const n = (k: number | undefined, one: string, many: string) => (k ? `${k} ${k === 1 ? one : many}` : null);
+  return [
+    b.what ?? (b.kind && b.name ? KIND_WORDS[b.kind] : null),
+    n(b.floors, 'floor', 'floors'),
+    b.area ? `${b.area.toLocaleString('en-US')} m²` : null,
+    n(b.homes, 'home', 'homes'),
+    n(b.jobs, 'job', 'jobs'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** Today's hours in words: "Open till 6:00 PM", "Shut · opens 9:00 AM", "Shut today (Thanksgiving)"; null: no hours. */
+export function hoursText(h: BuildingLife['hours']): string | null {
+  if (!h) return null;
+  if (h.shut) return `Shut today${h.shut !== 'Shut today' ? ` (${h.shut})` : ''}`;
+  if (h.open) return `Open till ${h.closes} · from ${h.opens}`;
+  return `Shut · open ${h.opens}–${h.closes}`;
 }
 
 export const MODES = ['walk', 'drive', 'bus'] as const;
@@ -300,6 +369,15 @@ export interface DayEntry {
   mode: string | null;
   status: 'done' | 'failed' | 'met' | 'now' | 'next' | 'later';
   note: string | null;
+  /** Where it's to: a building (Manage's number, and its name if it has one), a gate, the market. Older servers: none. */
+  place?: DayPlace;
+}
+
+export interface DayPlace {
+  building?: number;
+  name?: string;
+  gate?: number;
+  market?: boolean;
 }
 
 /** A day's entry's mark: ✓ made, ✗ couldn't be, ◆ stopped by a player, ▶ under way, → next, · later. */
@@ -316,16 +394,34 @@ export const DAY_AHEAD = 4;
  * what's under way, and what they'll do, each a line ("8:15 AM", its mark, what and how). Everything under way is
  * kept; of the rest, the latest DAY_PAST before it and the first DAY_AHEAD after (`earlier`/`later`: how many left out).
  */
-export function dayLines(day: DayView | undefined): { lines: { when: string; mark: string; text: string; note: string | null; status: DayEntry['status'] }[]; earlier: number; later: number } {
+export interface DayLine {
+  when: string;
+  mark: string;
+  text: string;
+  note: string | null;
+  status: DayEntry['status'];
+  /** The building it's to, to open (none: a gate, the market, an older server). */
+  building: number | null;
+}
+
+/** `all`: every entry (the whole day, opened out), nothing left out. */
+export function dayLines(day: DayView | undefined, all = false): { lines: DayLine[]; earlier: number; later: number } {
   if (!day) return { lines: [], earlier: 0, later: 0 };
   const past = day.entries.filter((e) => e.status === 'done' || e.status === 'failed' || e.status === 'met');
   const now = day.entries.filter((e) => e.status === 'now');
   const ahead = day.entries.filter((e) => e.status === 'next' || e.status === 'later');
-  const shown = [...past.slice(-DAY_PAST), ...now, ...ahead.slice(0, DAY_AHEAD)];
+  const shown = all ? [...past, ...now, ...ahead] : [...past.slice(-DAY_PAST), ...now, ...ahead.slice(0, DAY_AHEAD)];
   return {
-    lines: shown.map((e) => ({ when: `${e.tomorrow ? 'tmrw ' : ''}${e.time}`, mark: dayMark(e.status), text: e.mode ? `${e.what}, ${e.mode}` : e.what, note: e.note, status: e.status })),
-    earlier: Math.max(0, past.length - DAY_PAST),
-    later: Math.max(0, ahead.length - DAY_AHEAD),
+    lines: shown.map((e) => ({
+      when: `${e.tomorrow ? 'tmrw ' : ''}${e.time}`,
+      mark: dayMark(e.status),
+      text: e.mode ? `${e.what}, ${e.mode}` : e.what,
+      note: e.note,
+      status: e.status,
+      building: e.place?.building !== undefined && e.place.building >= 0 ? e.place.building : null,
+    })),
+    earlier: all ? 0 : Math.max(0, past.length - DAY_PAST),
+    later: all ? 0 : Math.max(0, ahead.length - DAY_AHEAD),
   };
 }
 
@@ -337,7 +433,7 @@ export interface FocusTarget {
 }
 
 /** What a click found that has no day to explain. */
-export type FocusAnswer = EntityFocus | { wanderer: true } | { empty: true };
+export type FocusAnswer = EntityFocus | { empty: true };
 
 export const isFocus = (a: FocusAnswer | null): a is EntityFocus => !!a && 'id' in a;
 

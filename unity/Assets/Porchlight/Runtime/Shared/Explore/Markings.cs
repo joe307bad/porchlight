@@ -264,6 +264,19 @@ namespace Porchlight.Explore
                             marks.Add(new Mark { kind = MarkKind.EdgeLine, road = ri, points = piece, width = EDGE_WIDTH });
                 }
 
+                // A left pocket down the middle of the road (the through lanes moved out for it): where along the road
+                // each is, its taper too, so the dashed centre line gives way to the pocket's own lines there.
+                bool centreBay = ed != null && Gen.DesignStage.KerbOffset(ed, r.width) > r.width / 4 + 1e-9 && !ed.divided && !ed.OneWay && Math.Max(ed.lanesFwd, ed.lanesBack) <= 1;
+                var bays = new List<(double from, double to)>();
+                if (centreBay)
+                    foreach (var pk in ed.pockets)
+                    {
+                        if (!pk.left) continue;
+                        double stop = Stop(pk.atTo, EDGE_STOP, 0.3), back = Math.Min(length - 1.5, stop + pk.length + Gen.DesignStage.TAPER);
+                        bays.Add(pk.atTo ? (length - back, length - stop) : (stop, back));
+                    }
+                bool InBay(double s) { foreach (var (f, t) in bays) if (s >= f && s <= t) return true; return false; }
+
                 // The dashed centre line (not on a divided or one-way road).
                 double d0 = Stop(false, DASH_STOP, 0.2), d1 = length - Stop(true, DASH_STOP, 0.2);
                 if (!(ed != null && (ed.divided || ed.OneWay)))
@@ -281,7 +294,7 @@ namespace Porchlight.Explore
                         double seg = Geo.Dist(samples[k - 1], samples[k]);
                         double mid = travelled + seg / 2;
                         travelled += seg;
-                        if (mid < d0 || mid > d1 || mid % 0.9 > 0.45)
+                        if (mid < d0 || mid > d1 || mid % 0.9 > 0.45 || InBay(mid))
                         {
                             Flush();
                             continue;
@@ -315,12 +328,21 @@ namespace Porchlight.Explore
                 {
                     // Along its road from the stop line back: its side of the road (the way into its junction), its lane's edge.
                     double stop = pk.atTo ? c1 : c0, back = Math.Min(length - 1.5, stop + pk.length);
+                    // A slip road's pocket stops where the slip leaves the road, well short of the junction.
+                    if (pk.slip && SlipFrom(design, r, ri, pk.atTo) is { } slip) stop = Math.Max(stop, Math.Min(back - 0.5, slip.leave));
                     if (back - stop < 0.5) continue;
                     var span = pk.atTo ? Geo.SubPolyline(r.points, length - back, length - stop) : Geo.SubPolyline(r.points, stop, back);
                     // A lane +1 (from→to) runs on the side OffsetPolyline calls positive (RoadNet.LanePoint's frame).
                     int side = pk.atTo ? 1 : -1;
                     double edge = pk.left ? 0.12 : r.width / 2 - 0.05;
                     double inner = pk.left ? 0.12 + 0.55 : r.width / 2 - 0.6;
+                    if (pk.left && centreBay)
+                    {
+                        // Down the middle: a line each side of it, between it and the through lanes either way.
+                        edge = -(r.width / 2 - LANE);
+                        inner = r.width / 2 - LANE;
+                        marks.Add(new Mark { kind = MarkKind.PocketLine, road = ri, points = Layout.OffsetPolyline(span, side * edge), width = POCKET_WIDTH });
+                    }
                     marks.Add(new Mark { kind = MarkKind.PocketLine, road = ri, points = Layout.OffsetPolyline(span, side * inner), width = POCKET_WIDTH });
                     // Its arrow, a little back from the stop line: a shaft, and its head bent the way it turns.
                     if (back - stop < 1.3) continue;
@@ -343,6 +365,15 @@ namespace Porchlight.Explore
                     marks.Add(new Mark { kind = MarkKind.Arrow, road = ri, points = new List<Vec2> { tip, head }, width = ARROW_WIDTH });
                 }
             }
+        }
+
+        /// <summary>The slip road leaving road `ri` at its end (`atTo`) or start, or null.</summary>
+        static Slip SlipFrom(RoadDesign design, RoadStroke r, int ri, bool atTo)
+        {
+            var nd = design?.Node(atTo ? r.to : r.from);
+            if (nd == null) return null;
+            foreach (var s in nd.slips) if (s.fromEdge == ri) return s;
+            return null;
         }
 
         /// <summary>The other roads whose carriageways come near this one's lines (their boxes, grown, overlap).</summary>

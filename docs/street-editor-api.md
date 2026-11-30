@@ -17,7 +17,10 @@ What an editor decided, as `Model/Skeleton.cs` reads and writes it:
   "streets": [ { "pts": [[x,y], …], "kind": "street", "cls": "local" } ],  // pinned streets
   "removed": [ [[x,y],[x,y]] ],              // generated roads deleted, by their two ends
   "roads": [ { "a": [x,y], "b": [x,y], "cls": "collector", "lanes": 2, "divided": true, "oneWay": false, "locked": true } ],
-  "junctions": [ { "at": [x,y], "control": "auto|free|stop|allway|signal|roundabout" } ],
+  "junctions": [ { "at": [x,y], "control": "auto|free|stop|allway|signal|roundabout",
+                   "slips": [0, 90] } ],                       // slip roads asked for: the heading (degrees) of the road each leaves
+  "buildings": [ { "at": [x,y], "removed": false, "kind": "house|shop|workshop", "trade": "Books",
+                   "name": "Joe's Place", "favorite": true } ],  // §14: matched within 1.5 tiles of a building's middle
   "regions": [ { "blocks": [ [[x,y], …], … ], "salt": 123456,             // areas regenerated, in order
                  "want": { "roundabout": false, "park": false, "school": false, "shops": false, "houses": false } } ],
   "parks": [[x,y]]                           // the town's extra parks' middles, kept green (set by the worker with the first region)
@@ -25,9 +28,10 @@ What an editor decided, as `Model/Skeleton.cs` reads and writes it:
 ```
 
 `center` is the **downtown**: moving it gathers the core, the zones, the shops and the tall buildings
-round it, but the town's circle, gates and main roads stay. `mains`, `streets`, `removed`, `roads` and
-`junctions` are read for older drafts and revisions, but the edit screen no longer makes them, and it may
-leave out any of the lists.
+round it, but the town's circle, gates and main roads stay. `mains`, `removed` and `roads` are read for
+older drafts and revisions, but the edit screen no longer makes them, and it may leave out any of the lists.
+`streets` (a road drawn between two junctions), `junctions` and `buildings` are made by its tools
+(street-editor.md §14).
 
 What the edit screen does (street-editor.md §13):
 
@@ -97,9 +101,14 @@ to a second worker of its own, so a day never holds up a `plan`.
   } ],
   "junctions": [ { "node": 3, "at": [x,y], "form": "plain|roundabout", "radius": 0,
                    "control": "free|stop|allway|signal|yield|auto", "protectedLeft": false,
-                   "slips": [ [[x,y], …] ], "entering": 1200 } ],
+                   "slips": [ [[x,y], …] ], "entering": 1200,
+                   "legs": [ { "road": 7, "heading": -90.0, "name": "Elm Street" } ],      // its roads out, by heading (degrees, y south)
+                   "asked": { "control": "roundabout", "slips": [0] } | null } ],        // the skeleton's word on it
   "blocks": [ { "id": 0, "poly": [[x,y], …], "transect": 4, "era": "core|garden|postwar", "park": false } ],
-  "buildings": [ { "id": 0, "kind": "house|shop|workshop|church|hall|school|supermarket|petrol|fire|clinic", "poly": [[x,y], …], "floors": 2 } ],
+  "buildings": [ { "id": 0, "kind": "house|shop|workshop|church|hall|school|supermarket|petrol|fire|clinic", "poly": [[x,y], …], "floors": 2,
+                   "at": [x,y], "everyday": true,                                   // its middle; may an editor change it
+                   "name": "Maple Books", "trade": "Books", "what": "Bookshop",    // a business's (Explore/Storefronts.cs)
+                   "named": false, "favorite": false } ],                          // an editor's name; an editor's favourite
   "notes": [ { "at": [x,y], "text": "Elm Street is still over capacity (1.2)" } ],
   "stats": { "houses": 1789, "people": 4473, "shops": 120, "buildings": 2171, "roads": 502, "junctions": 307,
              "roundabouts": 2, "pockets": 14, "signals": 7, "ms": { "roads": 40, "streets": 120 } }
@@ -119,15 +128,20 @@ signal counts are 0.
 roadsAdded, roadsRemoved, roundabouts: [before, after], signals: [before, after] }`.
 
 **`day`**: `{ trips, meanCarMin, p90CarMin, meanWalkMin, failed, gaveUp,
-worst: [{ at, delayS, control }], pockets: [{ at, storage, worstQueue }] }`. `worst`: the ten junctions
+worst: [{ at, delayS, control }], pockets: [{ at, storage, worstQueue }] }`. While it runs, the worker
+writes progress lines with the request's id and no `ok`: `{ id, progress: { stage, done } }` (`done`
+0..1): "Growing the town", "Laying out its streets and lots", "Moving everyone in", "Living the day:
+7:30 AM" each simulated half hour, then "Counting the trips and the hold-ups". A day already run (the
+same key and skeleton) is answered at once, with none. `worst`: the ten junctions
 with the most car delay in all, `delayS` their mean wait. `p90CarMin` is from each drive's time, watched
 minute by minute. `pockets` is `[]` until the road network's lanes say which are pockets.
 
 ## The server
 
-Signed-in, by the session cookie, as the rest of `/mp`. An **editor** of a town is its owner
-(`towns.createdBy`), or, for the towns that come with the game, an account in `EDITORS` (account
-ids, comma-separated; `*` for any signed-in account, which `dev.sh` sets).
+Signed-in, by the session cookie, as the rest of `/mp`. Only **admins** edit streets
+(`server/src/admins.ts`: the addresses in `ADMIN_EMAILS`; `infra/README.md#admins`), any town they
+can enter. Every `/mp/edit/` route answers 403 to anyone else; `/mp/towns/skeleton` is anyone's (the
+game grows edited towns with it). `EDITORS` is gone.
 
 | Call | Body or query | Answer |
 | --- | --- | --- |
@@ -138,6 +152,7 @@ ids, comma-separated; `*` for any signed-in account, which `dev.sh` sets).
 | `DELETE /mp/edit/draft` | `?town=<key>` | `{}` |
 | `POST /mp/edit/plan` | `{ town, skeleton, seq }` | the worker's `plan` answer (base: the current revision), plus `seq`; `{ ok: false, error: "superseded", seq }` if a newer plan from the same editor for the same town came while it waited |
 | `POST /mp/edit/day` | `{ town, skeleton }` | `{ draft: day, live: day }` |
+| `GET /mp/edit/day/progress` | `?town=<key>` | `{ running: false }`, or while this editor's day runs `{ running: true, seconds, draft, live }`, each run's latest `{ stage, done }` (null: waiting its turn) |
 | `POST /mp/edit/commit` | `{ town, skeleton, message }` | `{ key, rev, rehoused, players }` (households moved; characters playing there now); 409 `{ problems }` if it has errors, 409 `{ error }` if a commit's under way or the town changed since; 400 if the worker can't grow it |
 | `GET /mp/edit/history` | `?town=<key>` | `[{ rev, message, by, at }]` |
 
@@ -165,6 +180,12 @@ TOWNS (`[{ id, key, skeleton }]`), and drops the old.
 it: with the file's key unchanged it stays as it is; if the file's key changed, the new key takes the
 edit's `rev` and skeleton (and its households are rehoused into the file's houses, as for any regenerated
 starter town).
+
+Then, in the background, every edited town's houses are asked of the worker again (`settleEditedTowns`,
+edit.ts): a revision keeps the houses the worker found when it was committed, but the game grows the town
+with the generator it was built with, so once the generator changes the two can differ and a house the
+game offers is turned down ("There's no house there."). Where the worker's list now differs, the revision
+takes it, and households whose house is gone move as a commit moves them (each told by a notice).
 
 **The game:** before growing a town whose key has `rev` above 0 it fetches `/mp/towns/skeleton`
 and puts it in `Skeletons`. On `town-rebuilding` it shows a banner; on close code 4103 it grows the

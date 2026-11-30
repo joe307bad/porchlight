@@ -92,7 +92,7 @@ static class KerbCheck
                 foreach (var q in p.points)
                 {
                     walk++;
-                    if (kerbs.Ground(q.x, q.y) != 0) walkLow++;
+                    if (kerbs.Ground(q.x, q.y) != 0) { walkLow++; if (Environment.GetEnvironmentVariable("WALK_DEBUG") != null) Console.WriteLine($"  low walk ({q.x:0.00},{q.y:0.00}) road {p.road} side {p.side} n {p.points.Count} edge {kerbs.Edge(q.x, q.y):0.000}"); }
                 }
             // (A sidewalk's ends reach a little way round a corner, over the cross street's kerb: a few points.)
             Expect(walkLow <= walk / 50, $"{name}: the sidewalks' walking lines up at sidewalk height ({walkLow} of {walk} points not)");

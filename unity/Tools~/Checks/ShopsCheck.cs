@@ -74,7 +74,8 @@ static class ShopsCheck
 
         if (z.residents > 0 && m.ParkBlockSet().Count > 0 && strict && perThousand < LandStage.PARK_ACRES * 0.6)
             yield return $"{name}: {perThousand:0.0} acres of park a 1,000 residents, under {LandStage.PARK_ACRES * 0.6:0.0}";
-        if (strict && stores > 0 && (perStore < 500 || perStore > 2000)) yield return $"{name}: {perStore:0} households a corner store, not about 1,000";
+        // (A town of CORNER_TOWN households or more has one whatever its size: a small town's one serves fewer.)
+        if (strict && stores > 0 && ((stores > 1 && perStore < 500) || perStore > 2000)) yield return $"{name}: {perStore:0} households a corner store, not about 1,000";
         if (z.homes >= Retail.CORNER_TOWN * 2 && stores == 0) yield return $"{name}: {z.homes} households and no corner store";
         if (z.homes >= Retail.SUPERMARKET_TOWN * 2 && sv.supermarkets.Count == 0) yield return $"{name}: {z.homes} households and no supermarket";
         if (z.homes >= Retail.CORNER_TOWN * 2 && sv.fireStation < 0) yield return $"{name}: {z.homes} households and no fire station";

@@ -27,7 +27,8 @@ import { CITY_ROOM } from './protocol.ts';
 import { SimPool, type SimCommand } from '../sim/pool.ts';
 import { SimLink, setSim } from '../sim/link.ts';
 import { openRooms } from './CityRoom.ts';
-import { createEditRoutes, editorsFrom } from './edit.ts';
+import { createEditRoutes, settleEditedTowns } from './edit.ts';
+import { adminEmailsFrom } from '../admins.ts';
 import { DraftWorker, type DraftClient } from '../sim/draft.ts';
 
 export interface GameServerOptions {
@@ -46,8 +47,8 @@ export interface GameServerOptions {
   simWorkers?: number;
   /** The street editor's draft worker (../sim/draft.ts): by default `sim`'s command with --draft; null: none. */
   draft?: DraftClient | null;
-  /** Who may edit the towns that come with the game (default: EDITORS). */
-  editors?: string;
+  /** The admins' addresses (../admins.ts; default: ADMIN_EMAILS). Only admins may edit streets. */
+  admins?: Set<string>;
   /** Seconds between a commit's warning and everyone being moved to the new key (default 10). */
   rebuildSeconds?: number;
 }
@@ -62,7 +63,7 @@ export interface GameServer {
 
 export async function startGameServer(opts: GameServerOptions): Promise<GameServer> {
   const store = new MissionStore(opts.missionsDir ?? DEFAULT_MISSIONS_DIR);
-  const deps: GameDeps = { persistence: opts.persistence, sessionSecret: opts.sessionSecret, appUrl: opts.appUrl, isOnline, presence, playingIn, whereIs, tell, countyChanged, missions: store };
+  const deps: GameDeps = { admins: opts.admins ?? adminEmailsFrom(process.env.ADMIN_EMAILS), persistence: opts.persistence, sessionSecret: opts.sessionSecret, appUrl: opts.appUrl, isOnline, presence, playingIn, whereIs, tell, countyChanged, missions: store };
   configureCityRoom(deps);
   const characters = createCharacterRoutes(deps);
   const missions = createMissionRoutes(store, async (req, id) => {
@@ -81,7 +82,7 @@ export async function startGameServer(opts: GameServerOptions): Promise<GameServ
   const draft = opts.draft !== undefined ? opts.draft : opts.sim ? new DraftWorker(opts.sim) : null;
   // Days get a worker of their own: a day of Porchlight is over a minute's work, and plans mustn't wait behind it.
   const days = opts.draft !== undefined ? opts.draft : opts.sim ? new DraftWorker(opts.sim, 'days') : null;
-  const edit = createEditRoutes(deps, { draft, days, editors: editorsFrom(opts.editors ?? process.env.EDITORS), rebuildSeconds: opts.rebuildSeconds });
+  const edit = createEditRoutes(deps, { draft, days, rebuildSeconds: opts.rebuildSeconds });
 
   const httpServer = createServer();
   const server = new Server({
@@ -123,5 +124,6 @@ export async function startGameServer(opts: GameServerOptions): Promise<GameServ
     if (req.url?.startsWith('/mp/matchmake/')) req.url = req.url.slice('/mp'.length);
   });
   simLink?.start();
+  if (draft) void settleEditedTowns(opts.persistence, draft).catch((err: Error) => console.error('edit: houses not checked:', err.message));
   return { server, httpServer, port: (httpServer.address() as AddressInfo).port, traffic, sim: simLink };
 }

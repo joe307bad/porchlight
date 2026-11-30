@@ -10,16 +10,17 @@
 # the sign-in card and in the sidebar's Settings); the released app always plays
 # on the live server. For that one, desktop/prod-mac.sh.
 #
-#   desktop/dev-mac.sh                       pull, build, open at http://jbhs:5173
+#   desktop/dev-mac.sh                       pull, build, open at $PORCHLIGHT_SERVER
 #   desktop/dev-mac.sh --server http://other:5173
 #   desktop/dev-mac.sh --server live         the live server again
 #   desktop/dev-mac.sh --no-pull             as the checkout is (your own changes)
 #   desktop/dev-mac.sh --build               build even if this commit was built last time
 #   desktop/dev-mac.sh --open                no pull, no build: open the last build
 #
-# The server: ./dev.sh --host jbhs --no-game on the machine called jbhs (on the
-# tailnet), which serves the game server, sign-in (dev / dev) and Manage all at
-# http://jbhs:5173. The app keeps the server it's given (it's also in its
+# The server: ./dev.sh --host devbox --no-game on your dev machine (say devbox, on
+# the tailnet), which serves the game server, sign-in (dev / dev) and Manage all at
+# http://devbox:5173. Put that in PORCHLIGHT_SERVER (your shell's profile) and it's
+# the default; else give --server each time. The app keeps the server it's given (it's also in its
 # Settings, from the sign-in card or the sidebar) and a separate sign-in for each.
 #
 # Needs: Unity (the version in unity/ProjectSettings/ProjectVersion.txt, with
@@ -27,20 +28,24 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SERVER="${PORCHLIGHT_SERVER:-http://jbhs:5173}"
+SERVER="${PORCHLIGHT_SERVER:-}"
 PULL=1
 BUILD=auto
 while [ $# -gt 0 ]; do
   case "$1" in
-    --server) SERVER="${2:?--server needs an address, e.g. http://jbhs:5173, or live}"; shift ;;
+    --server) SERVER="${2:?--server needs an address, e.g. http://devbox:5173, or live}"; shift ;;
     --no-pull) PULL=0 ;;
     --build) BUILD=yes ;;
     --open) PULL=0; BUILD=no ;;
-    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (see desktop/dev-mac.sh --help)" >&2; exit 2 ;;
   esac
   shift
 done
+if [ -z "$SERVER" ]; then
+  echo "which server? give --server http://<your dev machine>:5173 (or live), or set PORCHLIGHT_SERVER" >&2
+  exit 2
+fi
 [ "$SERVER" = live ] && SERVER=default
 
 VERSION="$(sed -n 's/^m_EditorVersion: //p' "$ROOT/unity/ProjectSettings/ProjectVersion.txt")"

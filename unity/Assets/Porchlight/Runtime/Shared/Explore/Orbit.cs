@@ -100,6 +100,28 @@ namespace Porchlight.Explore
 
         public static double EaseBy(double rate, double dt) => 1 - Math.Exp(-rate * dt);
 
+        /// <summary>On foot at this speed (tiles a second) or more you're running: the close camera keeps behind you.</summary>
+        public const double RUN_FOLLOW_FROM = 2.0;
+        /// <summary>Running, it comes round behind you this fast (per second); walking, at `FOOT_FOLLOW`, and only as you walk away from it.</summary>
+        public const double RUN_FOLLOW = 1.6, FOOT_FOLLOW = 2;
+        /// <summary>Running at the camera (further round than this from straight away from it) it stays put, so you can run back at it.</summary>
+        static readonly double RUN_TOWARDS = Math.Cos(Math.PI * 2 / 3);
+
+        /// <summary>
+        /// How fast (per second) the close camera eases round behind someone on foot, `off` the turn from the camera to
+        /// behind them (ShortestTurn(cameraYaw, ChaseYaw(heading))). Running, it keeps behind you whichever way you go
+        /// but straight back at it, so the side arrows turn you (the push is the camera's frame, which comes round with
+        /// you): no Q / E needed. Walking, only as you walk away from it, so a slow sideways push strafes. Auto-walking,
+        /// wherever the walk goes.
+        /// </summary>
+        public static double FootFollow(double off, double speed, bool auto)
+        {
+            if (auto) return FOOT_FOLLOW * Math.Min(1, speed);
+            double c = Math.Cos(off);
+            if (speed >= RUN_FOLLOW_FROM) return c < RUN_TOWARDS ? 0 : RUN_FOLLOW;
+            return FOOT_FOLLOW * Math.Max(0, c) * Math.Min(1, speed);
+        }
+
         static double Mod(double a, double n) => ((a % n) + n) % n;
     }
 

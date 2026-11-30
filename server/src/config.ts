@@ -20,7 +20,11 @@ export interface Config {
   secureCookies: boolean;
   /** The game database (src/multiplayer). Unset: multiplayer still runs, but nothing is saved. */
   databaseUrl: string | null;
+  /** ADMIN_EMAILS: the addresses that are admins (src/admins.ts), lower-cased; empty: nobody is. */
+  adminEmails: Set<string>;
 }
+
+import { adminEmailsFrom } from './admins.ts';
 
 const trim = (url: string) => url.replace(/\/+$/, '');
 
@@ -46,5 +50,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     redirectUri: `${appUrl}/auth/callback`,
     secureCookies: appUrl.startsWith('https://'),
     databaseUrl: env.DATABASE_URL || null,
+    adminEmails: adminEmailsFrom(env.ADMIN_EMAILS),
   };
 }

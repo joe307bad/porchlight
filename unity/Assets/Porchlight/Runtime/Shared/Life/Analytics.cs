@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using Porchlight.Core;
+using Porchlight.Model;
 
 namespace Porchlight.Life
 {
@@ -305,6 +306,88 @@ namespace Porchlight.Life
         }
 
         double Mean(int mode) => stats.finishedBy[mode] == 0 ? 0 : Math.Round(stats.durationBy[mode] / (double)stats.finishedBy[mode] / 1000, 1);
+
+        /// <summary>The most people a building's lists name (its staff, its residents).</summary>
+        const int MOST_LISTED = 60;
+
+        /// <summary>
+        /// All about a building, for Manage's building view: what it is (a shop's name, trade and window), its size,
+        /// today's hours (a shop or supermarket), who lives there and who works (or goes to school) there, a name
+        /// each, and who's in now. An admin's name and trade for it win (Override). Null if no such building.
+        /// </summary>
+        public Dictionary<string, object> AboutBuilding(int buildingId)
+        {
+            var (named, trade) = Override(buildingId);
+            Explore.ZonedBuilding zb = null;
+            foreach (var b in zoning.buildings) if (b.buildingId == buildingId) { zb = b; break; }
+            if (zb == null) return null;
+            var o = new Dictionary<string, object>
+            {
+                ["kind"] = zb.kind.ToString(),
+                ["zone"] = zb.zone.ToString(),
+                ["floors"] = zb.floors,
+                ["area"] = zb.area,
+                ["homes"] = zb.homes,
+                ["jobs"] = zb.jobs,
+            };
+            var f = Explore.Storefronts.Of(seed, buildingId, 0, zb.kind, named, trade);
+            if (f != null)
+            {
+                o["name"] = f.name;
+                o["what"] = f.what;
+                o["trade"] = f.trade.ToString();
+                o["display"] = f.display.ToString();
+                o["named"] = f.named;
+                o["sign"] = new Dictionary<string, object>
+                {
+                    ["words"] = f.sign,
+                    ["shape"] = f.style.shape.ToString(),
+                    ["edge"] = f.style.edge.ToString(),
+                    ["mount"] = f.style.mount.ToString(),
+                    ["font"] = Explore.Storefronts.FONTS[f.style.font].Replace("Signs/", "").Replace("-Regular", ""),
+                    ["board"] = $"#{f.style.board:x6}",
+                    ["ink"] = $"#{f.style.ink:x6}",
+                    ["slogan"] = f.slogan,
+                };
+            }
+            // Today's hours: a shop and a supermarket keep the town's shop hours (shut on some holidays).
+            if (zb.kind == BuildingKind.Shop || zb.kind == BuildingKind.Supermarket)
+            {
+                var td = Day(TownClock.DayOf(Now));
+                long t = TownClock.TimeOfDay(Now);
+                o["hours"] = td.shopsOpen
+                    ? new Dictionary<string, object>
+                    {
+                        ["opens"] = TownClock.Clock12(td.shopsOpenAt / 1000, false),
+                        ["closes"] = TownClock.Clock12(td.shopsCloseAt / 1000, false),
+                        ["open"] = t >= td.shopsOpenAt && t < td.shopsCloseAt,
+                    }
+                    : new Dictionary<string, object> { ["open"] = false, ["shut"] = td.holiday ?? "Shut today" };
+            }
+            var residents = new List<Dictionary<string, object>>();
+            var staff = new List<Dictionary<string, object>>();
+            int residentCount = 0, staffCount = 0;
+            Dictionary<string, object> Who(Person p) => new Dictionary<string, object> { ["id"] = p.id, ["name"] = NameOf(p.id), ["kind"] = p.kind.ToString() };
+            foreach (var p in people)
+            {
+                if (!p.home.border && p.home.id == buildingId)
+                {
+                    residentCount++;
+                    if (residents.Count < MOST_LISTED) residents.Add(Who(p));
+                }
+                else if (!p.work.border && p.work.id == buildingId && p.kind != PersonKind.AtHome && p.kind != PersonKind.Through)
+                {
+                    staffCount++;
+                    if (staff.Count < MOST_LISTED) staff.Add(Who(p));
+                }
+            }
+            o["residents"] = residents;
+            o["residentCount"] = residentCount;
+            o["staff"] = staff;
+            o["staffCount"] = staffCount;
+            o["inside"] = Inside(buildingId);
+            return o;
+        }
 
         /// <summary>Who's in a building, and when each next goes out (for Manage's hover).</summary>
         public List<Dictionary<string, object>> Inside(int building)

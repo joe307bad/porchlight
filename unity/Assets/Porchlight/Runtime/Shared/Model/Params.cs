@@ -29,18 +29,18 @@ namespace Porchlight.Model
         public double townRadius = 0.36;
         public double maxRoadSlope = 0.04;
         public double bridgeCost = 12;
-        public double mainRoadWidth = 2;
+        public double mainRoadWidth = 2.5;
         // streets
         public double roadDensity = 0.85;
         /// <summary>The shortest block: the fewest tiles of land a street leaves between itself and a road alongside it.</summary>
         public double streetSegment = 5;
         /// <summary>A block's depth: side streets this far apart, centre to centre (tiles).</summary>
-        public double streetSpacing = 9;
+        public double streetSpacing = 10;
         /// <summary>A block's length, in side street spacings.</summary>
         public double blockLength = 2;
         /// <summary>How far streets wander from a regular grid: their places in the plan, and the way blocks run.</summary>
         public double irregularity = 0.3;
-        public double streetWidth = 1;
+        public double streetWidth = 1.5;
         /// <summary>How often a dead end that could be joined up is kept as a cul-de-sac instead.</summary>
         public double culDeSacs = 0.5;
         /// <summary>How far a dead end looks for a road to join (ahead, or round the corner), in shortest blocks.</summary>
@@ -187,7 +187,7 @@ namespace Porchlight.Model
             foreach (var s in ParamSpec.All) d[s.key] = p[s.key];
             var o = Normalize(d);
             o.rev = p.rev;
-            o.skeleton = p.skeleton;
+            o.skeleton = p.skeleton?.KeptInside((int)o.width, (int)o.height);
             return o;
         }
     }

@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { briefOn, buildingLife, county, focusOn, signalsOf, inDesktopApp, me, signInUrl, townLife, type CountyMap, type Me } from './api.ts';
-import { isFocus, type BuildingLife, type CongestedStreet, type EntityFocus, type FocusAnswer, type FocusTarget, type TownLife } from './life.ts';
+import { buildingTitle, isFocus, type BuildingLife, type CongestedStreet, type EntityFocus, type FocusAnswer, type FocusTarget, type TownLife } from './life.ts';
 import { Feed, type FeedStatus } from './feed.ts';
 import { Panel } from './Panel.tsx';
 import { COUNTY, Memory, backTo, intoTown, onTo, onToBuilding, type Crumb } from './crumbs.ts';
@@ -14,6 +14,7 @@ import { backToApp, backToGame, embedded } from './embed.ts';
 import { DEFAULT_LAYERS, MapRenderer, type Hover, type Layers } from './render.ts';
 import { World } from './world.ts';
 import { EditScreen } from './edit/EditScreen.tsx';
+import { AdminContext } from './admin.tsx';
 import { isMock, openEditor } from './edit/api.ts';
 
 type Phase = { state: 'loading' } | { state: 'signedOut' } | { state: 'error'; why: string } | { state: 'ready'; who: Me; map: CountyMap };
@@ -28,8 +29,7 @@ const SIGNALS_MS = 1_000;
 const FOCUS_MS = 1_000;
 
 /** What to say when a click finds nobody with a day to explain. */
-function nobody(a: FocusAnswer | null): string {
-  if (a && 'wanderer' in a) return 'A wanderer: they stroll the pavements with no day of their own, so there are no decisions to show.';
+function nobody(_a: FocusAnswer | null): string {
   return "Nobody's there now (or the server isn't running that town).";
 }
 
@@ -110,8 +110,22 @@ function Signed({ route }: { route: string | null }) {
         </button>
       </Card>
     );
-  if (route) return <EditScreen townKey={route} onBack={() => openEditor(null)} />;
-  return <Live who={phase.who} map={phase.map} onSignedOut={signedOut} />;
+  const admin = !!phase.who?.admin;
+  // The street editor is admin-only (the server refuses it to anyone else too).
+  if (route && !admin)
+    return (
+      <Card title="Edit streets">
+        <p>Only admins can edit streets.</p>
+        <button className="btn" onClick={() => openEditor(null)}>
+          Back to the map
+        </button>
+      </Card>
+    );
+  return (
+    <AdminContext.Provider value={admin}>
+      {route ? <EditScreen townKey={route} onBack={() => openEditor(null)} /> : <Live who={phase.who} map={phase.map} onSignedOut={signedOut} />}
+    </AdminContext.Provider>
+  );
 }
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
@@ -164,13 +178,15 @@ function Live({ who, map, onSignedOut }: { who: Me; map: CountyMap; onSignedOut:
   const [focus, setFocus] = useState<EntityFocus | null>(null);
   /** People's names heard from their focus ("town|id"), for their crumbs. */
   const names = useRef(new Map<string, string>());
+  /** Each building's name (or "House 12"), as heard: its crumb says it. */
+  const buildingNames = useRef(new Map<string, string>());
   const [focusNote, setFocusNote] = useState<string | null>(null);
   const [followingFocus, setFollowingFocus] = useState(false);
   /** Where the sidebar is (crumbs.ts), and what each crumb was left showing. */
   const [crumbs, setCrumbs] = useState<Crumb[]>([COUNTY]);
   const memory = useMemo(() => new Memory(), []);
   /** The map's clicks, as the latest render has them (the renderer's set up once). */
-  const clicks = useRef<{ entity: (e: { key: string; kind: 'car' | 'person'; slot: number }) => void; building: (b: { key: string; i: number } | null) => void }>({
+  const clicks = useRef<{ entity: (e: { key: string; kind: 'car' | 'person'; slot: number }) => void; building: (b: { key: string; i: number } | null, from?: 'entity' | Crumb[]) => void }>({
     entity: () => {},
     building: () => {},
   });
@@ -184,6 +200,11 @@ function Live({ who, map, onSignedOut }: { who: Me; map: CountyMap; onSignedOut:
       r.select(sid);
     };
     r.onFollowEnd = () => setFollowing(null);
+    // Following a player into another town: the same player, another session there.
+    r.onFollowMoved = (sid) => {
+      setFollowing(sid);
+      setSelected(sid);
+    };
     r.onFocusFollowEnd = () => setFollowingFocus(false);
     r.onEntity = (e) => clicks.current.entity(e);
     // Hovering a car or townsperson: the map's own line straight away, then the simulation's (who, what they're
@@ -284,6 +305,7 @@ function Live({ who, map, onSignedOut }: { who: Me; map: CountyMap; onSignedOut:
         // Each person's name, as heard: their crumb says it.
         if (a.kind === 'person' && a.name) names.current.set(`${a.town}|${a.id}`, a.name);
         if (a.kind === 'car' && a.ownerName && a.owner !== undefined && a.owner >= 0) names.current.set(`${a.town}|${a.owner}`, a.ownerName);
+        for (const e of a.day?.entries ?? []) if (e.place?.name && e.place.building !== undefined) buildingNames.current.set(`${a.town}|${e.place.building}`, e.place.name);
         setFocus(a);
         setFocusNote(null);
       } else setFocusNote("Lost track of them: the server isn't running that town now.");
@@ -356,16 +378,18 @@ function Live({ who, map, onSignedOut }: { who: Me; map: CountyMap; onSignedOut:
       focusTo({ town: e.key, kind: a.kind, id: a.id }, true);
     });
   };
-  // A building clicked on the map: the county › its town › who's inside.
-  clicks.current.building = (b) => {
+  // A building clicked on the map (the county › its town › it), in someone's day (a crumb on from them), or a crumb gone back to.
+  clicks.current.building = (b, from) => {
     if (!b) return;
     closeFocus();
-    setCrumbs(onToBuilding(b.key, b.i));
+    // From someone's day: a crumb on from them; back along the crumbs: those crumbs, as they were; the map: afresh.
+    setCrumbs((c) => (Array.isArray(from) ? from : onToBuilding(b.key, b.i, from ? c : undefined)));
     setBuilding(null);
     void buildingLife(b.key, b.i)
       .catch(() => null)
       .then((got) => {
         setBuilding(got);
+        if (got) buildingNames.current.set(`${b.key}|${b.i}`, buildingTitle(got));
         if (!got) setFocusNote("Can't tell who's in it: the server's simulation isn't running that town.");
       });
   };
@@ -401,7 +425,7 @@ function Live({ who, map, onSignedOut }: { who: Me; map: CountyMap; onSignedOut:
       if (top.at === 'entity') return focusTo(top.target);
       closeFocus();
       if (top.at === 'building') {
-        clicks.current.building({ key: top.town, i: top.building });
+        clicks.current.building({ key: top.town, i: top.building }, stack);
         return;
       }
       setBuilding(null);
@@ -472,6 +496,8 @@ function Live({ who, map, onSignedOut }: { who: Me; map: CountyMap; onSignedOut:
       </div>
       <Panel
         personName={(town, id) => names.current.get(`${town}|${id}`)}
+        buildingName={(town, i) => buildingNames.current.get(`${town}|${i}`)}
+        onBuilding={(town, i) => clicks.current.building({ key: town, i }, 'entity')}
         who={who}
         map={map}
         status={status}

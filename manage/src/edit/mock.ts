@@ -7,7 +7,7 @@
 // real answers come from `porchlight-sim --draft`.
 
 import { clampDowntown, closestOn, dist, inPoly, middle, normalize, polyLength, sameEnds } from './skeleton.ts';
-import type { BuildingKind, Changes, CommitAnswer, Day, Draft, EditableTown, PlanAnswer, Problem, Pt, RegionResult, Skeleton, Town, TownBuilding, TownJunction, TownRoad, Want } from './types.ts';
+import type { BuildingKind, Changes, CommitAnswer, Day, DayProgress, Draft, EditableTown, PlanAnswer, Problem, Pt, RegionResult, Skeleton, Town, TownBuilding, TownJunction, TownRoad, Want } from './types.ts';
 
 const W = 160, H = 160;
 const NAMES = ['High Street', 'Elm Street', 'Oak Lane', 'Mill Road', 'Church Street', 'Station Road', 'Park Avenue', 'Brook Lane', 'Maple Road', 'Hill Street', 'Bridge Street', 'Cedar Close', 'Ash Grove', 'Willow Way', 'Kings Road', 'Queens Walk'];
@@ -321,6 +321,7 @@ function grow(skel: Skeleton): { town: Town; regions: RegionResult[] } {
     if (best) roundabouts.add(best.id);
     else results[index] = { index, ok: false, text: 'No room for a roundabout there' };
   });
+  const refusals: { at: Pt; text: string }[] = [];
   const junctions: TownJunction[] = nodes
     .filter((n) => n.legs >= 3)
     .map((n) => {
@@ -329,11 +330,28 @@ function grow(skel: Skeleton): { town: Town; regions: RegionResult[] } {
       const o = (s.junctions ?? []).find((j) => dist(j.at, n.at) <= 1.5);
       let control: TownJunction['control'] = mainsHere >= 3 ? 'signal' : mainsHere > 0 ? 'stop' : n.legs >= 4 ? 'allway' : 'stop';
       let form: TownJunction['form'] = 'plain';
-      if (roundabouts.has(n.id) || o?.control === 'roundabout' || (!o && n.legs >= 5)) {
+      // Asked for where the main roads cross, a roundabout won't fit (in the toy: the real worker says why it doesn't).
+      const refused = o?.control === 'roundabout' && mainsHere >= 3 && !roundabouts.has(n.id);
+      if (refused) refusals.push({ at: n.at, text: 'No room for a roundabout: a building other than a house stands in its way' });
+      if (roundabouts.has(n.id) || (o?.control === 'roundabout' && !refused) || (!o && n.legs >= 5)) {
         form = 'roundabout';
         control = 'yield';
-      } else if (o && o.control !== 'auto') control = o.control;
-      return { node: n.id, at: n.at, form, radius: form === 'roundabout' ? 3 : 0, control, protectedLeft: control === 'signal' && mainsHere >= 4, slips: [], entering: here.reduce((a, r) => a + (r.design?.flow[0] ?? 0), 0) };
+      } else if (o && o.control !== 'auto' && o.control !== 'roundabout') control = o.control;
+      // Its roads out by heading, and a slip road drawn round each corner asked for (the real worker lays them where they fit).
+      const legs = here.map((r) => {
+        const pts = r.from === n.id ? r.pts : [...r.pts].reverse();
+        const ahead = pts[Math.min(1, pts.length - 1)];
+        return { road: r.id, heading: Math.round((Math.atan2(ahead[1] - pts[0][1], ahead[0] - pts[0][0]) * 1800) / Math.PI) / 10, name: r.name ?? '' };
+      });
+      const slips: Pt[][] = form === 'plain' ? (o?.slips ?? []).map((h) => {
+        const a = (h * Math.PI) / 180, b = a + Math.PI / 2;
+        const p0: Pt = [n.at[0] + Math.cos(a) * 5, n.at[1] + Math.sin(a) * 5], p1: Pt = [n.at[0] + Math.cos(b) * 5, n.at[1] + Math.sin(b) * 5];
+        return [p0, [n.at[0] + (Math.cos(a) + Math.cos(b)) * 3, n.at[1] + (Math.sin(a) + Math.sin(b)) * 3], p1];
+      }) : [];
+      return {
+        node: n.id, at: n.at, form, radius: form === 'roundabout' ? 3 : 0, control, protectedLeft: control === 'signal' && mainsHere >= 4, slips,
+        entering: here.reduce((a, r) => a + (r.design?.flow[0] ?? 0), 0), legs, asked: o ? { control: o.control, slips: o.slips ?? [] } : null,
+      };
     });
   // Blocks: the grid's cells round the centre (halved where a region laid a street across one); buildings
   // along their edges, clear of every road. Zones and shops by how far they are from downtown.
@@ -376,7 +394,20 @@ function grow(skel: Skeleton): { town: Town; regions: RegionResult[] } {
             schools.add(m.region);
           }
           if (!m && Math.floor((downtown[0] - CENTRE[0]) / CELL) === i && Math.floor((downtown[1] - CENTRE[1]) / CELL) === k && a === 2 && b === 2) kind = 'church';
-          buildings.push({ id: bid++, kind, poly: [[bx, by], [bx + 2.5, by], [bx + 2.5, by + 2.5], [bx, by + 2.5]], floors: kind === 'shop' ? (dd < 16 ? 4 : 3) : kind === 'house' ? 2 : 1 });
+          // The editor's word on it (Skeleton.buildings): gone, another kind, named, a favourite.
+          const edit = (s.buildings ?? []).find((e) => dist(e.at, c) <= 1.5);
+          if (edit?.removed && (kind === 'house' || kind === 'shop' || kind === 'workshop')) continue;
+          const everyday = kind === 'house' || kind === 'shop' || kind === 'workshop';
+          if (edit?.kind && everyday) kind = edit.kind;
+          const made = kind === 'shop' ? MOCK_SHOPS[Math.floor(h * MOCK_SHOPS.length)] : null;
+          buildings.push({
+            id: bid++, kind, poly: [[bx, by], [bx + 2.5, by], [bx + 2.5, by + 2.5], [bx, by + 2.5]], floors: kind === 'shop' ? (dd < 16 ? 4 : 3) : kind === 'house' ? 2 : 1,
+            at: c, everyday,
+            ...(made ? { name: made[0], trade: made[1], what: made[1] } : {}),
+            ...(edit?.trade && kind === 'shop' ? { trade: edit.trade, what: edit.trade } : {}),
+            ...(edit?.name ? { name: edit.name, named: true } : {}),
+            ...(edit?.favorite ? { favorite: true } : {}),
+          });
         }
     }
   (s.regions ?? []).forEach((r, index) => {
@@ -397,7 +428,10 @@ function grow(skel: Skeleton): { town: Town; regions: RegionResult[] } {
     junctions,
     blocks,
     buildings,
-    notes: roads.filter((r) => (r.design?.vc ?? 0) > 1).map((r) => ({ at: r.pts[Math.floor(r.pts.length / 2)], text: `${r.name} is over capacity (${r.design!.vc.toFixed(2)})` })),
+    notes: [
+      ...refusals,
+      ...roads.filter((r) => (r.design?.vc ?? 0) > 1).map((r) => ({ at: r.pts[Math.floor(r.pts.length / 2)], text: `${r.name} is over capacity (${r.design!.vc.toFixed(2)})` })),
+    ],
     stats: {
       houses: count('house'),
       shops: count('shop'),
@@ -442,6 +476,19 @@ const state = {
 };
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** The made-up town's shops: a name and a trade each. */
+const MOCK_SHOPS: [string, string][] = [
+  ["Brekke's Bakery", 'Bakery'],
+  ['The Copper Café', 'Cafe'],
+  ['Maple Books', 'Books'],
+  ['Hahn & Lowe', 'Boutique'],
+  ["Wilma's", 'Bistro'],
+  ['Ortiz Electronics', 'Electronics'],
+];
+
+/** How long a made-up day takes (ms), and when the one under way began (0: none). */
+const MOCK_DAY_MS = 2400;
+let dayStarted = 0;
 const keyOf = () => (state.rev > 0 ? `${KEY}&rev=${state.rev}` : KEY);
 
 export const mock = {
@@ -471,7 +518,9 @@ export const mock = {
     return grow(state.current).town;
   },
   async day(skeleton: Skeleton): Promise<{ draft: Day; live: Day }> {
-    await wait(600);
+    dayStarted = Date.now();
+    await wait(MOCK_DAY_MS);
+    dayStarted = 0;
     const dayOf = (t: Town): Day => {
       const signals = t.stats.signals as number, rb = t.stats.roundabouts as number;
       const mean = 7.5 - rb * 0.3 + Math.max(0, 4 - signals) * 0.2 + (t.roads.length % 5) * 0.1;
@@ -487,6 +536,13 @@ export const mock = {
       };
     };
     return { draft: dayOf(grow(skeleton).town), live: dayOf(grow(state.current).town) };
+  },
+  /** The made-up day's progress: the draft through its stages, then the town as it is. */
+  async dayProgress(): Promise<DayProgress> {
+    if (!dayStarted) return { running: false };
+    const t = Math.min(1, (Date.now() - dayStarted) / MOCK_DAY_MS);
+    const stage = (d: number) => ({ stage: d < 0.1 ? 'Growing the town' : d < 1 ? `Living the day: ${Math.floor(d * 24) % 12 || 12}:00 ${d * 24 < 12 ? 'AM' : 'PM'}` : 'Counting the trips and the hold-ups', done: Math.round(d * 1000) / 1000 });
+    return { running: true, seconds: Math.round((Date.now() - dayStarted) / 1000), draft: stage(Math.min(1, t * 2)), live: t < 0.5 ? null : stage((t - 0.5) * 2) };
   },
   async commit(skeleton: Skeleton, message: string): Promise<CommitAnswer | { problems: Problem[] }> {
     await wait(400);

@@ -1,7 +1,7 @@
 // The street editor's draft worker (sim/src/Draft.cs) run for real through DraftWorker: a plan, a plan
 // against a base with the bullseye (the downtown) moved, an area of blocks regenerated, houses, a skeleton
 // it can't read, a plan superseded while it waited, and a worker that stops started again; and the
-// simulation (SimPool) growing an edited town from the skeleton sent with it.
+// simulation (SimPool) growing an edited town from the skeleton sent with it; and a day, saying how it goes.
 // Skipped where there's no build of it (as sim.test.ts).
 
 import { test } from 'node:test';
@@ -105,6 +105,67 @@ test('a plan still waiting is superseded by the next for the same editor; a work
     while ((w as any).proc) await new Promise((r) => setTimeout(r, 20));
     const after = await w.request({ op: 'houses', key: KEY, skeleton: null });
     assert.equal(after.ok, true, String(after.error));
+  } finally {
+    w.close();
+  }
+});
+
+test("a day run for real says how it's going on the way: growing, each half hour lived, counting; then its figures", { skip, timeout: 300_000 }, async () => {
+  const w = new DraftWorker(worker!);
+  w.log = () => {};
+  try {
+    const heard: { stage: string; done: number }[] = [];
+    const day = (await w.request({ op: 'day', key: KEY, skeleton: null }, undefined, (p) => heard.push(p))) as any;
+    assert.equal(day.ok, true, String(day.error));
+    assert.ok(day.day.trips > 0, 'trips made');
+    assert.equal(heard[0].stage, 'Growing the town');
+    assert.ok(heard.some((p) => /^Living the day: 12:00 PM/.test(p.stage)), 'midday lived');
+    assert.equal(heard[heard.length - 1].stage, 'Counting the trips and the hold-ups');
+    assert.ok(heard.every((p, i) => i === 0 || p.done >= heard[i - 1].done), 'never backwards');
+    assert.ok(heard.length >= 50, `a line each half hour (${heard.length})`);
+    // The same day again is kept: answered at once, nothing to say on the way.
+    const again: unknown[] = [];
+    assert.equal(((await w.request({ op: 'day', key: KEY, skeleton: null }, undefined, (p) => again.push(p))) as any).ok, true);
+    assert.equal(again.length, 0);
+  } finally {
+    w.close();
+  }
+});
+
+test("the draft worker's junctions say their roads and what's asked of them; its buildings their edits (§14)", { skip, timeout: 120_000 }, async () => {
+  const w = new DraftWorker(worker!);
+  w.log = () => {};
+  try {
+    const plain = (await w.request({ op: 'plan', key: KEY, skeleton: null })) as any;
+    const t = plain.town;
+    assert.ok(t.junctions.every((j: any) => Array.isArray(j.legs) && j.legs.length >= 3 && j.legs.every((l: any) => typeof l.heading === 'number' && typeof l.name === 'string')), 'each junction its roads, by heading');
+    assert.ok(t.junctions.every((j: any) => j.asked === null), 'nothing asked of them yet');
+    assert.ok(t.buildings.every((b: any) => Array.isArray(b.at) && typeof b.everyday === 'boolean'));
+    const shop = t.buildings.find((b: any) => b.kind === 'shop' && b.everyday);
+    const house = t.buildings.filter((b: any) => b.kind === 'house');
+    assert.ok(shop && typeof shop.name === 'string' && shop.name.length > 0, 'a shop has its name');
+    const j = t.junctions.find((x: any) => x.form === 'plain');
+    const edited = (await w.request({
+      op: 'plan',
+      key: KEY,
+      skeleton: {
+        v: 1,
+        junctions: [{ at: j.at, control: 'roundabout' }],
+        buildings: [
+          { at: shop.at, name: "Joe's Place", trade: 'Books', favorite: true },
+          { at: house[0].at, removed: true },
+          { at: house[1].at, kind: 'workshop' },
+        ],
+      },
+    })) as any;
+    assert.equal(edited.ok, true, edited.error);
+    const e = edited.town;
+    const jj = e.junctions.find((x: any) => Math.hypot(x.at[0] - j.at[0], x.at[1] - j.at[1]) < 1.5);
+    assert.equal(jj?.asked?.control, 'roundabout', 'what was asked of the junction, said back');
+    const named = e.buildings.find((b: any) => b.name === "Joe's Place");
+    assert.ok(named && named.named && named.favorite && named.trade === 'Books', 'the shop named, a favourite, selling books');
+    assert.equal(e.buildings.length, t.buildings.length - 1, 'a house taken away');
+    assert.ok(e.buildings.some((b: any) => b.kind === 'workshop' && Math.hypot(b.at[0] - house[1].at[0], b.at[1] - house[1].at[1]) < 1), 'a house made a workshop');
   } finally {
     w.close();
   }

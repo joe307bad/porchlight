@@ -70,8 +70,13 @@ static class CompanyCheck
     {
         var life = new TownLife(model, layout, zoning);
         life.Start(TrafficDay.Morning);
-        life.RunUntil(life.Now + 5 * TownClock.MINUTE);
-        var walking = life.people.Where(p => p.slot >= 0 && p.walk != null && p.trip != null && p.trip.legs[p.trip.leg].kind == LegKind.Walk && p.crossWait < 0).Take(6).ToList();
+        // Into the rush till a few are walking to work or school (a small town may have only one out at first).
+        List<Person> walking = null;
+        for (int m = 0; m < 30 && (walking == null || walking.Count < 4); m++)
+        {
+            life.RunUntil(life.Now + (m == 0 ? 5 : 1) * TownClock.MINUTE);
+            walking = life.people.Where(p => p.slot >= 0 && p.walk != null && p.trip != null && p.trip.legs[p.trip.leg].kind == LegKind.Walk && p.crossWait < 0 && p.trip.mode == Mode.Walk && (p.trip.purpose == Purpose.Work || p.trip.purpose == Purpose.School)).Take(6).ToList();
+        }
         if (walking.Count < 2)
         {
             expect(false, $"{town}: stopped: only {walking.Count} walking at the rush to stop");
@@ -81,6 +86,7 @@ static class CompanyCheck
         var free = walking.Skip(walking.Count / 2).ToList();
         var at = held.ToDictionary(p => p.id, p => life.PersonPoint(p).at);
         var trip = held.ToDictionary(p => p.id, p => p.trip.id);
+        string during = held[0].trip.purpose == Purpose.Work ? "Going to work" : "Going to school";
         foreach (var p in held) expect(life.Hold(p.slot, at[p.id], false), $"{town}: stopped: {life.NameOf(p.id)} stops for the player");
         life.Draw();
         int stood = 0;
@@ -127,12 +133,12 @@ static class CompanyCheck
         expect(life.interruptions == interrupted, $"{town}: stopped: held again while held isn't another interruption ({life.interruptions})");
         // Their history: how long they stood chatting and how long they followed, among the day's trips in Manage.
         var e = held[0].met?.LastOrDefault();
-        expect(e != null && e.ended >= 0 && Math.Abs(e.Stopped(life.Now) - 90 * TownClock.MINUTE) <= 1000 && Math.Abs(e.Followed(life.Now) - 10 * TownClock.MINUTE) <= 1000 && e.during == "Going to work",
+        expect(e != null && e.ended >= 0 && Math.Abs(e.Stopped(life.Now) - 90 * TownClock.MINUTE) <= 1000 && Math.Abs(e.Followed(life.Now) - 10 * TownClock.MINUTE) <= 1000 && e.during == during,
             $"{town}: stopped: the encounter's kept: {(e == null ? "none" : $"{e.Stopped(life.Now) / 1000} s chatting, {e.Followed(life.Now) / 1000} s following, while {e.during}")}");
         var entries = (List<Dictionary<string, object>>)((Dictionary<string, object>)life.FocusPerson(held[0].id)["day"])["entries"];
         var met = entries.FirstOrDefault(x => (string)x["status"] == "met");
         int metAt = entries.IndexOf(met), nowAt = entries.FindIndex(x => (string)x["status"] == "now");
-        expect(met != null && (string)met["what"] == "Stopped to chat with a player 1 h 30 min, then followed them 10 min" && ((string)met["note"]).StartsWith("while going to work; let go at ") && metAt > nowAt && entries.Skip(metAt + 1).All(x => (string)x["status"] is "next" or "later"),
+        expect(met != null && (string)met["what"] == "Stopped to chat with a player 1 h 30 min, then followed them 10 min" && ((string)met["note"]).StartsWith($"while {during.ToLowerInvariant()}; let go at ") && metAt > nowAt && entries.Skip(metAt + 1).All(x => (string)x["status"] is "next" or "later"),
             $"{town}: stopped: Manage's day lists it after the trip it interrupted began, before what's still to come ({met?["what"]}: {met?["note"]})");
         expect(((List<Dictionary<string, object>>)life.FocusPerson(held[0].id)["met"]).Count == 1, $"{town}: stopped: and in the focus's encounters");
         life.RunUntil(life.Now + 3 * TownClock.HOUR);

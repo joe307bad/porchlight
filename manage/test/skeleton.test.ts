@@ -6,6 +6,21 @@ import { test } from 'node:test';
 import { mockGrow, mockPlan } from '../src/edit/mock.ts';
 import {
   addBlocks,
+  addStreet,
+  cornersOf,
+  junctionNotes,
+  roadCurve,
+  cornerRoad,
+  editRoad,
+  mainsOf,
+  pickRoad,
+  removeRoad,
+  rightCorner,
+  roadShape,
+  setBuilding,
+  setJunction,
+  setStreet,
+  toggleSlip,
   addRegion,
   blocksInBox,
   canCommit,
@@ -185,4 +200,178 @@ test('a fall in population is one warning line; a region that lacks what it aske
   assert.equal(populationNote({ ...down, changes: { ...down.changes, population: [1200, 1300] } }), null);
   assert.equal(noteOf(down, s)?.text, 'Population down by 50 (1,200 → 1,150)');
   assert.equal(noteOf({ ...down, regions: [{ index: 0, ok: false, text: 'No room for a roundabout there' }] }, s)?.text, 'No room for a roundabout there');
+});
+
+// --- Junctions, roads and buildings (docs/street-editor.md §14) --------------------------------------------
+
+test('a junction made a roundabout, then back to the town’s choice: the edit dropped', () => {
+  const s = setJunction(normalize(null), [10, 10], { control: 'roundabout' });
+  assert.deepEqual(s.junctions, [{ at: [10, 10], control: 'roundabout' }]);
+  const again = setJunction(s, [10.4, 10.2], { control: 'signal' });
+  assert.equal(again.junctions!.length, 1, 'the same junction (within 1.5 tiles), not another');
+  assert.equal(again.junctions![0].control, 'signal');
+  assert.equal(setJunction(again, [10, 10], { control: 'auto' }).junctions, undefined, 'back to auto with no slips: nothing kept');
+});
+
+test("a junction's corners: from each road round to the next on the right, said by where they are", () => {
+  // A crossroads: east (0°), south (90°), west (180°), north (-90°); y runs south.
+  const legs = [
+    { road: 1, heading: 0, name: 'High Street' },
+    { road: 2, heading: 90, name: 'Oak Avenue' },
+    { road: 3, heading: 180, name: 'High Street' },
+    { road: 4, heading: -90, name: '' },
+  ];
+  const c = cornersOf(legs);
+  assert.equal(c.length, 4, 'four corners');
+  // Arriving from the east (heading west), a right turn goes north: the north-east corner.
+  const east = c.find((x) => x.heading === 0)!;
+  assert.equal(east.where, 'north-east');
+  assert.equal(east.to, 'the road', "an unnamed road is 'the road'");
+  assert.deepEqual(c.map((x) => x.where).sort(), ['north-east', 'north-west', 'south-east', 'south-west']);
+  // A T: three corners at most, one with no road to its right.
+  assert.equal(cornersOf(legs.slice(0, 3)).length, 2);
+});
+
+test('slip roads asked for a corner at a time, and taken back', () => {
+  let s = toggleSlip(normalize(null), [5, 5], 0);
+  s = toggleSlip(s, [5, 5], 90);
+  assert.deepEqual(s.junctions![0].slips, [0, 90]);
+  assert.equal(s.junctions![0].control, 'auto', 'the control left as the town would have it');
+  s = toggleSlip(s, [5, 5], 2); // the same corner, a heading a little off
+  assert.deepEqual(s.junctions![0].slips, [90]);
+  assert.equal(toggleSlip(s, [5, 5], 90).junctions, undefined, 'no slips and auto: nothing kept');
+});
+
+test('a road drawn between two junctions, bent through its handle, and taken away', () => {
+  const straight = roadCurve([0, 0], [20, 0], null);
+  assert.deepEqual(straight, [[0, 0], [20, 0]]);
+  const bent = roadCurve([0, 0], [20, 0], [10, 6]);
+  assert.deepEqual(bent[0], [0, 0]);
+  assert.deepEqual(bent[bent.length - 1], [20, 0]);
+  const mid = bent[Math.floor(bent.length / 2)];
+  assert.ok(Math.abs(mid[0] - 10) < 0.6 && Math.abs(mid[1] - 6) < 0.3, `through the handle at its middle (${mid})`);
+  let s = addStreet(normalize(null), straight);
+  assert.deepEqual(s.streets, [{ pts: straight, kind: 'street' }]);
+  s = setStreet(s, 0, bent);
+  assert.equal(s.streets![0].pts.length, bent.length);
+  assert.equal(setStreet(s, 0, null).streets, undefined);
+  assert.equal(changeCount(addStreet(normalize(null), straight)), 1);
+});
+
+test('a building named, made a favourite, given a trade, made a house, taken away; an edit that says nothing is dropped', () => {
+  let s = setBuilding(normalize(null), [30, 30], { name: "  Joe's Place  ", favorite: true });
+  assert.deepEqual(s.buildings, [{ at: [30, 30], name: "Joe's Place", favorite: true }]);
+  s = setBuilding(s, [30.5, 29.8], { trade: 'Books' });
+  assert.equal(s.buildings!.length, 1, 'the same building');
+  assert.equal(s.buildings![0].trade, 'Books');
+  s = setBuilding(s, [30, 30], { favorite: false, name: undefined, trade: undefined });
+  assert.equal(s.buildings, undefined, 'nothing left to say: no edit');
+  s = setBuilding(normalize(null), [40, 40], { removed: true });
+  assert.deepEqual(s.buildings, [{ at: [40, 40], removed: true }]);
+  assert.equal(setBuilding(normalize(null), [1, 1], { name: 'x'.repeat(60) }).buildings![0].name!.length, 40, 'a name 40 letters at most');
+});
+
+test("rebasing keeps the draft's building edits over a revision that changed others", () => {
+  const base = normalize(null);
+  const draft = setBuilding(base, [10, 10], { name: 'Mine' });
+  const current = setBuilding(base, [50, 50], { removed: true });
+  const { skeleton, clashes } = rebase(base, draft, current);
+  assert.equal(skeleton.buildings!.length, 2);
+  assert.deepEqual(clashes, []);
+});
+
+test('a junction says why a roundabout asked for is not there', () => {
+  const j = { node: 1, at: [10, 10] as Pt, form: 'plain' as const, radius: 0, control: 'stop' as const, protectedLeft: false, slips: [], entering: 0 };
+  const notes = [
+    { at: [10.4, 10] as Pt, text: 'No room for a roundabout: a road out of it reaches the next junction in 4.0 tiles, and a ring here needs 6.5' },
+    { at: [40, 40] as Pt, text: 'Somewhere else' },
+  ];
+  // The town's own reason, and only the ones at this junction.
+  assert.deepEqual(junctionNotes(j, notes, 'roundabout', false), [notes[0].text]);
+  // No reason given: still says it couldn't be made.
+  assert.match(junctionNotes(j, [], 'roundabout', false)[0], /No roundabout here/);
+  // Nothing while the plan is on its way, nothing when it was made, nothing when none was asked for.
+  assert.deepEqual(junctionNotes(j, notes, 'roundabout', true), []);
+  assert.deepEqual(junctionNotes({ ...j, form: 'roundabout' }, [], 'roundabout', false), []);
+  assert.deepEqual(junctionNotes(j, [], 'signal', false), []);
+  // A slip road's reason shows too.
+  assert.deepEqual(junctionNotes(j, [{ at: [10, 10], text: 'No room for a slip road at that corner' }], 'auto', false), ['No room for a slip road at that corner']);
+});
+
+test('the mock refuses a roundabout where the main roads cross, and says why', () => {
+  const t = mockGrow(empty);
+  const crossing = t.junctions.find((j) => j.control === 'signal' && j.form === 'plain');
+  assert.ok(crossing);
+  const planned = mockPlan(setJunction(empty, crossing.at, { control: 'roundabout' })).town;
+  const after = planned.junctions.find((j) => j.node === crossing.node)!;
+  assert.equal(after.form, 'plain');
+  assert.match(junctionNotes(after, planned.notes, 'roundabout', false)[0], /No room for a roundabout/);
+});
+
+test('a road shaped: a curve through the handle, a corner at it (rounded), or a square corner', () => {
+  const a: [number, number] = [0, 0], b: [number, number] = [20, 0];
+  assert.deepEqual(roadShape(a, b, null, 'right'), [[0, 0], [20, 0]], 'no handle: straight, whatever the shape');
+  assert.deepEqual(roadShape(a, b, [10, 6], 'curve'), roadCurve(a, b, [10, 6]));
+  // A right angle: the corner on the circle over a–b, so the legs meet square.
+  const c = rightCorner(a, b, [4, 9]);
+  const dot = (c[0] - a[0]) * (c[0] - b[0]) + (c[1] - a[1]) * (c[1] - b[1]);
+  assert.ok(Math.abs(dot) < 1e-6, `square at the corner (${c})`);
+  assert.ok(c[1] > 0 && c[0] < 10, 'on the side and the end the handle was');
+  const fromMiddle = rightCorner(a, b, [10, 0]);
+  assert.ok(Math.abs(Math.abs(fromMiddle[1]) - 10) < 1e-6 && Math.abs(fromMiddle[0] - 10) < 1e-6, 'from the middle itself: squared off to one side');
+  // A corner: straight down each leg, the corner rounded within a couple of tiles of it.
+  const corner = cornerRoad(a, b, [10, 10], 2);
+  assert.deepEqual(corner[0], [0, 0]);
+  assert.deepEqual(corner[corner.length - 1], [20, 0]);
+  const nearest = Math.min(...corner.map((p) => Math.hypot(p[0] - 10, p[1] - 10)));
+  assert.ok(nearest > 0.3 && nearest < 2, `the corner rounded, not a point (${nearest.toFixed(2)})`);
+  for (const p of corner.slice(1, -1)) assert.ok(Math.abs(p[1] - p[0]) < 2.1 || Math.abs(p[1] - (20 - p[0])) < 2.1 || Math.hypot(p[0] - 10, p[1] - 10) < 3, `on a leg or the rounding (${p})`);
+  assert.deepEqual(roadShape(a, b, [10, 0], 'corner'), [[0, 0], [10, 0], [20, 0]], 'a corner in line: no turn at all');
+});
+
+test('an existing road changed: a generated street redrawn between its ends, a drawn one moved, a main road laid again', () => {
+  const street = { kind: 'street' as const, cls: 'local' as const, pts: [[0, 0], [10, 0], [20, 0]] as [number, number][], name: 'Elm Street' };
+  // Generated: picked with its handle at its middle; changing it removes it by its ends and draws it again.
+  const picked = pickRoad(normalize(null), street);
+  assert.deepEqual(picked.handle, [10, 0]);
+  assert.equal(picked.edit.generated, true);
+  const bent = roadShape([0, 0], [20, 0], [10, 5], 'curve');
+  let out = editRoad(normalize(null), picked.edit, bent, []);
+  assert.deepEqual(out.skel.removed, [[[0, 0], [20, 0]]]);
+  assert.equal(out.skel.streets!.length, 1);
+  assert.equal(out.edit.street, 0, 'held as drawn street 0 now');
+  // Changed again: the same drawn street, the removal not doubled.
+  const again = editRoad(out.skel, out.edit, roadShape([0, 0], [20, 0], [8, 8], 'right'), []);
+  assert.equal(again.skel.streets!.length, 1);
+  assert.equal(again.skel.removed!.length, 1);
+  assert.notDeepEqual(again.skel.streets![0].pts, out.skel.streets![0].pts);
+  // Taken away: gone from the drawn ones, and still removed.
+  const gone = removeRoad(again.skel, again.edit);
+  assert.equal(gone.streets, undefined);
+  assert.deepEqual(gone.removed, [[[0, 0], [20, 0]]]);
+  // A piece of a drawn street picked: the whole drawn street, and taking it away removes nothing else.
+  const drawn = addStreet(normalize(null), [[0, 0], [40, 0]]);
+  const piece = pickRoad(drawn, { kind: 'street', pts: [[10, 0], [20, 0]] });
+  assert.equal(piece.edit.street, 0);
+  assert.deepEqual([piece.edit.from, piece.edit.to], [[0, 0], [40, 0]]);
+  assert.deepEqual(removeRoad(drawn, piece.edit), normalize(null));
+  // A main road: the mains become the editor's, this stretch laid again; the others as the town has them.
+  const roads = [
+    { kind: 'main' as const, cls: 'arterial' as const, pts: [[0, 50], [30, 50]] as [number, number][] },
+    { kind: 'main' as const, cls: 'arterial' as const, pts: [[30, 50], [60, 50]] as [number, number][] },
+    street,
+  ];
+  const main = pickRoad(normalize(null), roads[1]).edit;
+  assert.equal(main.generated, false);
+  out = editRoad(normalize(null), main, roadShape([30, 50], [60, 50], [45, 40], 'corner', 'main'), mainsOf(roads));
+  assert.equal(out.skel.mains!.length, 2);
+  assert.deepEqual(out.skel.mains![0].pts, [[0, 50], [30, 50]]);
+  assert.ok(out.skel.mains![1].pts.length > 3 && out.edit.main === 1);
+  assert.deepEqual(removeRoad(out.skel, out.edit), out.skel, "a main road isn’t taken away");
+  // A stretch of a longer main road (the mains already the editor's): cut out of it, laid between.
+  const long = { ...normalize(null), mains: [{ kind: 'main' as const, pts: [[0, 0], [100, 0]] as [number, number][] }] };
+  const stretch = pickRoad(long, { kind: 'main', pts: [[40, 0], [60, 0]] }).edit;
+  out = editRoad(long, stretch, [[40, 0], [50, 8], [60, 0]], []);
+  assert.deepEqual(out.skel.mains!.map((m) => m.pts), [[[0, 0], [40, 0]], [[40, 0], [50, 8], [60, 0]], [[60, 0], [100, 0]]]);
+  assert.equal(out.edit.main, 1);
 });

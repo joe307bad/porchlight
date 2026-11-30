@@ -66,3 +66,14 @@ test('every kind of car and person is under one tab, and a tab lists its own', (
   assert.equal(population(life), 1234);
   assert.equal(population(undefined), null);
 });
+
+test("given someone's day, then a place in it opens a crumb on from them, called by its name once known", () => {
+  const person = onTo(intoTown('a'), { town: 'a', kind: 'person', id: 2 });
+  const shop = onToBuilding('a', 12, person);
+  assert.equal(words(shop), 'County › Lanternport › Person 2 › Building 12');
+  const named = (t: string, b: number) => (t === 'a' && b === 12 ? "Brekke's Bakery" : undefined);
+  assert.equal(crumbLabel(shop[shop.length - 1], names, undefined, named), "Brekke's Bakery");
+  // From the map (no crumbs from), or someone in another town: the county, its town, it.
+  assert.equal(words(onToBuilding('a', 12)), 'County › Lanternport › Building 12');
+  assert.equal(words(onToBuilding('b', 12, person)).split(' › ').length, 3);
+});

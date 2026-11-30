@@ -30,7 +30,7 @@ namespace Porchlight.Net
         }
 
         /// <summary>
-        /// The server chosen ("http://jbhs:5173/"), or null for the live one (or the build's own home).
+        /// The server chosen ("http://devbox:5173/"), or null for the live one (or the build's own home).
         /// `args` are the command line; `saved` the kept file's text (null: none).
         /// </summary>
         public static string Chosen(bool choosable, string[] args, string saved, out Keep keep)
@@ -63,7 +63,7 @@ namespace Porchlight.Net
 
         /// <summary>
         /// The session's file for a server: "session" for the live one, its own for any other
-        /// ("session-jbhs-5173"), so signing in on one never signs the app out of another.
+        /// ("session-devbox-5173"), so signing in on one never signs the app out of another.
         /// </summary>
         public static string SessionFile(string origin)
         {
@@ -73,8 +73,8 @@ namespace Porchlight.Net
         }
 
         /// <summary>
-        /// A server's address as typed ("jbhs:5173", "http://jbhs:5173/anything") as an origin with a
-        /// slash ("http://jbhs:5173/"); false if it isn't one. No scheme is http.
+        /// A server's address as typed ("devbox:5173", "http://devbox:5173/anything") as an origin with a
+        /// slash ("http://devbox:5173/"); false if it isn't one. No scheme is http.
         /// </summary>
         public static bool TryServer(string text, out string origin)
         {

@@ -810,17 +810,16 @@ from faker-js's English lists (`@faker-js/faker`, MIT), copied in as data by
 names and 473 last. Only the lists come over; picking one is ours:
 
 - One of the town's people (`TownLife.people`) is named by
-  `Rng("<town seed>::person::<id>")`; a wanderer by
-  `Rng("<town seed>::wanderer::<k>")`, `k` its place among them (the first
-  townsfolk records).
+  `Rng("<town seed>::person::<id>")`. Everyone out is one of them: there
+  are no wanderers.
 - So the same person has the same name in every player's game, on the server
   and in Manage, every day, without it being sent anywhere. Their id in
   another town is someone else.
 
 `TownLife.DoingOf` says what they're doing in a few words: their trip's
 purpose ("Going to work", "Going home", "Going to the shops", "Visiting"…),
-or "Indoors" / "Out of town" between trips. A wanderer is always "Out for a
-walk".
+or "Indoors" / "Out of town" between trips. Someone on a walk round the
+neighbourhood is "Out for a walk".
 
 **Over them in the game.** Walk up to a townsperson and stay by them for
 0.9 s (`NAME_DELAY` in `ExploreView.cs`, within 1.6 tiles): a tag comes up
@@ -850,10 +849,22 @@ focus name its driver.
 - the same ids in the next town are other people.
 
 `server/test/sim.test.ts` checks the sim's brief answer: a name and doing
-for someone out walking, matching their focus, and "Out for a walk" for a
-wanderer.
+for someone out walking, matching their focus, and that the first townsfolk
+record is one of the town's people (no wanderers).
 
 ### A day
+
+**Walks, not wanderers.** Nobody strolls with nowhere to be: everyone out is
+one of the town's people with a day of their own. A walk round the
+neighbourhood is a stop in someone's plan (`Purpose.Walk`, `TownLife.Walk`):
+on foot, never by car or bus, to somewhere 8 to 28 tiles from home (a shop to
+look in, or a street of houses to turn round in), and straight back home at
+their own pace. A worker goes for one some evenings (15%, when they're not
+visiting), someone at home on a weekday some mornings (35%), and anyone on a
+day off some afternoons (30%; children 15%). Manage shows it in their day
+like any other trip ("Out for a walk"). `Checks walks` (in CI): walks are
+planned in every starter town, each followed by the way home, on foot, in
+town, and nearly every one gets there.
 
 Each person's plan is a chain of stops with departure times. It's seeded by
 `{seed}::day::{day}::{id}`, so the same day comes out the same everywhere
@@ -955,40 +966,96 @@ People waiting to cross don't all stand on the one point at the corner.
 Each takes a **spot** in a crowd on the sidewalk there (`Walkways.CrowdSpot`,
 `KerbCrowds`):
 
-- **The block:** three abreast across the sidewalk, 0.14 tiles (0.56 m)
-  apart, kerb side first; then two in the gaps a step behind (0.13 tiles,
-  0.52 m); then three again, and so on back along the sidewalk from the
-  corner. Nobody is nearer anyone else than 0.5 m. Full, that's about 2.9
-  people a m², a dense but orderly queue (Fruin's level E).
-- **Front first:** a newcomer takes the frontmost spot free, and keeps it
-  till they go. Someone leaving from the middle leaves a gap for the next to
-  come; nobody shuffles up.
+- **The queue:** two abreast on the kerb side of the sidewalk, 0.13 tiles
+  (0.52 m) apart, then one in the gap a step behind (0.13 tiles), then two
+  again, and so on back from the corner. The front row stands 0.34 tiles
+  (1.4 m) back from the sidewalk's end, clear of the corner people come round.
+  Nobody is nearer anyone else than 0.5 m. The building side of the sidewalk
+  is left as an **aisle**.
 - **On the sidewalk:** where it bends sharply at the corner, or its curve
   brings it near a carriageway, a place that would stand within 0.5 m of one
   already given, or within 0.05 tiles of a road's edge, is passed over. A
   corner's spots are worked out the first time someone waits there, and kept.
-  Past the sidewalk's far end (more than about eleven a tile of it), they
-  stand over those in front.
-- **Moving:** they walk to their spot from the corner at their pace, stand
-  facing the crossing, and step out from it, closing in on the crossing's
-  line over the first steps.
+- **Looking ahead:** at a signal, a walker coming along the sidewalk to the
+  crossing looks ahead short of where they'd stand, a row and 0.35 tiles
+  behind it (looking again at each halfway over the last tile and a half,
+  since the crowd grows meanwhile). If they'll be let over when they get
+  there, they walk on to the corner. If not, they join the crowd from where
+  they are, rather than walking through it to the corner and back. (At other
+  junctions only cars hold walkers up, and those come and go, so they walk
+  on to the corner.)
+- **Taking a spot:** the frontmost free spot, so the crowd stays up at the
+  kerb and goes over quickly; coming up behind, rather one still ahead of
+  them than one they'd turn back for. Only a spot whose **way in** is clear:
+  their last step, in from the aisle, passes 0.5 m from everyone there, it
+  isn't on the way in of anyone still walking up to theirs, and it isn't on
+  the way out of anyone leaving (then a place further back). A newcomer
+  keeps their spot till they go; nobody shuffles up.
+- **Walking up:** along the sidewalk into the aisle, up it level with their
+  spot, and in. They face the way they walk, then turn to face the crossing
+  over half a second.
+- **Going past:** those walking by step over into the aisle while a crowd's
+  there, in the order they walk (so nobody crosses another's path), easing
+  in over the 0.25 tiles from the corner and out again 0.25 tiles behind the
+  back of the crowd. A crowd's arrival or going is eased over 2.5 s, and its
+  back moves at 0.25 tiles/s, so nobody going by is pushed sideways faster
+  than a step aside.
+- **Going over:** when the walkers may go, the front goes first. Each walks
+  straight from their spot to the crossing's line, level with where they
+  stood, and over in a **file** of their own (their place across the crowd,
+  within 0.16 tiles of the line). Someone with a walker ahead in their file
+  (or about level with them) waits till that one is half a metre and a bit
+  ahead, then goes no faster than them. A faster walker isn't let go while a
+  slower one ahead in their file is held. They hurry, up to 1.4× their pace,
+  to make up the way to the line, so a crossing from the crowd takes about as
+  long as one from the corner and a crowd going over holds the cars little
+  longer than one walker; only the back of a deep crowd takes longer. Off the
+  far side, they close up from their file into their own lane over the first
+  steps, no faster sideways than 0.3 of their pace.
 
 On the move, each walker keeps to a **lane** of their own, one of seven
 across the middle 0.27 tiles of the way (by their id), easing in and out of
 it over the first and last 0.25 tiles of a piece, so a busy sidewalk isn't a
-single file of people standing in each other.
+single file of people standing in each other. Round a sharp bend the lane
+draws in toward the middle, so nobody on the outside is swung round faster
+than they walk, or on the inside backwards.
+
+The game draws someone waiting where the sim puts them. A client following
+the server (`WorldSync`) carries each person on along their facing between
+the server's words; when a word has them a little behind (they'd stopped in
+their spot), it closes on it at no more than a shuffle (0.05 tiles/s)
+backwards, rather than pulling them back.
 
 A/B Street waits its walkers at the end of the sidewalk, all on one point,
 and draws a bunch that overlap as one blob with a count (`DrawPedCrowd`)
 [T25](city-research.md#references). We have fewer people and a closer
 camera, so we give each a place.
 
-`crowd` in `Tools~/Checks` checks it: the book hands out the frontmost spot
-free; at every kerb a crossing sets off from in the starter towns, twenty
-waiting stand at least 0.5 m apart, on the sidewalk, off every carriageway,
-the first by the corner; and at the morning rush everyone waiting is in
-their spot, apart, in the same spot from one look to the next, and facing
-the way over.
+`crowd` in `Tools~/Checks` checks the layout: the book hands out the
+frontmost spot free; at every kerb a crossing sets off from in the starter
+towns, twenty waiting stand at least 0.5 m apart, on the sidewalk, off every
+carriageway, the first by the corner; and at the morning rush everyone
+waiting is in their spot, apart, in the same spot from one look to the next,
+and (once there a while) facing the way over.
+
+`corner` checks a busy corner. At a signal's crossing in each starter town,
+48 people come to cross in under a minute, from behind, from round the
+corner and from the far side, with others walking past, while the lights go
+round. Each tenth of a second it measures what's drawn: nobody steps further
+than 1.6× their pace allows; nobody walks against their facing (a tick or
+two of turning round is let by); nobody comes within 0.5 m of someone
+standing in the crowd (a brush, no nearer than 0.3 m, is let by); those
+leaving together keep 0.5 m apart; and a client following the server through
+the sim's `Delta` into `WorldSync` doesn't step anyone back against their way
+(a few frames of settling, under 6 cm, are let by).
+
+| Town | Biggest crowd | Jumps | Backwards ticks | Nearest to someone standing | Nearest leaving together | Client step-backs |
+| --- | --- | --- | --- | --- | --- | --- |
+| Before (the four) | | 64–916 | 136–981 | 0.00–0.02 m | 0.00–0.02 m | 538–2,644 frames, up to 15 cm |
+| Ember Crossing | 22 | 0 | 1 | 0.47 m (1 tick) | 0.50 m | 2 frames, 1 cm |
+| Juniper Falls | 27 | 0 | 1 | 0.52 m | 0.50 m | 6 frames, 3 cm |
+| Lanternport | 14 | 0 | 1 | 0.40 m (10 ticks) | 0.51 m | 8 frames, 5 cm |
+| Porchlight | 32 | 0 | 0 | 0.52 m | 0.50 m | 0 |
 
 The townsfolk who just stroll, with nowhere to be (`Pedestrian`), are still
 there. There are fewer of them now (at most 24, one per 48 tiles of
@@ -1260,8 +1327,13 @@ serves:
   the number of people inside.
 - **Hovering** a building says its number (its place in the town's list of
   buildings, the same number its breadcrumb shows) and how many are inside.
-- **Clicking** a building lists them at the top of the panel, with when
-  each next goes out; click someone for their focus.
+- **Clicking** a building opens it in the panel: what it is (a shop's name,
+  what it sells, its sign drawn small in its own shape and colours, what's
+  in its window, and whether it's open now and its hours today), its floors,
+  floor area, homes and jobs, who works there and who lives there (each by
+  name), and who's inside now with when each next goes out. Click anyone for
+  their focus. This is `GET /mp/sim/building` (`TownLife.AboutBuilding`); the
+  shop's identity is `Explore/Storefronts.cs`, the same the game draws.
 
 **The sidebar** is breadcrumbs (`manage/src/crumbs.ts`), and shows only
 what each one is for:
@@ -1269,9 +1341,9 @@ what each one is for:
 | Crumb | Shows |
 | --- | --- |
 | **County** | The towns, a line each with its people. |
-| **› A town** | Collapsible sections, as the game's own sidebar has them (`Sidebar.cs`: a heading with a › that turns when open). First its congestion (below), then one for each sort of thing out in it now, with how many: Cars (residents', commuters', through traffic), Vans, Buses, People (workers, students, out on errands, commuters on foot, wanderers), Parked, Boats. Sorts with none out are left out. Opening one closes the others, and clicking an open heading closes it. A list shows 40 at a time, each with the simulation's line ("Ada Brekke · Going to work, by car · trip 1 of 3 today"); "Show more" adds 40. |
-| **› Car 12 / Ada Brekke** | One car or townsperson (by name, once their focus has answered), followed on the map: what it is, what it's doing and its next four steps. A car says whose it is ("Ada Brekke's car"). Its driver or car (the person/car button) takes its place, so toggling between them stays one crumb under the town or building. |
-| **› Building n** | Who's inside (a building clicked on the map, by its number). Each person is a crumb further on. |
+| **› A town** | Collapsible sections, as the game's own sidebar has them (`Sidebar.cs`: a heading with a › that turns when open). First its congestion (below), then one for each sort of thing out in it now, with how many: Cars (residents', commuters', through traffic), Vans, Buses, People (workers, students, out on errands, commuters on foot), Parked, Boats. Sorts with none out are left out. Opening one closes the others, and clicking an open heading closes it. A list shows 40 at a time, each with the simulation's line ("Ada Brekke · Going to work, by car · trip 1 of 3 today"); "Show more" adds 40. |
+| **› Car 12 / Ada Brekke** | One car or townsperson (by name, once their focus has answered), followed on the map: what it is, what it's doing and its next four steps, then their day. A car says whose it is ("Ada Brekke's car"). Its driver or car (the person/car button) takes its place, so toggling between them stays one crumb under the town or building. Their day is cut to the hours round now; "N earlier" or "N more planned" opens it out to all of it. Each place in it ("Work: Brekke's Bakery") opens that building, a crumb on from them. |
+| **› Brekke's Bakery / House 7** | A building, by its name once it's answered (a building clicked on the map, or a place in someone's day). Each person in it is a crumb further on. |
 
 **Room for it all.** Inside a town the sidebar itself never scrolls. The
 headings stay where they are, the ones before the open section above it and
@@ -1381,13 +1453,12 @@ empty one):
 | `c` | commuters' cars (driven in from out of town) | `s` | students |
 | `t` | through traffic (gate to gate) | `h` | at home in the day, out on errands |
 | `v` | vans on their rounds (deliveries, trades, the post, taxis) | `c` | commuters walking to and from their cars |
-| `b` | buses | `x` | wanderers (strolling, with no day of their own) |
+| `b` | buses | | |
 | `s` | boats | | |
 | `p` | parked cars | | |
 
 A car's kind comes from what's in its slot: parked, a bus, a van, or a
-person's car by its owner's kind. People's records start with the wanderers, then
-the life's person slots, then drivers put out of cars a player took
+person's car by its owner's kind. People's records are the life's person slots, then drivers put out of cars a player took
 (counted at home in the day). Hidden kinds aren't drawn, hovered, picked
 or left as trails; they're remembered in the browser, like the layers.
 
@@ -1414,7 +1485,7 @@ panel is asked for again every second:
 
 | Route | What it returns |
 | --- | --- |
-| `GET /mp/sim/focus?town=<key>&kind=car\|person&slot=<n>` | Who's drawn at that place in the feed's records (a click), and their focus. A wanderer or an empty slot: `{ wanderer: true }` or `{ empty: true }`. |
+| `GET /mp/sim/focus?town=<key>&kind=car\|person&slot=<n>` | Who's drawn at that place in the feed's records (a click), and their focus. An empty slot: `{ empty: true }`. |
 | `GET /mp/sim/focus?town=<key>&kind=car\|person&id=<n>` | The same, by who it is (the `id` an earlier answer gave). |
 
 A focus (`Life/Focus.cs`, read-only) has three parts.

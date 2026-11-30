@@ -39,7 +39,25 @@ const focus = (key, kind, id) => ({
   doing: kind === 'car' ? 'Delivering on High Street' : 'Driving the van',
   owner: kind === 'car' ? 40 : undefined, car: kind === 'person' ? 22 : undefined, van: kind === 'car' ? -1 : undefined, bus: -1,
   drawn: kind, slot: 0, at: [10, 32], tree: [], queue: [{ at: null, time: null, what: 'Back to the depot', now: false }], path: [], dest: null,
+  day: { who: 'Worker', rule: '', decides: 'Their plan.', entries: dayOf() },
 });
+// A long day: seven trips done (the first to the bakery, building 3), one under way, six to come.
+const entry = (i, status, place) => ({ at: i * 3600_000, time: `${i}:00 AM`, tomorrow: false, what: `${i === 0 ? "Work: Brekke's Bakery" : `Errand: building ${i}`}`, mode: null, status, note: null, place });
+const dayOf = () => [
+  ...Array.from({ length: 7 }, (_, i) => entry(i, 'done', i === 0 ? { building: 3, name: "Brekke's Bakery" } : { building: 10 + i })),
+  entry(7, 'now', { gate: 0 }),
+  ...Array.from({ length: 6 }, (_, i) => entry(8 + i, i === 0 ? 'next' : 'later', { building: 20 + i })),
+];
+// The bakery: its name, sign, hours, staff (Ada and one more), a resident, nobody in.
+const bakery = {
+  town: 'seed=a', building: 3, kind: 'Shop', zone: 'Retail', floors: 2, area: 640, homes: 1, jobs: 4,
+  name: "Brekke's Bakery", what: 'Bakery', trade: 'Bakery', display: 'Food', named: false,
+  sign: { words: "BREKKE'S", shape: 'Arch', edge: 'Bulbs', mount: 'Bracket', font: 'Lobster', board: '#1f3b2d', ink: '#f2e3c2', slogan: 'Fresh bread daily' },
+  hours: { open: true, opens: '7:00 AM', closes: '6:00 PM' },
+  staff: [{ id: 40, name: 'Ada Brekke', kind: 'Worker' }, { id: 41, name: 'Cy Lowe', kind: 'CommuterIn' }], staffCount: 2,
+  residents: [{ id: 44, name: 'Dot Hahn', kind: 'AtHome' }], residentCount: 1,
+  inside: [],
+};
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const server = await createServer({ root, configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)), server: { port: 0, host: '127.0.0.1', proxy: {} }, logLevel: 'error' });
@@ -75,6 +93,11 @@ try {
     const id = q.has('id') ? Number(q.get('id')) : Number(q.get('slot')) + (kind === 'car' ? 20 : 40);
     if (q.has('brief')) return json(r, { line: `${kind === 'car' ? 'Car' : 'Person'} ${id}: out and about` });
     return json(r, focus(q.get('town'), kind, id));
+  });
+  await page.route('**/mp/sim/building?*', (r) => {
+    const q = new URL(r.request().url()).searchParams;
+    asked.push(`building ${q.get('town')} ${q.get('i')}`);
+    return json(r, Number(q.get('i')) === 3 ? bakery : { town: q.get('town'), building: Number(q.get('i')), kind: 'House', floors: 1, homes: 1, inside: [] });
   });
   await page.goto(`${base}manage/`);
   const panel = page.locator('.panel-body');
@@ -161,6 +184,34 @@ try {
   await page.getByRole('button', { name: 'Their car' }).click();
   await page.waitForFunction(() => document.querySelector('.entity .doing')?.textContent?.includes('Delivering'));
   check((await crumbs()) === 'County › Lanternport › Car 22' && (await page.getByRole('button', { name: 'Follow' }).getAttribute('aria-pressed')) === 'true', 'back to the van: followed');
+
+  // Their day: cut to round now, opened out to all of it; a place in it opens that building, a crumb on from them.
+  await page.getByRole('button', { name: 'Its driver' }).click();
+  await page.waitForFunction(() => document.querySelector('.entity .doing')?.textContent?.includes('Driving the van'));
+  const dayRows = () => page.locator('[aria-label="Their day"] li').count();
+  check((await dayRows()) === 1 + 5 + 1 + 4 + 1, `their day cut to the hours round now, with how many more each way (${await dayRows()})`);
+  await page.getByRole('button', { name: '2 earlier' }).click();
+  check((await dayRows()) === 14, `"2 earlier" clicked: the whole day (${await dayRows()})`);
+  await page.getByRole('button', { name: "Work: Brekke's Bakery" }).click();
+  await page.locator('.building h2', { hasText: "Brekke's Bakery" }).waitFor();
+  check(asked.includes('building seed=a 3'), 'the place clicked: that building asked for');
+  check((await crumbs()) === "County › Lanternport › Ada Brekke › Brekke's Bakery", `a crumb on from them, by its name (${await crumbs()})`);
+  const shopText = await page.locator('.building').textContent();
+  check(shopText.includes('Bakery · 2 floors · 640 m² · 1 home · 4 jobs'), 'what it is and its size');
+  check(shopText.includes('Open till 6:00 PM'), "today's hours");
+  check(shopText.includes('In the window: food'), 'what is in its window');
+  check((await page.locator('.sign-board').textContent()) === "BREKKE'S" && (await page.locator('.sign-board').getAttribute('class')).includes('shape-arch'), 'its sign, in its shape and colours');
+  check((await page.locator('[aria-label="Works here"] li').count()) === 2 && (await page.locator('[aria-label="Lives here"] li').count()) === 1, 'who works there, who lives there');
+  await page.getByRole('list', { name: 'Works here' }).getByRole('button', { name: /Cy Lowe/ }).click();
+  await page.waitForFunction(() => document.querySelector('.entity .doing'));
+  check((await crumbs()).startsWith("County › Lanternport › Ada Brekke › Brekke's Bakery › "), `someone who works there clicked: a crumb on again (${await crumbs()})`);
+  await page.locator('.crumbs').getByRole('button', { name: "Brekke's Bakery" }).click();
+  await page.locator('.building h2', { hasText: "Brekke's Bakery" }).waitFor();
+  check(true, `back to the bakery along the crumbs (${await crumbs()})`);
+  await page.locator('.crumbs').getByRole('button', { name: 'Ada Brekke' }).click();
+  await page.waitForFunction(() => document.querySelector('.entity .doing')?.textContent?.includes('Driving the van'));
+  await page.getByRole('button', { name: 'Their car' }).click();
+  await page.waitForFunction(() => document.querySelector('.entity .doing')?.textContent?.includes('Delivering'));
 
   // Back to the town: as left.
   await page.locator('.crumbs').getByRole('button', { name: 'Lanternport' }).click();

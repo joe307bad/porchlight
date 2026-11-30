@@ -692,6 +692,18 @@ from the same population. It shows, beside the live town's last weekday:
 
 This is the mayor proposal's "preview tomorrow" (PR #25), for streets.
 
+While it runs, the panel shows a bar for each run (the draft, then the
+town as it is: the worker does one at a time, so the second waits its
+turn), with what it's doing under it ("Growing the town", "Living the
+day: 7:30 AM", "Counting the trips and the hold-ups") and how many seconds
+it's been. The worker says how it's going at each step and each simulated
+half hour; Manage asks every half second (`GET /mp/edit/day/progress`).
+
+The worst junctions are red on the map, each disc deeper and bigger the
+longer cars waited there. Picking one in the list takes the map to it and
+strokes its roads in red, with a ring round it; picking it again lets go.
+**Clear results** takes the figures and the red away.
+
 ### 6.7 Drafts and staging
 
 - **Saved as you go:** the skeleton and undo commands are written to
@@ -892,12 +904,32 @@ contract between the parts is [street-editor-api.md](street-editor-api.md).
 
 **Generation** (`Gen/Design.cs`, a stage after Buildings)
 - The warrants are scaled down for a game town (`LEFT_AT_SIGNAL` 40 an
-  hour, the cross-product 15,000, `RIGHT_AT` 120, `SLIP_AT` 150). A town
+  hour, the cross-product 15,000, `RIGHT_AT` 120, `SLIP_AT` 60). A town
   of a few thousand rarely reaches real-world numbers. Widening is at 60%
   of a lane's capacity, not 85%.
 - Roundabouts also replace a busy four-way stop between collectors, and,
   outside the old core, a signal quiet enough for one lane round a ring.
-  They never take anything but houses (at most two, unless an editor asks).
+  They never take anything but houses (at most six, unless an editor asks).
+- **Road sizes** (from the `roads-and-crowds` branch): a lane is 3.3 m
+  (`LANE` 0.825 tiles), a street 6 m kerb to kerb (`streetWidth` 1.5), a
+  main road 10 m (`mainRoadWidth` 2.5): a lane each way and room down the
+  middle for a left pocket. Side streets are 10 tiles apart, not 9, so the
+  lots keep their depth. A left pocket is a lane of its own down the
+  middle. The through lanes move out for it, and a street too narrow for
+  one is widened where nothing stands in the way, or gets no pocket.
+- **Roundabouts** are 24 m across among streets and 32 m with a main road
+  in them (`MINI_RADIUS` 2.5, `ROUNDABOUT_RADIUS` 3.5, plus the ring's
+  0.55 of asphalt outside its middle). The kerbs follow the ring, so the
+  sidewalk goes round outside it, and the walkers' sidewalks run round
+  each corner from one street to the next.
+- **Slip roads** are channelized right turns, for a right of 60 an hour or
+  more off an arterial at a signal, onto a collector or better, round a
+  corner up to about 105°. The slip leaves its road by a right pocket a
+  few metres before the junction, curves round a raised island on the
+  corner, and joins the next road's kerb lane past the junction. It may
+  take up to three houses off the corner. The roads must be long enough
+  for the pocket's fan. In a town of short blocks that is the usual reason
+  there isn't one.
 - The roads in from the gates are divided, two lanes each way, to their
   first junction, but only in a big town (radius 100 tiles or more) and
   only where they stay out of the middle. Lots keep back from those roads
@@ -924,9 +956,14 @@ contract between the parts is [street-editor-api.md](street-editor-api.md).
   third stage. The way opposite the left pocket is held for the first
   7 s of its green (`LEAD_MS`), so the lefts go first. The lamps and the
   wire still have two stages; the hold isn't shown on the lights.
-- **Slip roads:** the right turn is free of the signal and gives way to
-  what it joins. Cars take the corner's own curve, not the slip's drawn
-  line.
+- **Slip roads:** the slip's right pocket ends where the slip leaves the
+  road, and its turn follows the slip's drawn curve to the next road's
+  kerb lane. That lane starts where the slip joins, so every turn into
+  the road ends there. The turn is free of the signal and gives way to
+  what it joins.
+- **Corners:** a lane stops at the kerb of the widest road crossing it
+  (`Trim`), not 0.9 tiles from the junction's middle. A queue waits at
+  its stop line, and a turn's curve is as wide as the corner.
 
 **Drawing:** the game draws each road at its designed width. It also
 draws medians, the dashed line between lanes, each pocket's edge and
@@ -1114,6 +1151,165 @@ out the same for every salt, that breaks the rules on every salt, or that change
 tiles outside it.
 
 ---
+
+## 14. Junctions, roads and buildings
+
+Besides **Blocks** (§13), the map's tool bar has three more tools. Each change is one undoable edit in the
+draft, planned at once like any other.
+
+### Junctions
+
+Clicking a junction picks it (the nearest node of three or more roads within 14 px). The panel says how
+many roads meet and what controls it now, and offers:
+
+- **Control:** as the town would (`auto`), none, stop signs, an all-way stop, traffic lights, or a
+  roundabout. It goes in `skeleton.junctions` (matched within 1.5 tiles); `auto` with no slip roads drops
+  the entry.
+- **Slip roads,** one checkbox per corner. A corner runs from one road round to the next on its right, and
+  it's named by the compass ("north-east: High Street → Oak Avenue"). Each is asked for by the heading of
+  the road it leaves (`slips`). `Gen/Design.cs` tries the leg nearest each heading (within 0.6 rad) and the
+  next on its right, with the auto slips' rules relaxed a little: a shorter run past the pocket's taper,
+  and the junction's other roads not counted as in the way. A slip that won't fit leaves a note ("No room
+  for a slip road …") at the junction. A roundabout has none.
+
+### Drawing a road
+
+Click a junction (or a road's end), then another. The road between them goes into `skeleton.streets` as a
+straight street, and the town is planned round it. The streets it crosses meet it in new junctions, and
+the blocks either side are cut and built again. A gold handle sits at its middle: dragging it bends the
+road (a quadratic curve through the handle, `roadCurve`). Letting go puts the curve in the draft and plans
+again; clicking the handle straightens the road. **Take it away** removes it, and **Another road** starts
+a fresh one.
+
+**Its shape.** Three buttons under the road's heading set how it runs through the handle:
+
+- **Curve**: a quadratic through the handle at its middle (`roadCurve`).
+- **Corner**: straight to the handle and on to the far end, the corner rounded 2 tiles (3 on a main road),
+  or less where a leg is short, so the kerbs meet cleanly (`cornerRoad`).
+- **Right angle**: the same, with the corner kept on the circle whose diameter is the road's two ends
+  (Thales), so the legs meet square (`rightCorner`). Picking it on a straight road squares it off to one
+  side of its middle.
+
+Whatever the shape, the road's points are kept a tile inside the map: Manage keeps them there, and so does
+the generator (`Skeleton.KeptInside`, called by `GenParams.Normalize`).
+
+### Changing a road
+
+With the road tool, clicking a road (anywhere but at a junction) picks it. It's drawn gold with its handle
+at its middle, and stays as it is until the handle moves or a shape is picked. The panel heading names it
+("Change Elm Street").
+
+- **A drawn street.** Clicking any piece of it picks the whole drawn street (`drawnStreetOf`). It's
+  changed in place in `skeleton.streets`.
+- **A generated street or path** (the road between two junctions). The first change puts its two ends in
+  `removed` and draws the new shape between them in `streets`. Later changes move that drawn street. The
+  generator keeps it: `DropRemoved` passes over a street that lies on a drawn one (`OnPinned`), and when
+  two streets join the same two junctions (`DropDoubles`), or run side by side (`FindDuplicate`), the
+  drawn one stays. A drawn street's ends are never merged through, so it can't join the generated street
+  it meets and lose its drawn status. **Take it away** removes the generated street by its ends.
+- **A main road.** The main roads become the editor's: `mains` holds every stretch of them as the town
+  has it, and this one's stretch is laid in the new shape (`editRoad`). When `mains` is already set, the
+  main road the stretch is part of is cut where the stretch leaves it, and the stretch is laid between.
+  A main road can't be taken away.
+
+`Checks editroads` changes a street into a curve, a corner and a right angle in each starter town and a
+few random ones, and bends a main road. It checks that every stage's rules hold, the new shape is laid as
+drawn, the old road is gone, and the land round it passes drawnroads' rules.
+
+### Buildings
+
+Clicking a building picks it. Any building can be **named** (up to 40 letters) and made a **favourite**.
+Houses, shops and workshops (`everyday`) can also be **taken away** or made one of the others, and a shop
+given a **trade** (`trades.ts`, the game's `Storefronts` list, kept the same by `test/trades.test.ts`).
+The town places its own buildings (the hall, schools, services, a neighbourhood's corner store), so those
+can only be named.
+
+Edits go in `skeleton.buildings`, matched by the building's middle (within 1.5 tiles):
+
+- **Removals and kind changes** (`Gen/BuildingEdits.Apply`) are made at the end of the buildings stage, once
+  the town has picked its hall, schools and services. If any building went, the ids are renumbered, along
+  with every list of them. They stay where they were made: if the building is no longer there (its block
+  regenerated), the edit does nothing.
+- **Names, trades and favourites** (`BuildingEdits.Match`) go to the building where they were made, if one
+  of the same kind is still there. Otherwise a name or favourite goes to the nearest building of that kind,
+  within 40 tiles, that no other edit has claimed. So a favourite lasts through a regeneration, perhaps a
+  few doors along.
+- The town's life (`TownLife.BusinessName`, `AboutBuilding`) uses the names and trades, so Manage, the
+  game's signs and the shops' tags all show the given name.
+
+**Favourites are the town's:** an admin's choice in the skeleton, the same for everyone who plays it. In the
+game, the Directions panel lists them under **Favourites** (★), and picking one routes to it like any other
+place.
+
+`Checks buildingedits` covers the following in every starter town, with every stage checked: removals,
+kind changes, the town's own refused, names in the town's life and Manage, favourites, rematching after
+the block is regenerated, and slips laid or explained. `manage/test/skeleton.test.ts` covers the helpers,
+`test-browser/edit.mjs` the three tools, and `server/test/draft.test.ts` the worker's `legs`, `asked` and
+building fields.
+
+## 15. The land round a drawn road
+
+The street planner keeps its own streets off water and cliffs. A drawn road goes where it was drawn, so the
+land gives way to it instead (`Gen/Banks.cs`, run by the streets stage before it plans). Before this, a road
+drawn past a pond left the pond against its sidewalk, with a stub of bridge whose parapet stood open at the
+ends. A road drawn across a hillside broke the streets' slope rule.
+
+**Water.**
+- Out to a tile past its sidewalks (`SHORE`), the ground is dry. A lake it clips or runs beside is pushed
+  back, and the new edge is a beach.
+- A real crossing keeps its water and is bridged: the road's middle over one lake for 4 tiles or more
+  (`CROSSING`). Its approaches still get clean banks, so the bridge starts and ends square at the water.
+- A piece of lake the road leaves with fewer than 12 tiles (`MIN_POND`) is filled.
+- Rivers are drawn from their own lines, not the heightmap, so a drawn road crosses one on a bridge.
+
+**Grading.**
+- The road gets a profile of heights along its middle: the land's, averaged over 4 tiles either way, then held
+  to 0.8 of `maxRoadSlope`.
+- Its ends, and anywhere it meets a main road, keep the land's own height. A main road's ground is never
+  changed (water under it can be).
+- The middle of the road (`BED`, 1¼ tiles either side) is set to the profile. It leans with the land across it,
+  up to half of `maxRoadSlope` a tile.
+- Everything between that and the land as it was settles to the smoothest ground that joins them: each tile
+  becomes the average of its neighbours, over and over. That covers the rest of the road's width, its
+  embankments, and the lake it dries or fills. An embankment is 4 to 10 tiles wide, as wide as it needs to be
+  to stay lawn, not rock.
+- Last, steps across the road's width steeper than a street may climb are shared out between their tiles.
+
+Only the heightmap changes. The blocks, lots, the tiles the game draws and Manage's map all see the new land.
+A town with no drawn roads is untouched.
+
+**Loose ends.** A drawn road's end that nothing meets (the junction it was drawn to was planned away) is joined
+up (`StreetsStage.JoinDrawnEnds`):
+- The nearest generated dead end within 5 tiles (`DRAWN_JOIN`) is brought to it. Its last stretch is a curve
+  leaving the drawn end the way it was going. This gives one street, not two bulbs side by side.
+- Failing that, a short street runs to the side of the nearest road within 5 tiles, if the land and the roads
+  allow it.
+
+**Cul-de-sacs apart, in every town** (`StreetsStage.ApartBulbs`). Two dead ends whose bulbs would overlap
+(sidewalks and all) are either:
+- joined by a street that curves out of one and into the other, if each heads toward the other, or
+- reduced to one: the shorter is cut, never a drawn one.
+
+This was in the generator before the editor. The starter towns had five such pairs, and they were regrown.
+
+**Bridges.** A parapet's ends are closed (`MeshBuilder.Parapet`), so one cut short is solid seen end on.
+
+`Checks drawnroads` grows, with every stage's rules checked:
+- a town drawn on in Manage, as committed (a curved road past a pond);
+- in each starter town and four random ones, a road drawn between junctions that clips a lake, one curved
+  past a lake with Manage's handle, and one that crosses a lake.
+
+It fails on any of these:
+- lake within a drawn road's shore except under its bridge;
+- a puddle beside it;
+- a loose end with a street to meet;
+- a dead end shorter than a cul-de-sac;
+- more rock within 12 tiles than the land had;
+- two bulbs overlapping.
+
+`Checks bulbs` holds every starter town and 24 random ones to no overlapping bulbs. CI runs both. The junction
+pictures (`Checks junctions <town> <dir> at:x,y`, with `HALF=` and `SKELETON=`) now show water, sand, rock,
+bridges and fences, to look at a drawn road without Unity.
 
 ## Credits
 

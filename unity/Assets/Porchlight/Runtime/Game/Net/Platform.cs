@@ -63,7 +63,7 @@ namespace Porchlight.App
 
         static string ServerFile => System.IO.Path.Combine(Application.persistentDataPath, "server");
 
-        /// <summary>The server chosen in Settings ("http://jbhs:5173/"), or null for the live one.</summary>
+        /// <summary>The server chosen in Settings ("http://devbox:5173/"), or null for the live one.</summary>
         public static string ChosenServer
         {
             get

@@ -70,10 +70,10 @@ Updates after that apply without asking. To sign later:
 Two scripts, one for each kind of app:
 
 ```sh
-# on the dev machine (jbhs on the tailnet): the game server, sign-in and Manage at http://jbhs:5173
-./dev.sh --host jbhs --no-game
+# on the dev machine (devbox on the tailnet): the game server, sign-in and Manage at http://devbox:5173
+./dev.sh --host devbox --no-game
 # on the Mac: pull, build (Unity) and open "Porchlight Dev" there; sign in as dev / dev
-desktop/dev-mac.sh
+PORCHLIGHT_SERVER=http://devbox:5173 desktop/dev-mac.sh
 # on the Mac: erase every trace of Porchlight, install the newest release from GitHub, open it
 desktop/prod-mac.sh
 ```
@@ -82,7 +82,7 @@ desktop/prod-mac.sh
   - It's built with `-porchlightDev`, which defines `PORCHLIGHT_DEV` and gives it its own name and bundle id (`com.joebad.porchlight.dev`).
   - To macOS it's another app, so it keeps its session and chosen server in its own folder (`~/Library/Application Support/Porchlight/Porchlight Dev`), never the released app's.
   - Its server can be changed:
-    - on the sign-in card, in a badge as easy to read as the version's ("Server: jbhs:5173 · change");
+    - on the sign-in card, in a badge as easy to read as the version's ("Server: devbox:5173 · change");
     - in the sidebar's Settings;
     - with `--server` (`--server live` for the live one).
   - `--help` lists the rest of its options (`--no-pull`, `--build`, `--open`).

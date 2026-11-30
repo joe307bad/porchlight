@@ -683,12 +683,14 @@ namespace Porchlight.UI
 
         /// <summary>
         /// The Directions section: the account's houses (in this town or out along the highways), a box
-        /// each like the Players list. Ticked is the one you're being shown the way to; tick another to go
-        /// there instead, untick to stop. Null: not playing (so none).
+        /// each like the Players list, then the town's favourites (places an editor starred: Skeleton.buildings)
+        /// under their own heading. Ticked is the one you're being shown the way to; tick another to go there
+        /// instead, untick to stop. Null houses: not playing (so none, and no favourites).
         /// </summary>
-        public void SetDirections(List<(string name, string where, bool on, Action go)> rows)
+        public void SetDirections(List<(string name, string where, bool on, Action go)> rows, List<(string name, string where, bool on, Action go)> favorites = null)
         {
-            string shown = rows == null ? "-" : string.Join("|", rows.Select(r => $"{r.name}:{r.where}:{r.on}"));
+            string shown = rows == null ? "-" : string.Join("|", rows.Select(r => $"{r.name}:{r.where}:{r.on}"))
+                + "#" + (favorites == null ? "" : string.Join("|", favorites.Select(r => $"{r.name}:{r.where}:{r.on}")));
             if (shown == directionsShown) return;
             directionsShown = shown;
             directionsList.Clear();
@@ -699,9 +701,9 @@ namespace Porchlight.UI
                     : "No houses to go to yet. Move into one and it'll be here.", "help-text");
                 none.style.whiteSpace = WhiteSpace.Normal;
                 directionsList.Add(none);
-                return;
+                if (rows == null) return;
             }
-            foreach (var (name, where, on, go) in rows)
+            void Row(string name, string where, bool on, Action go)
             {
                 var row = new Button(go)
                 {
@@ -716,6 +718,13 @@ namespace Porchlight.UI
                 if (where != null) row.Add(El.Text(where, "direction-where"));
                 directionsList.Add(row);
             }
+            foreach (var (name, where, on, go) in rows) Row(name, where, on, go);
+            if (favorites == null || favorites.Count == 0) return;
+            var head = El.Text("Favourites", "direction-head");
+            head.style.marginTop = 6;
+            head.style.unityFontStyleAndWeight = FontStyle.Bold;
+            directionsList.Add(head);
+            foreach (var (name, where, on, go) in favorites) Row("★ " + name, where, on, go);
         }
 
         public void SetAccount(string name, string email, Action onSignOut)

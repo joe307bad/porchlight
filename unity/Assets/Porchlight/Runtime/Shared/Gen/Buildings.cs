@@ -205,6 +205,9 @@ namespace Porchlight.Gen
             }
             // The plaza is the market place (stalls on market day: docs/city-research.md §6).
             if (plazaMark != null) landmarks.Add(new Landmark { id = landmarks.Count, kind = LandmarkKind.Market, at = plazaMark.at, lotIds = new List<int>(plazaMark.lotIds) });
+            // An editor's buildings (Skeleton.buildings): houses, shops and workshops taken away gone, or made
+            // another of those (the town's own, a school or a supermarket, it places itself).
+            list = BuildingEdits.Apply(model.@params.skeleton, list, hoods, services);
             var next = planned.With();
             next.buildings = list;
             next.landmarks = landmarks;

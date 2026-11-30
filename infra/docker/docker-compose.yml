@@ -57,6 +57,8 @@ services:
       KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET}
       KEYCLOAK_IDP_HINT: google
       SESSION_SECRET: ${SESSION_SECRET}
+      # Who's an admin (server/src/admins.ts), from the secret by deploy.sh.
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       # Created by deploy.sh; the server migrates it on start (and retries
       # until it's there, so sign-in never waits on it).
       DATABASE_URL: postgres://porchlight:${GAME_DB_PASSWORD}@postgres:5432/porchlight

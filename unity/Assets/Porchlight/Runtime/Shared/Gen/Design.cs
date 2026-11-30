@@ -28,8 +28,8 @@ namespace Porchlight.Gen
         public const double MAIN_LANE = 900, STREET_LANE = 600;
         /// <summary>Over this share of a lane's capacity, a main road gets a second lane each way.</summary>
         const double WIDEN_AT = 0.6;
-        /// <summary>A through lane's width (tiles: 3 m), and a median's.</summary>
-        public const double LANE = 0.75, MEDIAN = 0.75;
+        /// <summary>A through lane's width (tiles: 3.3 m, a US urban arterial's), and a median's.</summary>
+        public const double LANE = 0.825, MEDIAN = 0.75;
         /// <summary>Car trips leaving each household in the peak hour, and through each gate each way.</summary>
         const double TRIPS_PER_HOME = 0.45, GATE_TRIPS = 120, THROUGH_TRIPS = 50;
         /// <summary>The gravity model's fall-off with free-flow time (per minute).</summary>
@@ -37,16 +37,26 @@ namespace Porchlight.Gen
         const int MSA_ROUNDS = 4;
         /// <summary>Signal cycle assumed for pocket storage (s), and a queued car's length with its gap (tiles).</summary>
         const double CYCLE_S = 70, CAR_SPACE = 1.6;
+        /// <summary>A slip road's carriageway (tiles: one 4 m lane), and how far past the corner's kerbs it leaves and joins its roads.</summary>
+        public const double SLIP_WIDTH = 1.0, SLIP_RUN = 2.5;
+        /// <summary>How near (radians) an editor's slip heading has to be to a leg's to be that leg's corner.</summary>
+        const double SLIP_MATCH = 0.6;
+        /// <summary>The most houses a slip road may take off its corner.</summary>
+        const int SLIP_TAKES = 3;
         /// <summary>The least pocket (two cars), and its taper (tiles).</summary>
         public const double POCKET_MIN = 3.2, TAPER = 1.5;
-        /// <summary>A roundabout's ring radius: among streets, and with a main road in it (tiles; FHWA's mini and single-lane sizes, at a game's scale).</summary>
-        public const double MINI_RADIUS = 1.75, ROUNDABOUT_RADIUS = 2.5;
+        /// <summary>
+        /// A roundabout's radius to the middle of its ring: among streets, and with a main road in it (tiles). Its
+        /// asphalt reaches Markings.RING_OUT further, so the outside of the ring is 24 m and 32 m across: FHWA's
+        /// mini and compact single-lane sizes (NCHRP 672: 13-27 m and 27-55 m inscribed).
+        /// </summary>
+        public const double MINI_RADIUS = 2.5, ROUNDABOUT_RADIUS = 3.5;
         /// <summary>A would-be all-way stop this busy (cars an hour entering) is a roundabout instead. (tune)</summary>
         const double ROUNDABOUT_ENTERING = 350;
         /// <summary>A signalled crossing out of the core this quiet (cars an hour entering) is a roundabout instead. (tune)</summary>
         const double SUBURB_SIGNAL_MOST = 1200;
         /// <summary>The most buildings a roundabout may take out of its corners without an editor asking for it.</summary>
-        const int ROUNDABOUT_TAKES = 2;
+        const int ROUNDABOUT_TAKES = 6;
         const int MOST_RELIEF = 3;
         /// <summary>How many origins' trips are loaded in a share of the assignment.</summary>
         const int ORIGINS_A_PART = 100;
@@ -55,9 +65,9 @@ namespace Porchlight.Gen
         /// pocket at a signal from 100 an hour turning, or 50,000 turning × oncoming; a town of a few thousand rarely
         /// gets there, so these are lower: the game's junctions get pockets where turners would hold up the queue.
         /// </summary>
-        const double LEFT_AT_SIGNAL = 40, CROSS_PRODUCT = 15_000, PROTECTED_AT = 25_000, LEFT_AT_STOP = 30, OPPOSING_AT_STOP = 150, RIGHT_AT = 120, SLIP_AT = 150;
+        const double LEFT_AT_SIGNAL = 40, CROSS_PRODUCT = 15_000, PROTECTED_AT = 25_000, LEFT_AT_STOP = 30, OPPOSING_AT_STOP = 150, RIGHT_AT = 120, SLIP_AT = 60;
         const double STRAIGHT = 0.5;
-        static readonly double SHARP = 60 * Math.PI / 180, SLIP_BEND = 75 * Math.PI / 180;
+        static readonly double SHARP = 60 * Math.PI / 180, SLIP_BEND = 105 * Math.PI / 180;
 
         public TownModel Run(TownModel model, Rng rng) => Stepwise.Drain<TownModel>(done => Steps(model, rng, done));
 
@@ -165,6 +175,9 @@ namespace Porchlight.Gen
         const double BOULEVARD_TOWN = 100, BOULEVARD_OUT = 0.45;
 
         public static double GateReach(GenParams p) => (Math.Max(BaseWidth(RoadKind.Main, p), 4 * LANE) + MEDIAN) / 2 + Raster.PARKING_WIDTH + Raster.SIDEWALK_WIDTH + 0.3;
+
+        /// <summary>How far a roundabout's drawn surface reaches from its middle: its ring's asphalt and the sidewalk round it.</summary>
+        public static double RingReach(double radius) => radius + Explore.Markings.RING_OUT + Raster.SIDEWALK_WIDTH;
 
         /// <summary>A road's rank (RoadNet.Rank's): an arterial or main road 3, a collector 2, a local street 1.</summary>
         public static int Rank(RoadEdge e) => e.kind == RoadKind.Main || e.cls == RoadClass.Arterial ? 3 : e.cls == RoadClass.Collector ? 2 : 1;
@@ -310,6 +323,8 @@ namespace Porchlight.Gen
                 if (++junctions % JUNCTIONS_A_PART == 0) yield return " junctions";
             }
             if (taken.Count > 0) buildings.RemoveAll(b => taken.Contains(b.id));
+            // The slip roads again, at the widths the junctions left their roads (a left pocket moves a kerb lane out).
+            foreach (var nd in d.nodes) foreach (var slip in nd.slips) LaySlip(model, d, nd.node, slip);
 
             foreach (var ed in d.edges)
             {
@@ -900,6 +915,25 @@ namespace Porchlight.Gen
                 _ => byRank,
             };
 
+            // The slip roads an editor asked for (Skeleton.junctions' slips), a corner each: from the leg nearest each
+            // heading round to the next on the right, laid wherever one fits, whatever the traffic.
+            var slipped = new HashSet<int>();
+            if (o != null)
+                foreach (double deg in o.slips)
+                {
+                    Leg from = null;
+                    double off = SLIP_MATCH;
+                    foreach (var l in legs)
+                    {
+                        double dd = Math.Abs(Math.IEEERemainder(l.angle - deg * Math.PI / 180, 2 * Math.PI));
+                        if (dd < off) { off = dd; from = l; }
+                    }
+                    if (from == null || slipped.Contains(from.edge)) continue;
+                    var to = RightLeg(legs, from);
+                    if (to != null && TrySlip(model, d, nd, from, to, buildings, taken, asked: true)) slipped.Add(from.edge);
+                    else d.notes.Add(new DesignNote { at = at, text = "No room for a slip road at that corner: the roads are too short or too wide there, or something other than a house is in its way" });
+                }
+
             // Pockets, protected lefts and slips.
             double most = 0;
             foreach (var l in legs) most = Math.Max(most, l.rank);
@@ -920,12 +954,16 @@ namespace Porchlight.Gen
                     if (AddPocket(model, d, e, atTo, true, Math.Max(POCKET_MIN, queue * CAR_SPACE)) && nd.control == DesignControl.Signal && a.left * opposing >= PROTECTED_AT)
                         nd.protectedLeft = true;
                 }
+                // Its corner has the editor's slip road (and the pocket that goes with it).
+                if (slipped.Contains(a.edge)) continue;
                 bool wantRight = (a.right >= RIGHT_AT && a.rank == 3) || (nd.control == DesignControl.Signal && a.right >= RIGHT_AT / 2 && a.right >= a.inFlow / 3);
                 if (!wantRight) continue;
-                // A heavy right that bends gently, between two arterials at a signal: a slip road round it.
+                // A heavy right off an arterial at a signal, onto a collector or better, round a corner no sharper than a
+                // right angle or so: a slip road round it, free of the signal (a channelized right turn: FHWA's
+                // Signalized Intersections guide, 7.3.4).
                 var b = RightLeg(legs, a);
-                if (nd.control == DesignControl.Signal && b != null && a.rank == 3 && b.rank == 3 && a.right >= SLIP_AT
-                    && Math.Abs(Bend(a, b)) < SLIP_BEND && TrySlip(model, d, nd, a, b, buildings))
+                if (nd.control == DesignControl.Signal && b != null && a.rank == 3 && b.rank >= 2 && a.right >= SLIP_AT
+                    && Math.Abs(Bend(a, b)) < SLIP_BEND && TrySlip(model, d, nd, a, b, buildings, taken))
                     continue;
                 double rq = nd.control == DesignControl.Signal ? 2 * a.right * CYCLE_S / 3600 : a.right * 120 / 3600;
                 AddPocket(model, d, e, atTo, false, Math.Max(POCKET_MIN, rq * CAR_SPACE));
@@ -990,8 +1028,32 @@ namespace Porchlight.Gen
             double room = len - farTrim - Math.Max(other, 0) - 1.5;
             length = Math.Min(length, room - TAPER);
             if (length < POCKET_MIN) return false;
+            // A left pocket is a lane of its own down the middle (the through lanes move out for it): the road's
+            // made that much wider, where nothing stands in the way, or it has no pocket.
+            double need = CentreLaneWidth(ed);
+            if (left && ed.width < need - 1e-9)
+            {
+                double reach = need / 2 + Raster.PARKING_WIDTH + Raster.SIDEWALK_WIDTH + 0.3;
+                if (ed.locked || Blocked(model, e, reach) != null || BuildingsWithin(model.buildings, e.points, reach).Count > 0) return false;
+                ed.width = need;
+            }
             ed.pockets.Add(new Pocket { atTo = atTo, left = left, length = Math.Round(length * 10) / 10 });
             return true;
+        }
+
+        /// <summary>The width a road needs for a left pocket down its middle: a lane each way and the pocket's.</summary>
+        static double CentreLaneWidth(EdgeDesign ed) => ed.OneWay || ed.divided || Math.Max(ed.lanesFwd, ed.lanesBack) > 1 ? ed.width : 3 * LANE;
+
+        /// <summary>
+        /// How far out from a road's centre line its kerb lane runs (RoadNet.KerbOffset's): a quarter of its width with
+        /// one lane each way and nothing down the middle (each lane half the road), else half a lane in from its edge.
+        /// </summary>
+        public static double KerbOffset(EdgeDesign d, double width)
+        {
+            if (d == null) return width / 4;
+            bool middle = d.divided || d.OneWay || Math.Max(d.lanesFwd, d.lanesBack) > 1;
+            foreach (var p in d.pockets) if (p.left) middle = true;
+            return middle ? width / 2 - LANE / 2 : width / 4;
         }
 
         /// <summary>A roundabout where it fits: every leg longer than its ring and entry, and no more buildings in its way than allowed.</summary>
@@ -1011,7 +1073,12 @@ namespace Porchlight.Gen
                 double otherR = d.nodes[other].form == JunctionForm.Roundabout ? d.nodes[other].radius : 0;
                 if (len < radius + otherR + 4)
                 {
-                    if (insisted) d.notes.Add(new DesignNote { at = at, text = "No room for a roundabout: a road out of it is too short" });
+                    if (insisted)
+                        d.notes.Add(new DesignNote
+                        {
+                            at = at,
+                            text = $"No room for a roundabout: a road out of it reaches the next junction in {Numbers.ToFixed(len, 1)} tiles, and a ring here needs {Numbers.ToFixed(radius + otherR + 4, 1)}" + (otherR > 0 ? " (that junction is a roundabout too)" : ""),
+                        });
                     return false;
                 }
             }
@@ -1022,14 +1089,14 @@ namespace Porchlight.Gen
                 double cap = 1380 * Math.Exp(-0.00102 * vc);
                 if (l.inFlow > 0.85 * cap && !insisted) return false;
             }
-            double reach = radius + 0.5 + Raster.SIDEWALK_WIDTH + 0.6;
+            double reach = RingReach(radius) + 0.6;
             // No other road (a cul-de-sac's bulb, a street alongside) under its ring.
             foreach (var e in roads.edges)
             {
                 if (e.from == node || e.to == node) continue;
-                if (Geo.DistToPolyline(at, e.points) < radius + 0.9 + Raster.RoadReach(e.kind, model.@params))
+                if (Geo.DistToPolyline(at, e.points) < radius + Explore.Markings.RING_OUT + 0.3 + Raster.RoadReach(e.kind, model.@params))
                 {
-                    if (insisted) d.notes.Add(new DesignNote { at = at, text = "No room for a roundabout: another road runs too close" });
+                    if (insisted) d.notes.Add(new DesignNote { at = at, text = "No room for a roundabout: another road (a street alongside, or a cul-de-sac's end) runs where its ring would be" });
                     return false;
                 }
             }
@@ -1041,7 +1108,11 @@ namespace Porchlight.Gen
                     for (int x = Math.Max(0, (int)(at.x - reach - 1)); x <= Math.Min(w - 1, (int)(at.x + reach + 1)); x++)
                     {
                         int i = Grid.Index(x, y, w);
-                        if ((zoo[i] != 0 || airport[i] != 0) && Numbers.Hypot(x + 0.5 - at.x, y + 0.5 - at.y) < reach + 0.5) return false;
+                        if ((zoo[i] != 0 || airport[i] != 0) && Numbers.Hypot(x + 0.5 - at.x, y + 0.5 - at.y) < reach + 0.5)
+                        {
+                            if (insisted) d.notes.Add(new DesignNote { at = at, text = $"No room for a roundabout: its ring would run into the {(zoo[i] != 0 ? "zoo" : "airport")}" });
+                            return false;
+                        }
                     }
             }
             var inWay = new List<int>();
@@ -1075,34 +1146,126 @@ namespace Porchlight.Gen
             return true;
         }
 
-        /// <summary>A slip road round the corner from leg a to leg b, if no building's in its way.</summary>
-        static bool TrySlip(TownModel model, RoadDesign d, NodeDesign nd, Leg a, Leg b, List<Building> buildings)
+        /// <summary>
+        /// A slip road round the corner from leg a to leg b: its way in a right pocket on `a` (a single lane that way),
+        /// no road but its own two near it, and no building on its corner but a house or two, which make way.
+        /// </summary>
+        static bool TrySlip(TownModel model, RoadDesign d, NodeDesign nd, Leg a, Leg b, List<Building> buildings, HashSet<int> taken, bool asked = false)
         {
             var roads = model.roads;
             var ea = roads.edges[a.edge];
             var eb = roads.edges[b.edge];
-            if (Geo.PolylineLength(ea.points) < 10 || Geo.PolylineLength(eb.points) < 10) return false;
-            var at = roads.nodes[nd.node].at;
-            double wa = d.edges[a.edge].width, wb = d.edges[b.edge].width;
-            // Out along each leg, on its right-hand side as a driver arriving on `a` and leaving on `b` sees it.
-            var arriving = new Vec2(-a.dir.x, -a.dir.y);
-            var rightA = new Vec2(-arriving.y, arriving.x);
-            // RoadNet: positive cross is the driver's right, so the kerb side is the way that turn bends.
-            if (Bend(a, b) < 0) rightA = new Vec2(-rightA.x, -rightA.y);
-            var rightB = new Vec2(-b.dir.y, b.dir.x);
-            if (rightB.x * rightA.x + rightB.y * rightA.y < 0) rightB = new Vec2(-rightB.x, -rightB.y);
-            double back = 4.5, off = 0.6;
-            var start = new Vec2(at.x + a.dir.x * back + rightA.x * (wa / 2 + off), at.y + a.dir.y * back + rightA.y * (wa / 2 + off));
-            var end = new Vec2(at.x + b.dir.x * back + rightB.x * (wb / 2 + off), at.y + b.dir.y * back + rightB.y * (wb / 2 + off));
-            var corner = new Vec2(at.x + (rightA.x + rightB.x) * 2.2, at.y + (rightA.y + rightB.y) * 2.2);
-            var pts = new List<Vec2>();
-            for (int i = 0; i <= 12; i++)
+            var eda = d.edges[a.edge];
+            bool atTo = ea.to == nd.node;
+            if ((atTo ? eda.lanesFwd : eda.lanesBack) != 1 || eda.locked) return false;
+            var slip = new Slip { fromEdge = a.edge, toEdge = b.edge };
+            if (!LaySlip(model, d, nd.node, slip)) return false;
+            // Room along both roads to leave and join, short of whatever's at their far ends.
+            double lenA = Geo.PolylineLength(ea.points);
+            // (An editor's asks for less room past the pocket's taper: they've seen the corner.)
+            if (lenA < slip.leave + SLIP_QUEUE + TAPER + (asked ? 1 : 4) || Geo.PolylineLength(eb.points) < slip.join + (asked ? 1.5 : 3)) return false;
+            double reach = SLIP_WIDTH / 2 + Raster.SIDEWALK_WIDTH + 0.6;
+            foreach (var e in roads.edges)
             {
-                double t = i / 12.0, u = 1 - t;
-                pts.Add(new Vec2(u * u * start.x + 2 * u * t * corner.x + t * t * end.x, u * u * start.y + 2 * u * t * corner.y + t * t * end.y));
+                if (e.id == a.edge || e.id == b.edge || e.kind == RoadKind.Path) continue;
+                // An editor's: the junction's other roads are past the roads it joins (b is the next on a's right), so
+                // only their ends at the junction come near it.
+                if (asked && (e.from == nd.node || e.to == nd.node)) continue;
+                if (Geo.PolylineDistance(slip.points, e.points) < SLIP_WIDTH / 2 + 0.3 + Raster.RoadReach(e.kind, model.@params)) return false;
             }
-            if (BuildingsWithin(buildings, pts, 1.0).Count > 0) return false;
-            nd.slips.Add(new Slip { fromEdge = a.edge, toEdge = b.edge, points = pts });
+            var inWay = BuildingsWithin(buildings, slip.points, reach).FindAll(id => !taken.Contains(id));
+            if (inWay.Count > SLIP_TAKES || buildings.Exists(x => inWay.Contains(x.id) && x.kind != BuildingKind.House)) return false;
+            // Its way in: a right pocket from where it leaves the road back far enough for two cars to wait.
+            int before = eda.pockets.Count;
+            if (!AddPocket(model, d, ea, atTo, false, slip.leave + SLIP_QUEUE)) return false;
+            var pocket = eda.pockets[eda.pockets.Count - 1];
+            // The road network's fan (RoadNet) needs the pocket and its taper, and two cars' room on the road behind it,
+            // between the kerbs of the roads crossing it at either end.
+            double room = lenA - KerbTrim(model, d, nd.node, ea.id) - KerbTrim(model, d, atTo ? ea.from : ea.to, ea.id) - TAPER - 2.2;
+            if (eda.pockets.Count == before || pocket.length < slip.leave + 1.2 || pocket.length > room)
+            {
+                if (eda.pockets.Count > before) eda.pockets.RemoveAt(eda.pockets.Count - 1);
+                return false;
+            }
+            pocket.slip = true;
+            foreach (int id in inWay) taken.Add(id);
+            nd.slips.Add(slip);
+            return true;
+        }
+
+        /// <summary>How far a slip road's pocket runs back past where it leaves the road: room for a car waiting to.</summary>
+        const double SLIP_QUEUE = 2.0;
+
+        /// <summary>How far from a junction a road's lanes stop (RoadNet.Trim's): at the widest other road's kerb there.</summary>
+        static double KerbTrim(TownModel model, RoadDesign d, int node, int edge)
+        {
+            double kerb = 0.9;
+            int legs = 0;
+            foreach (var o in model.roads.edges)
+            {
+                if (o.kind == RoadKind.Path || (o.from != node && o.to != node)) continue;
+                legs++;
+                if (o.id != edge) kerb = Math.Max(kerb, d.edges[o.id].width / 2 + Raster.PARKING_WIDTH);
+            }
+            return legs <= 1 ? 1.4 : kerb;
+        }
+
+        /// <summary>
+        /// A slip road's curve at the roads' widths now: from its pocket on the one road, SLIP_RUN past the other's
+        /// kerb, out round the corner's island, to the kerb lane of the other road as far past the first's kerb, where
+        /// it gives way. False where the two roads don't run straight enough near the junction to lay it.
+        /// </summary>
+        public static bool LaySlip(TownModel model, RoadDesign d, int node, Slip slip)
+        {
+            var roads = model.roads;
+            var at = roads.nodes[node].at;
+            var ea = roads.edges[slip.fromEdge];
+            var eb = roads.edges[slip.toEdge];
+            var da = LeaveDir(roads, ea, node);
+            var db = LeaveDir(roads, eb, node);
+            double wa = d.edges[ea.id].width, wb = d.edges[eb.id].width;
+            // Each road's side toward the other: the kerb a right turn keeps to, arriving on the one and leaving on the other.
+            var na = new Vec2(-da.y, da.x);
+            if (na.x * db.x + na.y * db.y < 0) na = new Vec2(-na.x, -na.y);
+            var nb = new Vec2(-db.y, db.x);
+            if (nb.x * da.x + nb.y * da.y < 0) nb = new Vec2(-nb.x, -nb.y);
+            // How far out along each road the other's kerb is: its half width over the sine of the angle between them.
+            double sin = Math.Abs(da.x * db.y - da.y * db.x);
+            if (sin < 0.5) return false;
+            slip.leave = (wb / 2 + Raster.PARKING_WIDTH) / sin + SLIP_RUN;
+            slip.join = (wa / 2 + Raster.PARKING_WIDTH) / sin + SLIP_RUN;
+            // On the pocket's line (RoadNet's: the kerb lane's, out into the parking lane), and the other's kerb lane.
+            double outA = KerbOffset(d.edges[ea.id], wa) + Raster.PARKING_WIDTH * 0.9, outB = KerbOffset(d.edges[eb.id], wb);
+            // Out along each road's own line (it may bend), on the side found at the junction.
+            (Vec2 at, Vec2 dir) Along(RoadEdge e, Vec2 n0, Vec2 d0, double dist, double outward)
+            {
+                var pts = e.from == node ? e.points : new List<Vec2>(e.points);
+                if (e.from != node) pts.Reverse();
+                double len = Geo.PolylineLength(pts);
+                var p = Geo.PolylinePointAt(pts, Math.Min(dist, len));
+                var q0 = Geo.PolylinePointAt(pts, Math.Max(0, Math.Min(dist, len) - 0.3));
+                var q1 = Geo.PolylinePointAt(pts, Math.Min(len, dist + 0.3));
+                double dx = q1.x - q0.x, dy = q1.y - q0.y, l = Numbers.Hypot(dx, dy);
+                var dir = l < 1e-9 ? d0 : new Vec2(dx / l, dy / l);
+                double side = d0.x * n0.y - d0.y * n0.x;
+                var n = side >= 0 ? new Vec2(-dir.y, dir.x) : new Vec2(dir.y, -dir.x);
+                return (new Vec2(p.x + n.x * outward, p.y + n.y * outward), dir);
+            }
+            var (s, sa) = Along(ea, na, da, slip.leave, outA);
+            var (t, tb) = Along(eb, nb, db, slip.join, outB);
+            // Leaving along the road toward the junction, arriving along the other away from it: gently, so the curve
+            // keeps out from the corner and leaves an island between it and the junction.
+            double k = 0.3 * Math.Min(slip.leave, slip.join);
+            var p1 = new Vec2(s.x - sa.x * k, s.y - sa.y * k);
+            var p2 = new Vec2(t.x - tb.x * k, t.y - tb.y * k);
+            slip.points.Clear();
+            const int STEPS = 16;
+            for (int i = 0; i <= STEPS; i++)
+            {
+                double u = i / (double)STEPS, v = 1 - u;
+                double b0 = v * v * v, b1 = 3 * v * v * u, b2 = 3 * v * u * u, b3 = u * u * u;
+                slip.points.Add(new Vec2(b0 * s.x + b1 * p1.x + b2 * p2.x + b3 * t.x, b0 * s.y + b1 * p1.y + b2 * p2.y + b3 * t.y));
+            }
             return true;
         }
     }

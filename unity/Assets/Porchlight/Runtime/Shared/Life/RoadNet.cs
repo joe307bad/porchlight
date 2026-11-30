@@ -285,6 +285,9 @@ namespace Porchlight.Life
                     };
                     lane.start = Trim(i, fromNode, borderNodes);
                     lane.end = lengths[i] - Trim(i, toNode, borderNodes);
+                    // Into a road a slip road joins: its lanes start where the slip gives way, past the corner.
+                    var joins = SlipAt(fromNode, -1, i);
+                    if (joins != null) lane.start = Math.Max(lane.start, Math.Min(joins.join, lengths[i] / 2));
                     laneOf[i * 2 + (dir > 0 ? 0 : 1)] = lane.id;
                     lanes.Add(lane);
                     for (int k = 1; k < count; k++)
@@ -318,8 +321,12 @@ namespace Porchlight.Life
                             id = lanes.Count, road = i, dir = dir, fromNode = t2.fromNode, toNode = toNode, roadLength = lengths[i],
                             speed = lane.speed, rank = lane.rank, start = fanStart, end = lane.end, afterFan = true, pocket = true,
                             pocketTurn = pk.left ? Turn.Left : Turn.Right,
-                            offset = pk.left ? Math.Max(0.1, lane.offset - 0.6) : lane.offset + Layout.PARKING * 0.9,
+                            // A left pocket's down the middle, a lane in from the through lane; a right one's out in the parking lane.
+                            offset = pk.left ? Math.Max(0.05, lane.offset - DesignStage.LANE) : lane.offset + Layout.PARKING * 0.9,
                         };
+                        // A slip road's pocket ends where the slip leaves the road, short of the junction.
+                        var leaves = pk.slip ? SlipAt(toNode, i, -1) : null;
+                        if (leaves != null) pl.end = Math.Max(fanStart + 1, lengths[i] - leaves.leave);
                         lanes.Add(pl);
                         ps.Add(pl);
                     }
@@ -393,8 +400,17 @@ namespace Porchlight.Life
         {
             var r = roads[road];
             var d = design?.Edge(road);
-            if (d == null || (Math.Max(d.lanesFwd, d.lanesBack) <= 1 && !d.divided && !d.OneWay)) return r.width / 4;
-            return r.width / 2 - DesignStage.LANE / 2;
+            return DesignStage.KerbOffset(d, r.width);
+        }
+
+        /// <summary>The slip road at a node from road `from` (or any, -1) to road `to` (or any, -1), or null.</summary>
+        Slip SlipAt(int node, int from, int to)
+        {
+            var nd = node >= 0 && node < FAN_BASE ? design?.Node(node) : null;
+            if (nd == null) return null;
+            foreach (var s in nd.slips)
+                if ((from < 0 || s.fromEdge == from) && (to < 0 || s.toEdge == to) && s.points.Count > 1) return s;
+            return null;
         }
 
         /// <summary>A roundabout's design at a node, or null.</summary>
@@ -426,7 +442,13 @@ namespace Porchlight.Life
             double len = lengths[road];
             var ring = Ring(node);
             if (ring != null && degree[node] >= 3) return Math.Min(ring.radius + 0.8, len / 2);
-            return degree[node] == 1 ? Math.Min(UTURN, len / 2) : Math.Min(CORNER, len / 2);
+            if (degree[node] == 1) return Math.Min(UTURN, len / 2);
+            // Back to where the widest road crossing it has its kerb, so a queue waits short of the road it's crossing
+            // (its stop line's there, Markings.JunctionTrim's), and a turn's curve is as wide as the corner.
+            double kerb = 0;
+            foreach (var o in roads)
+                if (o != roads[road] && o.kind != RoadKind.Path && (o.from == node || o.to == node)) kerb = Math.Max(kerb, o.width / 2 + Layout.PARKING);
+            return Math.Min(Math.Max(CORNER, kerb), len / 2);
         }
 
         /// <summary>How far along a road each of its points is.</summary>
@@ -680,6 +702,15 @@ namespace Porchlight.Life
                 m.speed = UTURN_SPEED;
                 m.turn = Turn.UTurn;
             }
+            else if (from.pocket && from.pocketTurn == Turn.Right && SlipAt(j.node, from.road, to.road) is { } slip)
+            {
+                // Round the slip road: off the pocket where it leaves, along its curve, onto the lane where it joins.
+                pts.Add(LanePoint(from, from.end).at);
+                for (int i = 1; i + 1 < slip.points.Count; i++) pts.Add(slip.points[i]);
+                pts.Add(LanePoint(to, to.start).at);
+                m.speed = Math.Min(from.speed, to.speed) * TURN_SHARE;
+                m.turn = Turn.Right;
+            }
             else if (j.roundabout)
             {
                 RingCurve(j, from, to, pts, m);
@@ -851,7 +882,7 @@ namespace Porchlight.Life
                 foreach (int id in j.movements)
                 {
                     var m = movements[id];
-                    if (m.turn == Turn.Right && lanes[m.from].road == slip.fromEdge && lanes[m.to].road == slip.toEdge)
+                    if (m.turn == Turn.Right && lanes[m.from].pocket && lanes[m.from].road == slip.fromEdge && lanes[m.to].road == slip.toEdge)
                     {
                         m.slip = true;
                         m.signal = false;

@@ -95,7 +95,8 @@ CLIENT_ARGS=(
   -s "standardFlowEnabled=true"
   -s "implicitFlowEnabled=false"
   -s "directAccessGrantsEnabled=false"
-  -s "serviceAccountsEnabled=false"
+  # Its service account keeps the realm's admin role in step with ADMIN_EMAILS (server/src/admins.ts).
+  -s "serviceAccountsEnabled=true"
   -s "frontchannelLogout=true"
   # Exact, not a wildcard: the one callback the auth service serves (at each address it's served at).
   -s "redirectUris=$REDIRECTS"
@@ -111,6 +112,19 @@ else
   kc create clients -r "$REALM" "${CLIENT_ARGS[@]}" >/dev/null
   echo "client $CLIENT_ID created"
 fi
+
+# --- The admin role ----------------------------------------------------------
+# Admins are whoever ADMIN_EMAILS (the server's .env) names, and nobody else. The server grants this realm role
+# to them as they sign in and takes it from anyone else (server/src/admins.ts), so the admin console shows who
+# they are. That's done as the web client's service account, which needs to read and change users' roles
+# (and view-realm, to read the role itself).
+if ! kc get "roles/admin" -r "$REALM" --fields name >/dev/null 2>&1; then
+  kc create roles -r "$REALM" -s name=admin -s "description=Porchlight admin: given only to the addresses in the server's ADMIN_EMAILS" >/dev/null
+  echo "role admin created"
+fi
+kc add-roles -r "$REALM" --uusername "service-account-$CLIENT_ID" --cclientid realm-management \
+  --rolename view-users --rolename manage-users --rolename query-users --rolename view-realm >/dev/null
+echo "service account may keep the admin role in step"
 
 # --- Required actions --------------------------------------------------------
 # Nothing should interrupt a sign-in to ask for something. Google supplies the

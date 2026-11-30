@@ -7,6 +7,7 @@ import { Client } from '@colyseus/sdk';
 import { SESSION_COOKIE } from '../src/app.ts';
 import { seal } from '../src/cookies.ts';
 import { startGameServer, type GameServer } from '../src/multiplayer/index.ts';
+import { settleEditedTowns } from '../src/multiplayer/edit.ts';
 import { MemoryPersistence, STARTER_TOWNS, rehouse, revOf, starterTowns, withRev } from '../src/multiplayer/persistence.ts';
 import { CLOSE_TOWN_REBUILT, MSG_NOTICE, MSG_SPAWN, MSG_TOWN_REBUILDING } from '../src/multiplayer/protocol.ts';
 import type { DraftAnswer, DraftClient } from '../src/sim/draft.ts';
@@ -25,9 +26,15 @@ const NEW_HOUSES = PORCHLIGHT.houses.slice(1);
 /** The draft worker, as the routes see it: what it's asked, and answers made up to suit. */
 const asked: Record<string, unknown>[] = [];
 let planProblems: { level: string; text: string; at: number[] | null }[] = [];
+/** Held, a day says how it's going and waits for it to be let go (the loader's test). */
+let dayGate: Promise<void> | null = null;
 const fakeDraft: DraftClient = {
-  async request(req): Promise<DraftAnswer> {
+  async request(req, _coalesce, progress): Promise<DraftAnswer> {
     asked.push(req);
+    if (req.op === 'day' && dayGate) {
+      progress?.({ stage: req.skeleton ? 'Living the day: 6:00 AM' : 'Growing the town', done: req.skeleton ? 0.3 : 0 });
+      await dayGate;
+    }
     if (req.op === 'plan') return { ok: true, ms: 5, town: { roads: [] }, problems: planProblems, changes: req.base ? { population: [100, 98] } : null };
     if (req.op === 'houses') return { ok: true, houses: NEW_HOUSES };
     if (req.op === 'day') return { ok: true, ms: 9, day: { trips: req.skeleton ? 2 : 1 } };
@@ -36,7 +43,10 @@ const fakeDraft: DraftClient = {
   close() {},
 };
 
-const token = (sub: string) => seal(SECRET, { sub, name: `Person ${sub}`, email: null, idToken: 't' }, 3600);
+// Everyone signs in with <sub>@example.com; `editor` is the admin (ADMIN_EMAILS), and `unvouched` has the admin's
+// address but the identity provider didn't vouch for it.
+const token = (sub: string) =>
+  seal(SECRET, { sub, name: `Person ${sub}`, email: sub === 'unvouched' ? 'editor@example.com' : `${sub}@example.com`, idToken: 't', ...(sub === 'unvouched' ? { verified: false } : {}) }, 3600);
 
 async function api(sub: string, method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
   const res = await fetch(`${base}${path}`, {
@@ -64,7 +74,6 @@ async function until(what: string, check: () => boolean, ms = 3000): Promise<voi
 const q = (key: string) => encodeURIComponent(key);
 
 before(async () => {
-  const editor = await persistence.account('editor', 'Person editor');
   game = await startGameServer({
     port: 0,
     appUrl: APP,
@@ -72,7 +81,7 @@ before(async () => {
     persistence,
     handleSignals: false,
     draft: fakeDraft,
-    editors: editor.id,
+    admins: new Set(['editor@example.com']),
     rebuildSeconds: 0.3,
     handler: async (_req, res) => {
       res.writeHead(404);
@@ -86,9 +95,8 @@ after(async () => {
   await game.server.gracefullyShutdown(false);
 });
 
-test('someone not in EDITORS can see the towns but not edit the ones that come with the game; their own, they can', async () => {
-  const theirs = (await api('stranger', 'GET', '/mp/edit/towns')).json;
-  assert.equal(theirs.find((t: { key: string }) => t.key === PORCHLIGHT.key).editable, false);
+test('only an admin can edit streets: everyone else is refused every editor route, even for a town of their own', async () => {
+  assert.equal((await api('stranger', 'GET', '/mp/edit/towns')).status, 403);
   assert.equal((await api('editor', 'GET', '/mp/edit/towns')).json.find((t: { key: string }) => t.key === PORCHLIGHT.key).editable, true);
 
   assert.equal((await api('stranger', 'GET', `/mp/edit/draft?town=${q(PORCHLIGHT.key)}`)).status, 403);
@@ -99,11 +107,16 @@ test('someone not in EDITORS can see the towns but not edit the ones that come w
   assert.equal(asked.length, 0, 'the worker was never asked');
   assert.equal((await fetch(`${base}/mp/edit/towns`)).status, 401);
 
-  // A town they made is theirs to edit, and nobody else's (not even an editor's: it's private).
+  // Not even a town they made: the editor is admin-only. An admin can't edit it either (it's private: not theirs to enter).
   const made = await api('stranger', 'POST', '/mp/towns', { name: 'Elsewhere', key: 'seed=elsewhere' });
   assert.equal(made.status, 201);
-  assert.equal((await api('stranger', 'GET', `/mp/edit/draft?town=${q('seed=elsewhere')}`)).status, 200);
+  assert.equal((await api('stranger', 'GET', `/mp/edit/draft?town=${q('seed=elsewhere')}`)).status, 403);
   assert.equal((await api('editor', 'GET', `/mp/edit/draft?town=${q('seed=elsewhere')}`)).status, 404);
+  // The admin's address, unvouched for by the identity provider, isn't an admin.
+  assert.equal((await api('unvouched', 'GET', `/mp/edit/draft?town=${q(PORCHLIGHT.key)}`)).status, 403);
+  assert.equal((await api('unvouched', 'GET', '/mp/edit/towns')).status, 403);
+  // The game's skeleton lookup is anyone's (it grows edited towns).
+  assert.notEqual((await api('stranger', 'GET', `/mp/towns/skeleton?key=${q(PORCHLIGHT.key)}`)).status, 403);
   // A revision of a town is that town: its key can't be made again.
   assert.equal((await api('editor', 'POST', '/mp/towns', { name: 'Copy', key: 'seed=elsewhere&rev=2' })).status, 409);
 });
@@ -138,6 +151,29 @@ test('drafts: made from the town as it is, kept, and thrown away', async () => {
   assert.deepEqual(asked.at(-1), { op: 'plan', key: PORCHLIGHT.key, skeleton, base: { key: PORCHLIGHT.key, skeleton: null } });
   const day = await api('editor', 'POST', '/mp/edit/day', { town: PORCHLIGHT.key, skeleton });
   assert.deepEqual(day.json, { draft: { trips: 2 }, live: { trips: 1 } });
+});
+
+test("a day's loader: each run's stage and how far through while it runs, nothing once it's done; an admin's alone", async () => {
+  let release = () => {};
+  dayGate = new Promise((r) => (release = r));
+  const progress = () => api('editor', 'GET', `/mp/edit/day/progress?town=${q(PORCHLIGHT.key)}`);
+  assert.deepEqual((await progress()).json, { running: false }, 'nothing under way');
+  const running = api('editor', 'POST', '/mp/edit/day', { town: PORCHLIGHT.key, skeleton: { v: 1, center: [1, 1] } });
+  await until('the day to say how it is going', () => true);
+  let now = (await progress()).json;
+  for (let k = 0; k < 50 && !(now.draft && now.live); k++) {
+    await new Promise((r) => setTimeout(r, 20));
+    now = (await progress()).json;
+  }
+  assert.equal(now.running, true);
+  assert.deepEqual(now.draft, { stage: 'Living the day: 6:00 AM', done: 0.3 });
+  assert.deepEqual(now.live, { stage: 'Growing the town', done: 0 });
+  assert.ok(Number.isInteger(now.seconds), 'how long it has been running');
+  assert.equal((await api('stranger', 'GET', `/mp/edit/day/progress?town=${q(PORCHLIGHT.key)}`)).status, 403, 'only an admin');
+  release();
+  dayGate = null;
+  assert.equal((await running).status, 200);
+  assert.deepEqual((await progress()).json, { running: false }, 'done: nothing under way');
 });
 
 test('households are rehoused to the nearest free house, north to south', () => {
@@ -245,4 +281,48 @@ test('commit: errors turn it down; otherwise a revision, the key bumped, househo
   assert.equal((await api('editor', 'POST', '/mp/edit/commit', { town: newKey, skeleton, message: 'again' })).status, 200);
   const stale = await persistence.commit({ townId: town.id, key: newKey, skeleton, houses: NEW_HOUSES, message: 'late', by: 'x' }).catch((e: Error) => e);
   assert.ok(stale instanceof Error && /changed this town first/.test(stale.message));
+});
+
+test("on starting, an edited town's houses are the generator's now: a revision's kept list follows it, and those whose house went move", async () => {
+  // Its own store: Porchlight edited once, with a household in A and one in B.
+  const p = new MemoryPersistence();
+  const town = (await p.listTowns((await p.account('a', 'A')).id)).find((t) => t.key === PORCHLIGHT.key)!;
+  const people: string[] = [];
+  for (const [sub, [x, y]] of [['a', A], ['b', B]] as const) {
+    const acc = await p.account(sub, sub);
+    const c = await p.createCharacter(acc.id, `C${sub}`, null);
+    await p.moveToTown(acc.id, c.id, town.id);
+    await p.claimHome(acc.id, c.id, x, y);
+    people.push(c.id);
+  }
+  const { key } = await p.commit({ townId: town.id, key: PORCHLIGHT.key, skeleton: { v: 1 }, houses: PORCHLIGHT.houses, message: 'edit', by: 'x' });
+
+  // The generator now: the same, so nothing's asked of the store.
+  const asks: Record<string, unknown>[] = [];
+  let now: [number, number][] = PORCHLIGHT.houses;
+  const worker: DraftClient = { request: async (req) => (asks.push(req), { ok: true, houses: now }), close() {} };
+  const lines: string[] = [];
+  await settleEditedTowns(p, worker, (l) => lines.push(l));
+  assert.deepEqual(asks, [{ op: 'houses', key, skeleton: { v: 1 } }]);
+  assert.equal(lines.length, 0);
+
+  // A new build without house A: the revision takes the new list, A's household moves (and is told), B's stays.
+  now = NEW_HOUSES;
+  await settleEditedTowns(p, worker, (l) => lines.push(l));
+  assert.equal(lines.length, 1);
+  assert.deepEqual(p.revisions.find((r) => r.key === key)!.houses, NEW_HOUSES);
+  assert.notDeepEqual(p.characters.get(people[0])!.house, { x: A[0], y: A[1] });
+  assert.deepEqual(p.characters.get(people[1])!.house, { x: B[0], y: B[1] });
+  assert.match((await p.takeNotices(people[0]))[0], /house is gone/);
+  // And a claim of A's turned down, one of the new list's taken.
+  const acc = await p.account('c', 'c');
+  const c = await p.createCharacter(acc.id, 'Cc', null);
+  await p.moveToTown(acc.id, c.id, town.id);
+  await assert.rejects(p.claimHome(acc.id, c.id, A[0], A[1]), /no house there/);
+  const free = NEW_HOUSES.find(([x, y]) => ![...p.characters.values()].some((ch) => ch.house?.x === x && ch.house?.y === y))!;
+  await p.claimHome(acc.id, c.id, free[0], free[1]);
+
+  // A worker that can't answer leaves the town as it was.
+  await settleEditedTowns(p, { request: async () => ({ ok: false, error: 'down' }), close() {} }, (l) => lines.push(l));
+  assert.deepEqual(p.revisions.find((r) => r.key === key)!.houses, NEW_HOUSES);
 });

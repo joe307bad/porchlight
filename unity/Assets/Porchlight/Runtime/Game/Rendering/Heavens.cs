@@ -93,6 +93,9 @@ namespace Porchlight.Rendering
             for (int i = 0; i < field.Length; i++) field[i] = Part("clouds " + i, root.transform, fieldMesh, fieldMaterial);
         }
 
+        /// <summary>0 below `lo`, 1 above `hi`, eased between (Numbers.Edge, which a check tests).</summary>
+        static float Edge(float lo, float hi, float x) => (float)Porchlight.Core.Numbers.Edge(lo, hi, x);
+
         /// <summary>
         /// Place and fade the sky for this frame (once the camera's placed). `fogNear`: where
         /// the close camera's fog begins; `focus`: what the camera looks at (world).
@@ -104,7 +107,9 @@ namespace Porchlight.Rendering
             if (cloudsOut < 0) cloudsOut = isNight ? 0 : 1;
             cloudsOut = Mathf.MoveTowards(cloudsOut, isNight ? 0 : 1, Time.deltaTime * CLOUD_FADE);
             float day = cloudsOut * cloudsOut * (3 - 2 * cloudsOut);
-            float night = Mathf.SmoothStep(0.6f, 0.95f, dusk);
+            // Unity's Mathf.SmoothStep(a, b, t) eases between a and b (it isn't an edge): SmoothStep(0.6, 0.95, 0) is 0.6,
+            // which left the stars out at 60% all day. Edges, then the ease.
+            float night = Edge(0.6f, 0.95f, dusk);
             var view = camera.transform;
 
             // The shell: round the camera, inside the fog (close) or filling the view as a level camera's would (orbit).
@@ -126,7 +131,7 @@ namespace Porchlight.Rendering
             shell.localScale = new Vector3(r, r, r);
             shellClouds.localRotation = Quaternion.Euler(0, t * DRIFT, 0);
 
-            var tint = Color.Lerp(Color.white, Sunset, Mathf.SmoothStep(0.05f, 0.5f, dusk)) * Mathf.Lerp(1, 0.6f, dusk);
+            var tint = Color.Lerp(Color.white, Sunset, Edge(0.05f, 0.5f, dusk)) * Mathf.Lerp(1, 0.6f, dusk);
             cloudRenderer.enabled = day > 0.01f;
             cloudMaterial.SetColor(BaseColor, new Color(tint.r, tint.g, tint.b, 0.95f * day));
 

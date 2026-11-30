@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ENTITY_KINDS, POPULATION_COLUMNS, congestionWidth, describeInside, figures, heldText, holdBars, indoorRadius, indoors, marketText, ofKind, type TownLife } from '../src/life.ts';
+import { ENTITY_KINDS, POPULATION_COLUMNS, buildingFacts, buildingTitle, congestionWidth, dayLines, describeInside, hoursText, figures, heldText, holdBars, indoorRadius, indoors, marketText, ofKind, type DayEntry, type DayView, type TownLife } from '../src/life.ts';
 import { HIDDEN, RECORD, readRecord } from '../src/protocol.ts';
 import { buildingIndexAt } from '../src/zoning.ts';
 
@@ -173,4 +173,59 @@ test('given someone at the market, then they are their own kind on the map', () 
   const kind = ENTITY_KINDS.find((k) => k.id === 'person:m')!;
   assert.equal(kind.letter, 'm');
   assert.deepEqual(ofKind(new Map([['t', { ...life, kinds: { cars: '', people: 'wm-m' } }]]), kind), [['t', 1], ['t', 3]]);
+});
+
+test("given a shop clicked, then its name, what it is, its size, today's hours and its window are said", () => {
+  const shop = {
+    town: 'a',
+    building: 12,
+    kind: 'Shop',
+    floors: 2,
+    area: 1240,
+    homes: 1,
+    jobs: 4,
+    name: "Brekke's Bakery",
+    what: 'Bakery',
+    display: 'Food',
+    hours: { open: true, opens: '9:00 AM', closes: '6:00 PM' },
+    inside: [],
+  };
+  assert.equal(buildingTitle(shop), "Brekke's Bakery");
+  assert.equal(buildingFacts(shop), 'Bakery · 2 floors · 1,240 m² · 1 home · 4 jobs');
+  assert.equal(hoursText(shop.hours), 'Open till 6:00 PM · from 9:00 AM');
+  assert.equal(hoursText({ open: false, opens: '9:00 AM', closes: '6:00 PM' }), 'Shut · open 9:00 AM–6:00 PM');
+  assert.equal(hoursText({ open: false, shut: 'Thanksgiving' }), 'Shut today (Thanksgiving)');
+  assert.equal(hoursText(undefined), null);
+});
+
+test('given a house or an older server, then a building is called what it is and its number', () => {
+  assert.equal(buildingTitle({ building: 3, kind: 'House' }), 'House 3');
+  assert.equal(buildingTitle({ building: 3, kind: 'PetrolStation', name: 'Gas' }), 'Gas');
+  assert.equal(buildingTitle({ building: 3 }), 'Building 3');
+  assert.equal(buildingFacts({ town: 'a', building: 3, kind: 'House', floors: 1, homes: 2, inside: [] }), '1 floor · 2 homes');
+});
+
+test("given a long day, then it's cut to the hours round now, and opened out it's all of it, each place to click", () => {
+  const entry = (status: DayEntry['status'], i: number, place?: DayEntry['place']): DayEntry => ({ at: i, time: `${i}:00`, tomorrow: false, what: `Shop: ${i}`, mode: null, status, note: null, place });
+  const day: DayView = {
+    who: 'Worker',
+    rule: '',
+    decides: '',
+    entries: [
+      ...Array.from({ length: 8 }, (_, i) => entry('done', i, { building: i, name: `Shop ${i}` })),
+      entry('now', 8, { gate: 0 }),
+      ...Array.from({ length: 7 }, (_, i) => entry(i === 0 ? 'next' : 'later', 9 + i, i === 2 ? { market: true } : { building: 20 + i })),
+    ],
+  };
+  const cut = dayLines(day);
+  assert.equal(cut.earlier, 3);
+  assert.equal(cut.later, 3);
+  assert.equal(cut.lines.length, 5 + 1 + 4);
+  const all = dayLines(day, true);
+  assert.equal(all.lines.length, 16, 'every entry');
+  assert.equal(all.earlier + all.later, 0, 'nothing left out');
+  assert.equal(all.lines[0].building, 0, 'a place to open');
+  assert.equal(all.lines[8].building, null, 'a gate: nothing to open');
+  assert.equal(all.lines[11].building, null, 'the market: nothing to open');
+  assert.equal(all.lines[12].building, 23);
 });

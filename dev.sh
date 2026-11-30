@@ -12,7 +12,7 @@
 # Hub's usual place).
 #
 #   ./dev.sh                          at http://localhost:5173/
-#   ./dev.sh --host jbhs --no-game    at http://jbhs:5173/, for other machines (a desktop
+#   ./dev.sh --host devbox --no-game    at http://devbox:5173/, for other machines (a desktop
 #                                     app built on a Mac, set to that server), without the web game
 #   ./dev.sh --build                  build the web game first, even if it looks up to date
 #
@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --build) BUILD_GAME=yes ;;
     --no-game) BUILD_GAME=no ;;
-    --host) PUBLIC_HOST="${2:?--host needs a name, e.g. --host jbhs}"; shift ;;
+    --host) PUBLIC_HOST="${2:?--host needs a name, e.g. --host devbox}"; shift ;;
     *) echo "unknown option: $1 (see the top of dev.sh)" >&2; exit 2 ;;
   esac
   shift
@@ -36,7 +36,8 @@ export PUBLIC_URL="http://$PUBLIC_HOST:5173"
 export APP_URL="$PUBLIC_URL"
 export KEYCLOAK_ISSUER="$PUBLIC_URL/realms/porchlight"
 export KEYCLOAK_INTERNAL_URL="http://localhost:8080/realms/porchlight"
-export EDITORS="*"
+# Admins (server/src/admins.ts): the seeded dev user, so the street editor's there to try. Set ADMIN_EMAILS to change it.
+export ADMIN_EMAILS="${ADMIN_EMAILS:-dev@porchlight.local}"
 # Anywhere but localhost: listen for other machines too.
 if [ "$PUBLIC_HOST" != localhost ]; then export HOST=0.0.0.0; fi
 

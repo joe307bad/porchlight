@@ -139,6 +139,38 @@ jobs:
         run: dotnet run --project "unity/Tools~/Checks" -c Release -- traffic-day server/towns 2
       - name: Game — the town's life, rule by rule (players in the road, signals, parking, buses, the wire)
         run: dotnet run --project "unity/Tools~/Checks" -c Release -- life server/towns
+      # Nobody wanders: a stroll is a Walk in someone's day, on foot and home again; and townsfolk a player stops or
+      # leads about are held where they're said to be, then back to their day (docs/npc-company.md).
+      - name: Game — everyone out has a day of their own; walks on foot and home; townsfolk in a player's company
+        run: |
+          dotnet run --project "unity/Tools~/Checks" -c Release -- walks server/towns
+          dotnet run --project "unity/Tools~/Checks" -c Release -- company server/towns
+      # Parked cars are dark (flagged parked by the life, and over the wire); no stars by day.
+      - name: Game — parked cars' lamps off, flagged over the wire; no stars by day; the camera behind you as you run
+        run: |
+          dotnet run --project "unity/Tools~/Checks" -c Release -- lamps server/towns
+          dotnet run --project "unity/Tools~/Checks" -c Release -- sky
+          dotnet run --project "unity/Tools~/Checks" -c Release -- camera
+      # Shops' identities and signs (docs/streetscape.md#signs).
+      - name: Game — every shop a name, a window display and a sign of its own; each town's signs keep to its faces and palette
+        run: dotnet run --project "unity/Tools~/Checks" -c Release -- storefronts server/towns
+      # An editor's buildings and junctions (Gen/BuildingEdits.cs, Design.cs's asked-for slips): taken away,
+      # changed, named, favourites kept through a regeneration; slip roads laid or the town says why not.
+      - name: Game — an editor's buildings and slip roads
+        run: dotnet run --project "unity/Tools~/Checks" -c Release -- buildingedits server/towns
+      # An editor's drawn streets (Gen/Banks.cs, Streets.cs): the land shaped round them (no lake against a kerb, no
+      # puddle, no new rock, graded under the slope a street may climb), their loose ends joined; and nowhere in any
+      # town do two cul-de-sacs' bulbs overlap.
+      # And an existing road changed (EditRoadsCheck.cs): a street curved, turned at a corner and squared off, a main
+      # road bent; laid as drawn, the old one gone.
+      - name: Game — the land round a drawn street, roads changed, and cul-de-sacs apart
+        run: |
+          dotnet run --project "unity/Tools~/Checks" -c Release -- drawnroads server/towns 4
+          dotnet run --project "unity/Tools~/Checks" -c Release -- editroads server/towns 3
+          dotnet run --project "unity/Tools~/Checks" -c Release -- bulbs server/towns 24
+      # Shops' windows and floors dressed for what they sell (Interiors.DISPLAYS, Tools~/storefronts/displays.py).
+      - name: Game — every shop's window dressed for what it sells, facing the street
+        run: dotnet run --project "unity/Tools~/Checks" -c Release -- displays
       # The town's calendar (docs/town-calendar.md): holidays, school terms, rosters, the school run, market day.
       - name: Game — weekends and holidays, 180 school days, children taken to school, the Saturday market
         run: dotnet run --project "unity/Tools~/Checks" -c Release -- calendar server/towns
@@ -312,6 +344,23 @@ jobs:
           CURRENT=$(aws secretsmanager get-secret-value --secret-id "$SECRET_ID" --query SecretString --output text)
           UPDATED=$(jq --arg id "$GOOGLE_CLIENT_ID" --arg secret "$GOOGLE_CLIENT_SECRET" \
             '.GOOGLE_CLIENT_ID = $id | .GOOGLE_CLIENT_SECRET = $secret' <<<"$CURRENT")
+          if [ "$UPDATED" != "$CURRENT" ]; then
+            aws secretsmanager put-secret-value --secret-id "$SECRET_ID" --secret-string "$UPDATED" >/dev/null
+            echo "updated"
+          fi
+
+      # Who's an admin (server/src/admins.ts): the repository secret ADMIN_EMAILS (comma-separated addresses), kept
+      # out of this public repo, into the box's secret, where deploy.sh writes it into the server's .env.
+      - name: Admins into Secrets Manager
+        env:
+          ADMIN_EMAILS: ${{ secrets.ADMIN_EMAILS }}
+        run: |
+          if [ -z "$ADMIN_EMAILS" ]; then
+            echo "::warning::ADMIN_EMAILS not set; leaving whatever the secret already holds (none: nobody is an admin)"
+            exit 0
+          fi
+          CURRENT=$(aws secretsmanager get-secret-value --secret-id "$SECRET_ID" --query SecretString --output text)
+          UPDATED=$(jq --arg a "$ADMIN_EMAILS" '.ADMIN_EMAILS = $a' <<<"$CURRENT")
           if [ "$UPDATED" != "$CURRENT" ]; then
             aws secretsmanager put-secret-value --secret-id "$SECRET_ID" --secret-string "$UPDATED" >/dev/null
             echo "updated"
