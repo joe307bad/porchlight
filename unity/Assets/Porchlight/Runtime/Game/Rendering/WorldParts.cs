@@ -314,7 +314,7 @@ namespace Porchlight.Rendering
         }
 
         /// <summary>What a shop's room shows (its Storefront's display: its window and floor dressed for it), or null.</summary>
-        Display? DisplayIn(Room room)
+        Porchlight.Explore.Display? DisplayIn(Room room)
         {
             if (room.style != HouseStyle.Shop || room.buildingId < 0 || room.buildingId >= model.buildings.Count) return null;
             var kind = model.buildings[room.buildingId].kind;

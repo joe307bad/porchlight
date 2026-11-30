@@ -2738,12 +2738,13 @@ namespace Porchlight.App
             // perhaps a few doors along), the way to each as to a house.
             var favorites = new List<(string name, string where, bool on, Action go)>();
             var m = iso.world?.model;
+            string here = TownSpace(TownKey)?.name ?? (townNames.TryGetValue(TownKey, out var tn) ? tn : null);
             if (m != null)
                 foreach (var (building, fname) in BuildingEdits.Favorites(m))
                 {
                     var b = m.buildings[building];
                     if (b.tiles.Count == 0) continue;
-                    string id = $"favorite:{building}", townKey = TownKey, townName = TownLabel(TownKey), label = fname;
+                    string id = $"favorite:{building}", townKey = TownKey, townName = here, label = fname;
                     int x = b.tiles[0].x, y = b.tiles[0].y;
                     favorites.Add((fname, null, tripTo == id, () => DirectionsTo(id, townKey, townName, x, y, label)));
                 }
