@@ -46,6 +46,10 @@ export const SPEEDS = [
 export const PERSON = '#e9e4ff';
 /** The focus's ring and its way ahead. */
 export const FOCUS = '#ffcf4a';
+/** A roundabout picked out on the map: its rim and arrows, and its island (the game's map has the same). */
+export const ROUNDABOUT = { rim: '#e8a33d', island: '#4f8a46' } as const;
+/** Half a roundabout's ring of road across (tiles): a main road's. */
+const ROUNDABOUT_HALF = 0.8;
 /** The congestion slider's streets. */
 export const CONGESTED = '#ff4d4d';
 /** People indoors, drawn on their buildings. */
@@ -103,6 +107,8 @@ interface StreetPaths {
   /** Every park's outline, rings and holes (filled even-odd), and where each one's tree goes, with how big it is across (tiles). */
   parks: Path2D;
   parkMarks: { x: number; y: number; across: number }[];
+  /** Each roundabout, county frame: its middle and the radius of its ring (tiles). */
+  roundabouts: { x: number; y: number; r: number }[];
   highways: Path2D;
   towns: CountyMap['towns'];
   spaces: Path2D;
@@ -121,7 +127,9 @@ function buildPaths(map: CountyMap): StreetPaths {
   const zones = ZONES.map(() => new Path2D());
   const parks = new Path2D();
   const parkMarks: StreetPaths['parkMarks'] = [];
+  const roundabouts: StreetPaths['roundabouts'] = [];
   for (const t of map.towns) {
+    for (const r of t.roundabouts ?? []) if (r.length >= 3 && r[2] > 0) roundabouts.push({ x: t.x0 + r[0], y: t.y0 + r[1], r: r[2] });
     for (const b of t.buildings ?? []) zones[b[0]]?.rect(t.x0 + b[1], t.y0 + b[2], b[3] - b[1], b[4] - b[2]);
     for (const p of t.parks ?? []) {
       for (const r of p.rings) {
@@ -157,7 +165,7 @@ function buildPaths(map: CountyMap): StreetPaths {
   for (const s of map.spaces) spaces.rect(s.x0, s.y0, s.width, s.height);
   // Paths under streets, streets under main roads.
   const streets = [...byKey.values()].sort((a, b) => b.kind - a.kind || a.width - b.width);
-  return { streets, zones, parks, parkMarks, highways, towns: map.towns, spaces, labels: streetLabels(map.towns), bounds: { x0, y0, x1, y1 } };
+  return { streets, zones, parks, parkMarks, roundabouts, highways, towns: map.towns, spaces, labels: streetLabels(map.towns), bounds: { x0, y0, x1, y1 } };
 }
 
 export class MapRenderer {
@@ -768,6 +776,7 @@ export class MapRenderer {
         ctx.lineWidth = Math.max(s.width, (s.kind === 2 ? 0.6 : 0.9) * px);
         ctx.stroke(s.path);
       }
+      this.drawRoundabouts(ctx, px);
     }
     // A tree in each park big enough on screen to hold one, and the word too where there's room.
     if (this.layers.zoning) this.drawParkMarks(ctx);
@@ -783,6 +792,51 @@ export class MapRenderer {
         const s = this.toScreen(t.x0 + t.width / 2, t.y0);
         ctx.fillStyle = '#8193a6';
         ctx.fillText(t.name, s.x, s.y - 4);
+      }
+    }
+  }
+
+  /**
+   * Each roundabout picked out over the streets: its ring of road round a green island, inside an amber rim that's
+   * a few pixels across however far out, so they can be found zoomed out; close in, arrows round the ring the way
+   * the traffic goes.
+   */
+  private drawRoundabouts(ctx: CanvasRenderingContext2D, px: number): void {
+    const list = this.paths.roundabouts;
+    if (!list.length) return;
+    const ring = (x: number, y: number, r: number) => {
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, 2 * Math.PI);
+    };
+    for (const { x, y, r } of list) {
+      const road = r + ROUNDABOUT_HALF;
+      // The rim: a band outside the ring, never thinner than a few pixels, and the whole never smaller than a dot.
+      const band = Math.max(0.35, 2.5 * px);
+      const rim = Math.max(road + band, 5 * px);
+      ring(x, y, rim);
+      ctx.fillStyle = ROUNDABOUT.rim;
+      ctx.fill();
+      ring(x, y, rim - band);
+      ctx.fillStyle = '#3a4654';
+      ctx.fill();
+      ring(x, y, Math.max(r - ROUNDABOUT_HALF, Math.min(2 * px, rim / 2)));
+      ctx.fillStyle = ROUNDABOUT.island;
+      ctx.fill();
+      // The way round, once the ring is big enough on screen to hold arrows: as the cars go (RoadNet.RingCurve).
+      if (r / px < 8) continue;
+      ctx.fillStyle = ROUNDABOUT.rim;
+      const h = Math.max(ROUNDABOUT_HALF * 0.7, 3 * px);
+      for (let k = 0; k < 3; k++) {
+        const a = (k * 2 * Math.PI) / 3 + Math.PI / 6;
+        const cx = x + r * Math.cos(a), cy = y + r * Math.sin(a);
+        const fx = Math.sin(a), fy = -Math.cos(a);
+        const sx = Math.cos(a), sy = Math.sin(a);
+        ctx.beginPath();
+        ctx.moveTo(cx + fx * h, cy + fy * h);
+        ctx.lineTo(cx - fx * h * 0.6 + sx * h * 0.7, cy - fy * h * 0.6 + sy * h * 0.7);
+        ctx.lineTo(cx - fx * h * 0.6 - sx * h * 0.7, cy - fy * h * 0.6 - sy * h * 0.7);
+        ctx.closePath();
+        ctx.fill();
       }
     }
   }

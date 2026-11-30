@@ -70,6 +70,9 @@ namespace Porchlight.UI
         public static readonly Color GridColor = Coords.Rgb(90, 76, 52, 0.22f);
         public static readonly Color Spawn = Coords.Hex(0xc2412d);
         public static readonly Color SpawnRing = Coords.Hex(0xfff8e8);
+        /// <summary>A roundabout picked out on the map: its rim and arrows, and its island.</summary>
+        public static readonly Color RoundaboutRim = Coords.Hex(0xe8a33d);
+        public static readonly Color RoundaboutIsland = Coords.Hex(0x6f9a4e);
 
         static readonly Color32[] Terrain =
         {
@@ -654,6 +657,57 @@ namespace Porchlight.UI
             p.Stroke();
         }
 
+        /// <summary>
+        /// Each roundabout as it is on the ground, a ring of road round a green island, and picked out: a bright
+        /// rim outside the ring and arrows round it the way traffic goes, so one reads as a
+        /// roundabout at any zoom, not as a crossing. Over the roads, as the island covers where they meet.
+        /// </summary>
+        void Roundabouts(Painter2D p)
+        {
+            if (model.design == null) return;
+            double half = RoadWidth(RoadKind.Main) / 2;
+            foreach (var n in model.design.nodes)
+            {
+                if (n == null || n.form != JunctionForm.Roundabout || n.node < 0 || n.node >= model.roads.nodes.Count) continue;
+                var c = S(model.roads.nodes[n.node].at);
+                float r = L(n.radius);
+                float road = L(n.radius + half);
+                // Picked out: a band outside the ring, never thinner than a few pixels, the whole never smaller than a dot.
+                float band = Math.Max(L(0.35), 2.5f);
+                float rim = Math.Max(road + band, 5);
+                p.fillColor = BlueprintStyle.RoundaboutRim;
+                Disc(p, c, rim);
+                p.fillColor = BlueprintStyle.Road(RoadKind.Main);
+                Disc(p, c, rim - band);
+                p.fillColor = BlueprintStyle.RoundaboutIsland;
+                Disc(p, c, Math.Max(L(n.radius - half), Math.Min(2, rim / 2)));
+                // The way round, as the cars go (RoadNet.RingCurve), once the ring's big enough to hold arrows.
+                if (r < 8) continue;
+                p.fillColor = BlueprintStyle.RoundaboutRim;
+                float h = Math.Max(L(half * 0.7), 3);
+                for (int k = 0; k < 3; k++)
+                {
+                    double a = k * Math.PI * 2 / 3 + Math.PI / 6;
+                    var at = new Vector2(c.x + r * (float)Math.Cos(a), c.y + r * (float)Math.Sin(a));
+                    var ahead = new Vector2((float)Math.Sin(a), -(float)Math.Cos(a));
+                    var side = new Vector2((float)Math.Cos(a), (float)Math.Sin(a));
+                    p.BeginPath();
+                    p.MoveTo(at + ahead * h);
+                    p.LineTo(at - ahead * h * 0.6f + side * h * 0.7f);
+                    p.LineTo(at - ahead * h * 0.6f - side * h * 0.7f);
+                    p.ClosePath();
+                    p.Fill();
+                }
+            }
+        }
+
+        static void Disc(Painter2D p, Vector2 c, float r)
+        {
+            p.BeginPath();
+            p.Arc(c, r, new Angle(0), new Angle(360));
+            p.Fill();
+        }
+
         void DrawLayer(string id, MeshGenerationContext ctx)
         {
             if (model == null) return;
@@ -778,6 +832,7 @@ namespace Porchlight.UI
                             p.Fill();
                         }
                     }
+                    Roundabouts(p);
                     break;
                 }
                 case "bridges":

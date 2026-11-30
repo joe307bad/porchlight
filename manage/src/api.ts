@@ -24,6 +24,8 @@ export interface CountyMap {
     buildings: number[][] | null;
     /** Its parks (the game's Explore/Parks.cs): each one's middle [x, y], and its outline's rings, each flat [x0, y0, x1, y1, ...], in the town's tiles; null if not known. */
     parks?: { at: [number, number]; rings: number[][] }[] | null;
+    /** Its roundabouts: [x, y, radius] each, the middle of the ring (the game's junction design), in the town's tiles; null if not known. */
+    roundabouts?: number[][] | null;
   }[];
   spaces: { kind: string; x0: number; y0: number; width: number; height: number }[];
   highways: number[][];

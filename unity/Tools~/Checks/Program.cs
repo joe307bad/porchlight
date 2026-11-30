@@ -284,7 +284,9 @@ static class Program
         // And its parks (Parks.cs): each one's middle and outline, Manage's green.
         var parks = Porchlight.Explore.Parks.Encode(model).Select(p =>
             $"{{ \"at\": [{R(p.at[0])}, {R(p.at[1])}], \"rings\": [{string.Join(", ", p.rings.Select(r => "[" + string.Join(",", r.Select(R)) + "]"))}] }}");
-        System.IO.File.WriteAllText(output, $"{{\n  \"key\": {Quoted(key)},\n  \"roads\": [\n    {string.Join(",\n    ", roads)}\n  ],\n  \"names\": [{string.Join(", ", names)}],\n  \"zoning\": {summary},\n  \"buildings\": [\n    {string.Join(",\n    ", buildings)}\n  ],\n  \"parks\": [\n    {string.Join(",\n    ", parks)}\n  ]\n}}\n");
+        // And its roundabouts: [x, y, radius] each (Manage picks them out).
+        var rings = Porchlight.Explore.Markings.Rings(model, layout).Select(r => $"[{R(r.at.x)},{R(r.at.y)},{R(r.radius)}]");
+        System.IO.File.WriteAllText(output, $"{{\n  \"key\": {Quoted(key)},\n  \"roads\": [\n    {string.Join(",\n    ", roads)}\n  ],\n  \"names\": [{string.Join(", ", names)}],\n  \"zoning\": {summary},\n  \"buildings\": [\n    {string.Join(",\n    ", buildings)}\n  ],\n  \"parks\": [\n    {string.Join(",\n    ", parks)}\n  ],\n  \"roundabouts\": [{string.Join(", ", rings)}]\n}}\n");
         Console.WriteLine($"{doc.GetProperty("name").GetString()}: {layout.roads.Count} streets, {zoning.buildings.Count} buildings ({zoning.homes} homes, {zoning.jobs} jobs), {parks.Count()} parks to {output}");
         return 0;
     }

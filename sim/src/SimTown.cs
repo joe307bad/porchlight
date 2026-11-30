@@ -37,6 +37,14 @@ namespace Porchlight.Sim
         public readonly TownZoning zoning;
         /// <summary>Its parks, for Manage's map: each one's middle and outline (Parks.Encode).</summary>
         public readonly List<(double[] at, List<double[]> rings)> parks;
+        /// <summary>Its roundabouts for Manage's map: [x, y, radius] each, tiles, the town's frame (Checks roadmap writes the same).</summary>
+        public readonly List<double[]> roundabouts;
+
+        public static List<double[]> Roundabouts(TownModel model, IsoLayout layout)
+        {
+            double R(double v) => Math.Round(v * 10) / 10;
+            return Markings.Rings(model, layout).Select(r => new[] { R(r.at.x), R(r.at.y), R(r.radius) }).ToList();
+        }
         public readonly Traffic traffic;
         public readonly List<Pedestrian> people = new List<Pedestrian>();
         /// <summary>Townsfolk made with the town (the rest got out of cars someone took).</summary>
@@ -71,6 +79,7 @@ namespace Porchlight.Sim
             streets = StreetNaming.Name(model, layout.roads);
             zoning = Zoning.Plan(model, layout);
             parks = Parks.Encode(model);
+            roundabouts = Roundabouts(model, layout);
             // ExploreView.Populate, in the same order, so each car and person here is the game's.
             traffic = new Traffic(model, layout, zoning, new Rng($"{model.seed}::traffic"), Catalog.PickCarModel);
             // Everyone out on foot is one of the town's people with a day of their own (no wanderers: a stroll is a
