@@ -1790,6 +1790,9 @@ namespace Porchlight.App
         {
             door.Close();
             root.AddToClassList("choosing");
+            // An edited town's houses are its edit's: grown without it, the picker would offer the unedited town's,
+            // and the server turns those down ("There's no house there.").
+            await FetchSkeleton(c.home.townKey);
             await Run(ShowTownSteps(c.home.townKey), "town/");
             autoFit = true;
             map.Fit();
@@ -1833,7 +1836,8 @@ namespace Porchlight.App
 
         IEnumerable<string> ShowTownSteps(string key)
         {
-            if (key == TownKey) yield break;
+            // The same town, unless it was grown from its key alone and its edit's here now.
+            if (key == TownKey && !(@params.rev > 0 && @params.skeleton == null && Skeletons.Has(key))) yield break;
             var state = ParseUrlState(key);
             sidebar.SetParams(state.@params);
             foreach (var step in RegenerateSteps(state.seed ?? RandomSeed(), state.@params)) yield return step;
