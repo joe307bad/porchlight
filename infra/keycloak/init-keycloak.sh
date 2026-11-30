@@ -116,13 +116,14 @@ fi
 # --- The admin role ----------------------------------------------------------
 # Admins are whoever ADMIN_EMAILS (the server's .env) names, and nobody else. The server grants this realm role
 # to them as they sign in and takes it from anyone else (server/src/admins.ts), so the admin console shows who
-# they are. That's done as the web client's service account, which needs to read and change users' roles.
+# they are. That's done as the web client's service account, which needs to read and change users' roles
+# (and view-realm, to read the role itself).
 if ! kc get "roles/admin" -r "$REALM" --fields name >/dev/null 2>&1; then
   kc create roles -r "$REALM" -s name=admin -s "description=Porchlight admin: given only to the addresses in the server's ADMIN_EMAILS" >/dev/null
   echo "role admin created"
 fi
 kc add-roles -r "$REALM" --uusername "service-account-$CLIENT_ID" --cclientid realm-management \
-  --rolename view-users --rolename manage-users --rolename query-users >/dev/null
+  --rolename view-users --rolename manage-users --rolename query-users --rolename view-realm >/dev/null
 echo "service account may keep the admin role in step"
 
 # --- Required actions --------------------------------------------------------
