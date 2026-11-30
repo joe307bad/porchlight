@@ -20,7 +20,7 @@ import { REACH, doing, type PlayerView } from './world.ts';
 import { PARK, ZONES } from './zoning.ts';
 import { editableTowns, openEditor } from './edit/api.ts';
 import { AdminOnly } from './admin.tsx';
-import { ENTITY_KINDS, dayLines, describeInside, heldText, holdBars, streetBetween, streetName, streetText, untilText, type BuildingLife, type CongestedStreet, type Congestion, type EntityFocus, type FocusTarget, type TownLife, marketText } from './life.ts';
+import { ENTITY_KINDS, buildingFacts, buildingTitle, dayLines, describeInside, hoursText, heldText, holdBars, streetBetween, streetName, streetText, untilText, type BuildingLife, type Named, type CongestedStreet, type Congestion, type EntityFocus, type FocusTarget, type TownLife, marketText } from './life.ts';
 import { CALENDAR, CONGESTION, PAGE, TABS, crumbLabel, population, tabEntities, type Crumb, type Memory, type TownMemory } from './crumbs.ts';
 
 const REFRESH_MS = 250;
@@ -53,6 +53,10 @@ interface Props {
   onFocus: (t: FocusTarget) => void;
   /** The building open, and who's in it. */
   building: BuildingLife | null;
+  /** Open one of a town's buildings (a place in someone's day): a crumb on. */
+  onBuilding: (town: string, building: number) => void;
+  /** A building's name, once heard: for its crumb. */
+  buildingName: (town: string, building: number) => string | undefined;
   /** The car or person open (the simulation's latest on them), or a word on why there's none. */
   focus: EntityFocus | null;
   focusNote: string | null;
@@ -140,10 +144,10 @@ export function Panel(p: Props) {
               {p.crumbs.map((c, i) => (
                 <li key={i}>
                   {i === p.crumbs.length - 1 ? (
-                    <span aria-current="page">{crumbLabel(c, townName, p.personName)}</span>
+                    <span aria-current="page">{crumbLabel(c, townName, p.personName, p.buildingName)}</span>
                   ) : (
                     <button className="link" onClick={() => p.onCrumb(i)}>
-                      {crumbLabel(c, townName, p.personName)}
+                      {crumbLabel(c, townName, p.personName, p.buildingName)}
                     </button>
                   )}
                 </li>
@@ -169,7 +173,7 @@ export function Panel(p: Props) {
             />
           )}
           {top.at === 'entity' && (
-            <FocusView f={p.focus} note={p.focusNote} town={townName(top.town)} following={p.followingFocus} onFollow={p.onFollowFocus} onFocus={p.onFocus} />
+            <FocusView f={p.focus} note={p.focusNote} town={townName(top.town)} following={p.followingFocus} onFollow={p.onFollowFocus} onFocus={p.onFocus} onBuilding={p.onBuilding} />
           )}
           {top.at === 'building' && (p.building ? <Building building={p.building} onFocus={p.onFocus} /> : <p className="sub line">Looking…</p>)}
         </div>
@@ -615,15 +619,61 @@ export function simMissingNote(sim: boolean | undefined, running: boolean, asked
       };
 }
 
-/** The building clicked: who's inside, a line each, and when each goes out next; click someone to follow them. */
-function Building({ building, onFocus }: { building: BuildingLife; onFocus: (t: FocusTarget) => void }) {
+/** People a building names, a row each: click one to follow them. */
+function People({ label, people, count, town, onFocus }: { label: string; people: Named[]; count: number; town: string; onFocus: (t: FocusTarget) => void }) {
+  if (count === 0) return null;
   return (
-    <section aria-label="Who's in the building">
-      <h2 className="line">{building.inside.length === 0 ? 'Nobody in' : `${building.inside.length}${building.inside.length >= 50 ? '+' : ''} inside`}</h2>
-      <ul className="list">
-        {describeInside(building).map((line, i) => (
+    <>
+      <h3 className="day-head">
+        {label} · {count}
+      </h3>
+      <ul className="list" aria-label={label}>
+        {people.map((w) => (
+          <li key={w.id}>
+            <button className="row line" onClick={() => onFocus({ town, kind: 'person', id: w.id })} title={`${w.name} · ${kindWord(w.kind)}`}>
+              <span className="name">{w.name}</span>
+              <span className="sub">{kindWord(w.kind)}</span>
+            </button>
+          </li>
+        ))}
+        {count > people.length && <li className="sub line">{count - people.length} more</li>}
+      </ul>
+    </>
+  );
+}
+
+const kindWord = (k: string) => (k === 'AtHome' ? 'at home' : k === 'CommuterIn' ? 'commuter' : k.toLowerCase());
+
+/**
+ * The building clicked: what it is (a shop's name and trade, its sign, what's in its window, today's hours), its size,
+ * who works and lives there, and who's in now and when each goes out next. Click anyone to follow them.
+ */
+function Building({ building: b, onFocus }: { building: BuildingLife; onFocus: (t: FocusTarget) => void }) {
+  const hours = hoursText(b.hours);
+  return (
+    <section className="building" aria-label="Building">
+      <header className="focus-head line">
+        <h2 title={buildingTitle(b)}>{buildingTitle(b)}</h2>
+        {b.named && <span className="tag" title="Named by an admin">named</span>}
+      </header>
+      {b.sign && (
+        <p className="sign-chip line" aria-label="Its sign" title={`${b.sign.shape} board, ${b.sign.edge.toLowerCase()} edge, ${b.sign.mount === 'Fascia' ? 'over the front' : 'on a bracket'}, in ${b.sign.font}`}>
+          <span className={`sign-board shape-${b.sign.shape.toLowerCase()}`} style={{ background: b.sign.board, color: b.sign.ink }}>
+            {b.sign.words}
+          </span>
+          <span className="sub">{b.sign.slogan}</span>
+        </p>
+      )}
+      <p className="sub line">{buildingFacts(b)}</p>
+      {hours && <p className={`line ${b.hours?.open ? 'open' : 'shut'}`}>{hours}</p>}
+      {b.display && b.display !== 'General' && <p className="sub line">In the window: {b.display.toLowerCase()}</p>}
+      <People label="Works here" people={b.staff ?? []} count={b.staffCount ?? 0} town={b.town} onFocus={onFocus} />
+      <People label="Lives here" people={b.residents ?? []} count={b.residentCount ?? 0} town={b.town} onFocus={onFocus} />
+      <h3 className="day-head">{b.inside.length === 0 ? 'Nobody in' : `${b.inside.length}${b.inside.length >= 50 ? '+' : ''} inside`}</h3>
+      <ul className="list" aria-label="Who's in the building">
+        {describeInside(b).map((line, i) => (
           <li key={line}>
-            <button className="row line" onClick={() => onFocus({ town: building.town, kind: 'person', id: building.inside[i].id })} title={line}>
+            <button className="row line" onClick={() => onFocus({ town: b.town, kind: 'person', id: b.inside[i].id })} title={line}>
               <span className="name">{line}</span>
             </button>
           </li>
@@ -644,6 +694,7 @@ function FocusView({
   following,
   onFollow,
   onFocus,
+  onBuilding,
 }: {
   f: EntityFocus | null;
   note: string | null;
@@ -651,6 +702,7 @@ function FocusView({
   following: boolean;
   onFollow: (on: boolean) => void;
   onFocus: (t: FocusTarget) => void;
+  onBuilding: (town: string, building: number) => void;
 }) {
   if (!f) return <p className="sub line">{note ?? 'Looking…'}</p>;
   const what =
@@ -691,31 +743,60 @@ function FocusView({
         ))}
         {next.length === 0 && <li className="sub line">Nothing next</li>}
       </ol>
-      <DayList f={f} />
+      <DayList f={f} onBuilding={(b) => onBuilding(f.town, b)} />
     </section>
   );
 }
 
-/** A person's day (a car's: its owner's): what they've done, the times a player stopped them, and what's to come. */
-function DayList({ f }: { f: EntityFocus }) {
-  const day = dayLines(f.day);
+/**
+ * A person's day (a car's: its owner's): what they've done, the times a player stopped them, and what's to come.
+ * Opens out to the whole of it ("N earlier", "N more planned"); each place in it opens that building.
+ */
+function DayList({ f, onBuilding }: { f: EntityFocus; onBuilding: (building: number) => void }) {
+  const [all, setAll] = useState(false);
+  const day = dayLines(f.day, all);
   if (day.lines.length === 0) return null;
   return (
     <>
-      <h3 className="day-head">{f.kind === 'person' ? 'Their day' : "Its driver's day"}</h3>
+      <h3 className="day-head">
+        {f.kind === 'person' ? 'Their day' : "Its driver's day"}
+        {all && (
+          <button className="link small" onClick={() => setAll(false)}>
+            less
+          </button>
+        )}
+      </h3>
       <ol className="queue day" aria-label="Their day">
-        {day.earlier > 0 && <li className="sub line">{day.earlier} earlier</li>}
+        {day.earlier > 0 && (
+          <li className="sub line">
+            <button className="link" onClick={() => setAll(true)}>
+              {day.earlier} earlier
+            </button>
+          </li>
+        )}
         {day.lines.map((l, i) => (
           <li key={i} className={`line ${l.status}`} title={l.note ? `${l.text} · ${l.note}` : l.text}>
             <span className="when">{l.when}</span>
             <span className="mark">{l.mark}</span>
             <span className="what">
-              {l.text}
+              {l.building !== null ? (
+                <button className="link place" onClick={() => onBuilding(l.building!)} title="Open this building">
+                  {l.text}
+                </button>
+              ) : (
+                l.text
+              )}
               {l.note && <span className="note"> · {l.note}</span>}
             </span>
           </li>
         ))}
-        {day.later > 0 && <li className="sub line">{day.later} more planned</li>}
+        {day.later > 0 && (
+          <li className="sub line">
+            <button className="link" onClick={() => setAll(true)}>
+              {day.later} more planned
+            </button>
+          </li>
+        )}
       </ol>
     </>
   );

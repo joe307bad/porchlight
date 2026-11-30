@@ -42,7 +42,7 @@ Each hold is kept on the person as an `Encounter` (`Person.met`, the last 6). It
 - **What decides what's next** (`day.decides`): while held, it starts with "A player has them …".
 - **`met`**: the raw list, in seconds, for anything that wants the numbers.
 
-Manage's focus panel shows the next few steps, then **Their day**: the latest 5 things they've done (✓ made, ✗ failed, ◆ a player stopped them), what's under way (▶), and the next 4 planned (→, ·), with counts for anything trimmed (`dayLines` in `manage/src/life.ts`).
+Manage's focus panel shows the next few steps, then **Their day**: the latest 5 things they've done (✓ made, ✗ failed, ◆ a player stopped them), what's under way (▶), and the next 4 planned (→, ·), with counts for anything trimmed that open it out to the whole day (`dayLines` in `manage/src/life.ts`). Each place in it is named (a shop or civic building by its name) and opens that building.
 
 ## Everyone else's screen
 

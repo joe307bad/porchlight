@@ -227,9 +227,42 @@ test('the town has a life: a clock, people indoors, a day\'s figures, and the wo
     assert.ok(/[wshcm]/.test(kinds.people) || /x/.test(kinds.people), 'some townsfolk of a kind');
     // Who's in the fullest building, and when each next goes out.
     const [fullest, n] = [...life.inside].sort((a, b) => b[1] - a[1])[0];
-    const answer = (await pool.ask(key, 'building', fullest)) as { inside: { id: number; kind: string }[] } | null;
+    type About = {
+      building: number;
+      kind: string;
+      floors: number;
+      name?: string;
+      what?: string;
+      display?: string;
+      hours?: { open: boolean; opens?: string; closes?: string; shut?: string };
+      residents: { id: number; name: string }[];
+      residentCount: number;
+      staff: { id: number; name: string }[];
+      staffCount: number;
+      inside: { id: number; kind: string }[];
+    };
+    const answer = (await pool.ask(key, 'building', fullest)) as About | null;
     assert.ok(answer, 'the worker answers');
+    assert.equal(answer!.building, fullest, 'the building asked about');
     assert.equal(answer!.inside.length, Math.min(50, n), 'everyone inside (up to 50) listed');
+    assert.ok(answer!.kind && answer!.floors >= 1, 'what it is and how tall');
+    assert.ok(answer!.residentCount + answer!.staffCount > 0, 'someone lives or works where people are');
+    // Every shop: a name, what it sells, its window, today's hours, and who works there (each by name).
+    const shops: About[] = [];
+    // (Zoned mixed-use or retail: Zoning.Zone 1 and 2. Each ask waits on a tick, so only a few.)
+    for (let b = 0, asked = 0; b < town.zoning!.buildings.length && shops.length < 4 && asked < 24; b++) {
+      if (town.zoning!.buildings[b][0] !== 1 && town.zoning!.buildings[b][0] !== 2) continue;
+      asked++;
+      const s = (await pool.ask(key, 'building', b)) as About;
+      if (s?.kind === 'Shop') shops.push(s);
+    }
+    assert.ok(shops.length > 0, 'the town has shops');
+    for (const s of shops) {
+      assert.ok(s.name && s.what && s.display, `a shop's name, trade and window (${s.name}: ${s.what}, ${s.display})`);
+      assert.ok(s.hours && (s.hours.shut || (s.hours.opens && s.hours.closes)), `its hours today (${JSON.stringify(s.hours)})`);
+      for (const p of [...s.staff, ...s.residents]) assert.ok(p.name && Number.isInteger(p.id), 'each by name, to click');
+    }
+    assert.ok(shops.some((s) => s.staffCount > 0), 'shops have staff');
     // A car on the road: who's driving and what they're up to; an empty slot: nobody.
     const v = new DataView(town.cars.buffer, town.cars.byteOffset, town.cars.byteLength);
     // (Only slots drawn are asked about: at night nearly all are empty, and each ask waits on a tick.)
@@ -306,7 +339,8 @@ test('Manage focuses on a car or townsperson: found where it\'s drawn, followed 
     assert.ok(person, 'a person indoors');
     assert.equal(person!.doing, 'Indoors');
     assert.equal(person!.tree[0].q, 'Where are they?');
-    assert.match(person!.tree[0].a, new RegExp(`building ${fullest}\\b`), 'the building as Manage knows it (zoning\'s order)');
+    const where = inside as unknown as { name?: string };
+    assert.match(person!.tree[0].a, where.name ? new RegExp(where.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) : new RegExp(`building ${fullest}\\b`), "the building by its name, or as Manage knows it (zoning's order)");
     assert.ok(person!.queue.some((x) => x.what.startsWith('Set off')), 'their next trip is in their queue');
     // Their day: where they are in it, and what decides what's next.
     assert.ok(person!.day && typeof person!.day.decides === 'string' && person!.day.decides.length > 0, 'what decides what they do next');

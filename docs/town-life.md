@@ -1327,8 +1327,13 @@ serves:
   the number of people inside.
 - **Hovering** a building says its number (its place in the town's list of
   buildings, the same number its breadcrumb shows) and how many are inside.
-- **Clicking** a building lists them at the top of the panel, with when
-  each next goes out; click someone for their focus.
+- **Clicking** a building opens it in the panel: what it is (a shop's name,
+  what it sells, its sign drawn small in its own shape and colours, what's
+  in its window, and whether it's open now and its hours today), its floors,
+  floor area, homes and jobs, who works there and who lives there (each by
+  name), and who's inside now with when each next goes out. Click anyone for
+  their focus. This is `GET /mp/sim/building` (`TownLife.AboutBuilding`); the
+  shop's identity is `Explore/Storefronts.cs`, the same the game draws.
 
 **The sidebar** is breadcrumbs (`manage/src/crumbs.ts`), and shows only
 what each one is for:
@@ -1337,8 +1342,8 @@ what each one is for:
 | --- | --- |
 | **County** | The towns, a line each with its people. |
 | **› A town** | Collapsible sections, as the game's own sidebar has them (`Sidebar.cs`: a heading with a › that turns when open). First its congestion (below), then one for each sort of thing out in it now, with how many: Cars (residents', commuters', through traffic), Vans, Buses, People (workers, students, out on errands, commuters on foot), Parked, Boats. Sorts with none out are left out. Opening one closes the others, and clicking an open heading closes it. A list shows 40 at a time, each with the simulation's line ("Ada Brekke · Going to work, by car · trip 1 of 3 today"); "Show more" adds 40. |
-| **› Car 12 / Ada Brekke** | One car or townsperson (by name, once their focus has answered), followed on the map: what it is, what it's doing and its next four steps. A car says whose it is ("Ada Brekke's car"). Its driver or car (the person/car button) takes its place, so toggling between them stays one crumb under the town or building. |
-| **› Building n** | Who's inside (a building clicked on the map, by its number). Each person is a crumb further on. |
+| **› Car 12 / Ada Brekke** | One car or townsperson (by name, once their focus has answered), followed on the map: what it is, what it's doing and its next four steps, then their day. A car says whose it is ("Ada Brekke's car"). Its driver or car (the person/car button) takes its place, so toggling between them stays one crumb under the town or building. Their day is cut to the hours round now; "N earlier" or "N more planned" opens it out to all of it. Each place in it ("Work: Brekke's Bakery") opens that building, a crumb on from them. |
+| **› Brekke's Bakery / House 7** | A building, by its name once it's answered (a building clicked on the map, or a place in someone's day). Each person in it is a crumb further on. |
 
 **Room for it all.** Inside a town the sidebar itself never scrolls. The
 headings stay where they are, the ones before the open section above it and

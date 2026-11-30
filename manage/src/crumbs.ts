@@ -84,9 +84,15 @@ export function onTo(stack: Crumb[], target: FocusTarget, fresh = false): Crumb[
   return [...stack, crumb];
 }
 
-/** On to a building clicked on the map: the county, its town, it. */
-export function onToBuilding(town: string, building: number): Crumb[] {
-  return [...intoTown(town), { at: 'building', town, building }];
+/**
+ * On to a building: clicked on the map, the county, its town, it; from someone in the same town (a place in their
+ * day, their home or work), a crumb on from them (in place of a building they came from).
+ */
+export function onToBuilding(town: string, building: number, from?: Crumb[]): Crumb[] {
+  const crumb: Crumb = { at: 'building', town, building };
+  const top = from?.[from.length - 1];
+  if (from && top && top.at === 'entity' && top.town === town) return [...from, crumb];
+  return [...intoTown(town), crumb];
 }
 
 /** Back to crumb i (and everything after it gone). */
@@ -100,9 +106,14 @@ export function sameTarget(a: FocusTarget, b: FocusTarget): boolean {
 
 /**
  * A crumb's word: the county, a town's name, "Car 12", a person's name once it's known ("Ada Brekke"; till then
- * "Person 40"), "Building 7" (its number, as the map's hover has it).
+ * "Person 40"), a building's name once known ("Brekke's Bakery", "House 7"; till then "Building 7").
  */
-export function crumbLabel(c: Crumb, townName: (key: string) => string, personName?: (town: string, id: number) => string | undefined): string {
+export function crumbLabel(
+  c: Crumb,
+  townName: (key: string) => string,
+  personName?: (town: string, id: number) => string | undefined,
+  buildingName?: (town: string, building: number) => string | undefined,
+): string {
   switch (c.at) {
     case 'county':
       return 'County';
@@ -112,7 +123,7 @@ export function crumbLabel(c: Crumb, townName: (key: string) => string, personNa
       if (c.target.kind === 'car') return `Car ${c.target.id}`;
       return personName?.(c.town, c.target.id) ?? `Person ${c.target.id}`;
     case 'building':
-      return `Building ${c.building}`;
+      return buildingName?.(c.town, c.building) ?? `Building ${c.building}`;
   }
 }
 

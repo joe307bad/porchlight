@@ -287,7 +287,12 @@ namespace Porchlight.Sim
                 else if (q.kind == "building")
                 {
                     int id = q.i >= 0 && q.i < town.zoning.buildings.Count ? town.zoning.buildings[q.i].buildingId : -1;
-                    if (id >= 0) answer = new { building = q.i, inside = life.Inside(id) };
+                    var about = id >= 0 ? life.AboutBuilding(id) : null;
+                    if (about != null)
+                    {
+                        about["building"] = q.i;
+                        answer = about;
+                    }
                 }
             }
             Send(OUT_ANSWER, Json(new { ask = q.ask, answer }));

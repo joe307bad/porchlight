@@ -1425,3 +1425,49 @@ p {
     display: none;
   }
 }
+
+/* A building: its sign as a little board in its own colours, today's hours, the places in a day to click. */
+.building .tag {
+  font-size: 11px;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+.sign-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+.sign-board {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 8px;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  border-radius: 2px;
+}
+.sign-board.shape-rounded { border-radius: 6px; }
+.sign-board.shape-pill,
+.sign-board.shape-oval { border-radius: 999px; }
+.sign-board.shape-arch { border-radius: 12px 12px 2px 2px; }
+.sign-board.shape-shield { border-radius: 2px 2px 12px 12px; }
+.sign-board.shape-notched { clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px); }
+.sign-board.shape-banner { clip-path: polygon(0 0, 100% 0, calc(100% - 6px) 50%, 100% 100%, 0 100%, 6px 50%); padding: 2px 12px; }
+.building .open { color: var(--good); }
+.building .shut { color: var(--muted); }
+.queue.day .link.place {
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline dotted;
+}
+.day-head .link.small {
+  margin-left: 8px;
+  font-size: 11px;
+}

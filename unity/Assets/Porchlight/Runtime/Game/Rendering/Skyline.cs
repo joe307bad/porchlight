@@ -250,14 +250,13 @@ namespace Porchlight.Rendering
             }
         }
 
-        /// <summary>The shop at a piece of a building (each piece of a row of shops is its own), or null for a house or church.</summary>
-        Storefront ShopAt(Placed p) =>
-            Storefronts.Of(model.seed, p.house.buildingId, p.house.kind == BuildingKind.Shop ? p.k : 0, p.house.kind);
+        /// <summary>The business in a building (one a building, as the townsfolk see it: Manage names the same), or null for a house or church.</summary>
+        Storefront ShopAt(Placed p) => Storefronts.Of(model.seed, p.house.buildingId, 0, p.house.kind);
 
         /// <summary>
         /// A shop's sign (or a civic building's), in its own style (SignBoards.Board): hung out over the sidewalk from
         /// an iron bracket at one end of its ground floor, lit both sides, or a fascia board flat across its front
-        /// over the door. One a piece of a row of shops; one for a civic building, on its first piece.
+        /// over the door. A shop's on each piece of its front (one business, a wide front); a civic building's, on its first.
         /// </summary>
         void AddShopSign(Placed p, MeshBuilder glow, int id)
         {
