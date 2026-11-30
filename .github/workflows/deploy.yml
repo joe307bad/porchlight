@@ -151,6 +151,9 @@ jobs:
           dotnet run --project "unity/Tools~/Checks" -c Release -- lamps server/towns
           dotnet run --project "unity/Tools~/Checks" -c Release -- sky
           dotnet run --project "unity/Tools~/Checks" -c Release -- camera
+      # Shops' identities and signs (docs/streetscape.md#signs).
+      - name: Game — every shop a name, a window display and a sign of its own; each town's signs keep to its faces and palette
+        run: dotnet run --project "unity/Tools~/Checks" -c Release -- storefronts server/towns
       # The town's calendar (docs/town-calendar.md): holidays, school terms, rosters, the school run, market day.
       - name: Game — weekends and holidays, 180 school days, children taken to school, the Saturday market
         run: dotnet run --project "unity/Tools~/Checks" -c Release -- calendar server/towns

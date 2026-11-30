@@ -13,6 +13,12 @@ namespace Porchlight.Life
         /// <summary>One of the town's people (TownLife.people[id]): "Ada Brekke".</summary>
         public static string Of(string townSeed, int person) => Pick($"{townSeed}::person::{person}");
 
+        /// <summary>A surname picked by `key` (a shop's owner: Explore/Storefronts.cs).</summary>
+        public static string Surname(string key) => LAST[(int)(new Rng(key).Next() * LAST.Length)];
+
+        /// <summary>A first name picked by `key`.</summary>
+        public static string FirstName(string key) => FIRST[(int)(new Rng(key).Next() * FIRST.Length)];
+
         public static int FirstCount => FIRST.Length;
         public static int LastCount => LAST.Length;
 

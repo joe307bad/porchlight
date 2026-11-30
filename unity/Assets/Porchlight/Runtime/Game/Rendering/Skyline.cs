@@ -41,16 +41,21 @@ namespace Porchlight.Rendering
         const double FLAG_HOIST = 6.95;
 
         static readonly int[] SIGN_COLOURS = { 0xffc044, 0xff7e44, 0xcf534f, 0x61cb8b, 0x6794d9, 0xf378f0, 0xfde4c7, 0xa878e8 };
-        static readonly string[] SHOP_NAMES =
-        {
-            "BAKERY", "CAFE", "BOOKS", "DINER", "FLOWERS", "HARDWARE", "BARBER", "TOYS", "DELI", "PHARMACY", "RECORDS", "PIZZA",
-            "BIKES", "TAILOR", "GROCER", "ANTIQUES", "CANDY", "DONUTS", "LAUNDRY", "SHOES", "HATS", "GIFTS", "TACOS", "NOODLES",
-        };
         static readonly string[] BILLBOARD_LINES =
         {
             "VISIT THE PARK", "FRESH PIE DAILY", "DRIVE SAFE", "GO TEAM!", "BIG SALE", "LIVE MUSIC", "SMILE!", "HOT COFFEE",
             "NOW OPEN", "SEE THE ZOO", "COUNTY FAIR", "READ MORE", "CALL HOME", "PORCHLIGHT", "STAY COOL", "BURGERS",
         };
+
+        /// <summary>A shop of the town's for a billboard to advertise (picked by `id`), or null if it has none.</summary>
+        Storefront AdvertisedShop(int id)
+        {
+            var shops = new List<Building>();
+            foreach (var b in model.buildings) if (b.kind == BuildingKind.Shop) shops.Add(b);
+            if (shops.Count == 0) return null;
+            var pick = shops[(int)(Layout.Hash(id, 76) * shops.Count)];
+            return Storefronts.Of(model.seed, pick.id, 0, pick.kind);
+        }
 
         /// <summary>Whether a renderer under a shell is in its dressing.</summary>
         static bool IsDressing(Transform t, Transform shell)
@@ -206,9 +211,16 @@ namespace Porchlight.Rendering
                     for (int di = -2; di <= 2; di++) for (int dj = -1; dj <= 1; dj++) used.Add((mid.i + di, mid.j + dj));
                     // Its two faces lit, front and back. The model's middle is BOARD_DEPTH_MID back of its footprint's.
                     var centre = new Vec2(at.x - p.Out.x * BOARD_DEPTH_MID * s, at.y - p.Out.y * BOARD_DEPTH_MID * s);
-                    int colour = SIGN_COLOURS[(int)(Layout.Hash(id, 75) * SIGN_COLOURS.Length)];
-                    string line = BILLBOARD_LINES[(int)(Layout.Hash(id, 76) * BILLBOARD_LINES.Length)];
-                    Panel(glow, centre, p.Out, h - 0.01 + BOARD_Z * s, BOARD_W * s, BOARD_H * s, 0.035 * s, colour, line, 0.62);
+                    // Most advertise one of the town's own shops, in its style; the rest, the town's own lines.
+                    var ad = Layout.Hash(id, 75) < 0.75 ? AdvertisedShop(id) : null;
+                    if (ad != null)
+                        Board(glow, centre, p.Out, h - 0.01 + BOARD_Z * s, BOARD_W * s, BOARD_H * s, 0.035 * s, ad, ad.name, true, ad.roof, ad.slogan);
+                    else
+                    {
+                        int colour = SIGN_COLOURS[(int)(Layout.Hash(id, 75) * SIGN_COLOURS.Length)];
+                        string line = BILLBOARD_LINES[(int)(Layout.Hash(id, 76) * BILLBOARD_LINES.Length)];
+                        Panel(glow, centre, p.Out, h - 0.01 + BOARD_Z * s, BOARD_W * s, BOARD_H * s, 0.035 * s, colour, line, 0.62);
+                    }
                 }
             }
             // A tank on a workshop's roof.
@@ -238,48 +250,45 @@ namespace Porchlight.Rendering
             }
         }
 
-        /// <summary>What a building's hanging sign says, by what it is (null: no sign).</summary>
-        static string SignFor(House house, int id) => house.kind switch
-        {
-            BuildingKind.Shop => SHOP_NAMES[(int)(Layout.Hash(id, 81) * SHOP_NAMES.Length)],
-            BuildingKind.Supermarket => "MARKET",
-            BuildingKind.PetrolStation => "GAS",
-            BuildingKind.Clinic => "CLINIC",
-            BuildingKind.FireStation => "FIRE DEPT",
-            BuildingKind.School => "SCHOOL",
-            BuildingKind.Hall => "TOWN HALL",
-            BuildingKind.Workshop => Layout.Hash(id, 81) < 0.5 ? "GARAGE" : "REPAIRS",
-            _ => null,
-        };
+        /// <summary>The shop at a piece of a building (each piece of a row of shops is its own), or null for a house or church.</summary>
+        Storefront ShopAt(Placed p) =>
+            Storefronts.Of(model.seed, p.house.buildingId, p.house.kind == BuildingKind.Shop ? p.k : 0, p.house.kind);
 
         /// <summary>
-        /// A sign hung out from a shop's (or a civic building's) front over the sidewalk, on an iron bracket over its
-        /// ground floor, lit both sides at night: one a piece, at one end of it, for most of them.
+        /// A shop's sign (or a civic building's), in its own style (SignBoards.Board): hung out over the sidewalk from
+        /// an iron bracket at one end of its ground floor, lit both sides, or a fascia board flat across its front
+        /// over the door. One a piece of a row of shops; one for a civic building, on its first piece.
         /// </summary>
         void AddShopSign(Placed p, MeshBuilder glow, int id)
         {
             if (p.house.style == HouseStyle.House || p.house.style == HouseStyle.Church) return;
-            string name = SignFor(p.house, id);
-            if (name == null || Layout.Hash(id, 82) >= (p.house.kind == BuildingKind.Shop ? 0.8 : 0.6)) return;
-            // Civic buildings: the one sign, on the first piece.
+            var f = ShopAt(p);
+            if (f == null || Layout.Hash(id, 82) >= (p.house.kind == BuildingKind.Shop ? 0.9 : 0.7)) return;
             if (p.house.kind != BuildingKind.Shop && p.k != 0) return;
             if (p.len < 0.5) return;
-            var m = library.Get(Catalog.SIGN_BRACKET);
-            const double s = SIGN_SCALE;
-            double side = Layout.Hash(id, 83) < 0.5 ? -1 : 1;
             double fwd = p.depth / 2 - Porchlight.Gen.BuildingsStage.DRAWN_INSET;
-            var wall = p.Point(side * (p.len / 2 - 0.16), fwd);
             double storey = HeightOf(p.shell.transform, p.model.ground.storey);
             double mount = Math.Min(storey + 0.12, TopOf(p) - 0.04);
             if (mount < 0.35) return;
+            double rot = DetMath.Atan2(p.Out.x, p.Out.y);
+            if (f.style.mount == SignMount.Fascia)
+            {
+                // Flat on the wall just over the shop front, most of its width.
+                double w = Math.Min(p.len * 0.78, 1.6), ht = Math.Min(0.2, w * 0.3);
+                var centre = p.Point(0, fwd + 0.025);
+                Board(glow, centre, p.Out, Math.Max(ht / 2 + 0.2, storey - ht * 0.15), w, ht, 0, f, f.name.Length <= 22 ? f.name : f.sign, false);
+                return;
+            }
+            const double s = SIGN_SCALE;
+            var m = library.Get(Catalog.SIGN_BRACKET);
+            double side = Layout.Hash(id, 83) < 0.5 ? -1 : 1;
+            var wall = p.Point(side * (p.len / 2 - 0.16), fwd);
             // Its footprint's middle is SIGN_DEPTH_MID out from the wall, and its arm SIGN_ARM_DOWN over its foot.
             var foot = new Vec2(wall.x + p.Out.x * SIGN_DEPTH_MID * s, wall.y + p.Out.y * SIGN_DEPTH_MID * s);
-            double rot = DetMath.Atan2(p.Out.x, p.Out.y);
             Dress(p, m, foot.x, foot.y, rot, s, s, s, mount - SIGN_ARM_DOWN * s);
-            var centre = new Vec2(wall.x + p.Out.x * SIGN_OUT * s, wall.y + p.Out.y * SIGN_OUT * s);
-            int colour = SIGN_COLOURS[(int)(Layout.Hash(id, 84) * SIGN_COLOURS.Length)];
+            var mid = new Vec2(wall.x + p.Out.x * SIGN_OUT * s, wall.y + p.Out.y * SIGN_OUT * s);
             // The board lies along the way out from the wall: its faces look up and down the street.
-            Panel(glow, centre, p.Along, mount - SIGN_DROP * s, SIGN_W * s, SIGN_H * s, 0.02 * s, colour, name, 0.8);
+            Board(glow, mid, p.Along, mount - SIGN_DROP * s, SIGN_W * s, SIGN_H * s, 0.02 * s, f, f.sign, true);
         }
 
         /// <summary>

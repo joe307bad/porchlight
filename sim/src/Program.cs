@@ -275,9 +275,9 @@ namespace Porchlight.Sim
                 if (q.kind == "car") answer = life.AboutCar(q.i);
                 else if (q.kind == "person")
                 {
-                    // The town's people slots come after its wanderers.
+                    // The town's people slots (a record before them: none, since there are no wanderers).
                     int slot = q.i - (town.basePeople - life.personSlots.Length);
-                    answer = slot >= 0 ? life.AboutPersonSlot(slot) : new { wanderer = true };
+                    answer = slot >= 0 ? life.AboutPersonSlot(slot) : new { empty = true };
                 }
                 else if (q.kind == "focus-car" || q.kind == "focus-person") answer = town.Focus(q.kind == "focus-car", q.by == "slot", q.i);
                 else if (q.kind == "ground") answer = town.Ground();

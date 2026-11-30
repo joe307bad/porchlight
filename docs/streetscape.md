@@ -146,14 +146,44 @@ shell's stretch. As a result:
 | **Turrets** | About one two-storey house in five gets a turret on a front corner, only at the outer end of a row of houses. It takes the house's colour variation, so the cap's cone matches its roof. |
 | **Cupolas** | Halls (town halls, schools, fire stations, clinics) get one in the middle of their roof, at the roof's real height there. |
 | **Roof kit** | Placed on the cells of a non-house roof that are flat all round. Some tall buildings get a billboard over the middle, facing the street. Workshops sometimes get one of Kenney's tanks. Up to three air conditioners go on top, never on each other. |
-| **Billboards** | Both faces are lit panels with a line of text, e.g. "FRESH PIE DAILY". |
-| **Hanging signs** | Most shops, and the civic buildings, hang one from an iron bracket over the sidewalk, just above the ground floor. It's a lit panel on both faces, in one of the palette's colours, with the shop's trade (BAKERY, RECORDS, TACOS) or the building's purpose (TOWN HALL, FIRE DEPT) in dark or light letters to suit. |
+| **Billboards** | Most advertise one of the town's own shops in that shop's style, with a slogan under its name, framed plain, in bulbs, in neon or in wood. The rest are lit panels with one of the town's lines, e.g. "FRESH PIE DAILY". |
+| **Shop signs** | Nearly every shop, and the civic buildings, has one, in the shop's own style (see [Signs](#signs)): hung from an iron bracket over the sidewalk, lit on both faces, or a fascia board flat across the front over the door. |
 | **Flags** | Halls, schools and fire stations (and some clinics and supermarkets) fly one: on a pole in front when there's yard there, else on the roof. |
 
 The billboard and sign panels are built in one `MeshBuilder` through the
 town's palette, with each panel's colour as its glow. This way they light up
 with the windows at night (`Materials.WindowGlow`). The text is TextMeshPro,
 like the street signs.
+
+### Signs
+
+Each shop has an identity (`Shared/Explore/Storefronts.cs`, worked out from the town's seed and
+the building, so every player's game, the server and Manage agree):
+
+- **A trade and a name.** It sells something (bakery, café, boutique, electronics, gallery, bistro,
+  and about thirty more, weighted so clothes, food and cafés are commonest). Its name is made
+  from that: "Brekke's Bakery", "The Copper Café", "Hahn & Lowe", "Maple Books", "Wilma's",
+  "Ortiz Hardware Works". The owner's surname comes from the townsfolk's name lists. The few words
+  that fit a small sign are the name, or its telling part.
+- **A window display.** Clothes, food, electronics, art, books, a restaurant's, or general wares,
+  from its trade.
+- **A sign style.** One of eight board shapes (rectangle, rounded, arched, notched, oval,
+  swallowtail banner, shield, pill), six edges (plain, inset border, double line, drop shadow,
+  scalloped, a marquee of bulbs that glow at night), a face, a board colour with an ink picked to
+  read on it (3:1 contrast or better), and a mount (bracket or fascia).
+
+To keep a town's signs coherent, the town picks a palette family (heritage, seaside pastel or
+neon) and five faces: always Inter, one script, and three more. Each trade leans towards the
+faces that suit it, so a bakery leans to a script and a hardware store to a slab. A neon town
+favours bulbs and double lines, and a heritage one borders and shadows. A street reads like one
+place with many owners.
+
+The faces are in `Resources/Porchlight/Fonts`. Besides the game's own Inter and Times New Normal,
+there are Bebas Neue, Lobster, Pacifico, Abril Fatface, Righteous, Rye, Bungee and Alfa Slab One
+(Google Fonts, SIL Open Font License, each licence beside it in `Signs/`). The game makes each
+into a dynamic TextMeshPro font the first time a sign wants it (`Rendering/SignBoards.cs`). The
+board, its edge and its bulbs are a fan of the lit sign mesh. `Checks storefronts` covers all of
+this.
 
 ### Flags (`Rendering/Flags.cs`)
 

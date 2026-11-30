@@ -322,7 +322,7 @@ namespace Porchlight.Sim
                 if (car) id = life.CarInSlot(i);
                 else
                 {
-                    // The townsfolk records: the wanderers, then the life's people slots, then drivers put out of cars someone took.
+                    // The townsfolk records: the life's people slots, then drivers put out of cars someone took.
                     int slot = i - (basePeople - life.personSlots.Length);
                     if (slot < 0 || slot >= life.personSlots.Length) return new { empty = true };
                     id = life.PersonInSlot(slot);
