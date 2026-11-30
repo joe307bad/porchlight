@@ -1,5 +1,5 @@
 // The desktop app's Settings: which server it plays on. The live one unless
-// another is chosen here (a dev server, ./dev.sh --host jbhs's http://jbhs:5173),
+// another is chosen here (a dev server, ./dev.sh --host devbox's http://devbox:5173),
 // kept by Platform.SaveServer; saving starts the game again there, signed in
 // there separately (NativeSignIn keeps a session for each server).
 //
@@ -29,7 +29,7 @@ namespace Porchlight.App
             card.Add(El.Text("The server: where the game signs in and plays. Saving starts the game again there.", "picker-hint"));
 
             string current = platform.Origin + "/";
-            var field = El.ClickToFocus(new TextField { value = current.TrimEnd('/'), isDelayed = false, textEdition = { placeholder = "http://jbhs:5173" } });
+            var field = El.ClickToFocus(new TextField { value = current.TrimEnd('/'), isDelayed = false, textEdition = { placeholder = "http://devbox:5173" } });
             field.AddToClassList("settings-field");
             card.Add(field);
             var note = El.Text("", "settings-note");

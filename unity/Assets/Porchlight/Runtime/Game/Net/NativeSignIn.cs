@@ -33,7 +33,7 @@ namespace Porchlight.App
 
         /// <summary>
         /// The session's file: "session" for the live server, and its own for any other (chosen in Settings, or
-        /// PORCHLIGHT_ORIGIN: "session-jbhs-5173"), so playing on one never signs the app out of another.
+        /// PORCHLIGHT_ORIGIN: "session-devbox-5173"), so playing on one never signs the app out of another.
         /// </summary>
         static string FilePath => Path.Combine(Application.persistentDataPath, FileName(Platform.Instance.Origin));
 

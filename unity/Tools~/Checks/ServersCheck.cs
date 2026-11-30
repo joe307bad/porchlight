@@ -12,7 +12,7 @@ using Porchlight.Net;
 
 static class ServersCheck
 {
-    const string DEV = "http://jbhs:5173/";
+    const string DEV = "http://devbox:5173/";
 
     public static int Run()
     {
@@ -56,10 +56,10 @@ static class ServersCheck
         }
 
         // Sign-ins kept apart, and addresses as typed.
-        Expect(ServerChoice.SessionFile(ServerChoice.LIVE) == "session" && ServerChoice.SessionFile(DEV) == "session-jbhs-5173",
+        Expect(ServerChoice.SessionFile(ServerChoice.LIVE) == "session" && ServerChoice.SessionFile(DEV) == "session-devbox-5173",
             "each server its own sign-in: the live one's never sent to a dev server");
-        Expect(ServerChoice.TryServer("jbhs:5173", out var typed) && typed == DEV, "a server typed without http:// is http", typed);
-        Expect(!ServerChoice.TryServer("ftp://jbhs", out _) && !ServerChoice.TryServer("", out _), "not a server: refused");
+        Expect(ServerChoice.TryServer("devbox:5173", out var typed) && typed == DEV, "a server typed without http:// is http", typed);
+        Expect(!ServerChoice.TryServer("ftp://devbox", out _) && !ServerChoice.TryServer("", out _), "not a server: refused");
 
         // The builds: releases locked, dev-mac.sh's choosable and an app of its own.
         string Read(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
