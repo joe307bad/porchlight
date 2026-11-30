@@ -187,7 +187,7 @@ namespace Porchlight.Model
             foreach (var s in ParamSpec.All) d[s.key] = p[s.key];
             var o = Normalize(d);
             o.rev = p.rev;
-            o.skeleton = p.skeleton;
+            o.skeleton = p.skeleton?.KeptInside((int)o.width, (int)o.height);
             return o;
         }
     }

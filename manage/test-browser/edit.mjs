@@ -106,7 +106,7 @@ try {
   check(slips === 1 && (await corners.first().isChecked()), `a slip road asked for, laid (${slips})`);
 
   // A road: from one junction to another, then bent by its handle.
-  await page.getByRole('button', { name: 'Draw road' }).click();
+  await page.getByRole('button', { name: 'Roads', exact: true }).click();
   const streetsBefore = await page.evaluate(() => window.editRenderer.town.roads.length);
   const nodes = await page.evaluate(() => {
     const t = window.editRenderer.town;
@@ -129,6 +129,53 @@ try {
   const bentPts = await page.evaluate(() => window.editRenderer.road?.handle);
   check(!!bentPts, 'the handle dragged: the road bent');
   check((await page.locator('.edit-tools').textContent()).length > 0 && (await page.getByRole('button', { name: 'Undo', exact: true }).first().getAttribute('title')).includes('Bend the road'), 'and undoable as "Bend the road"');
+
+  // An existing street: picked by clicking it, squared off into a right angle, then taken away.
+  await page.getByRole('button', { name: 'Another road' }).click();
+  const street = await page.evaluate(() => {
+    const t = window.editRenderer.town;
+    const len = (pts) => pts.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
+    const r = t.roads.find((x) => x.kind === 'street' && len(x.pts) > 10 && len(x.pts) < 40);
+    if (!r) return null;
+    // The point half way along it (where it's clicked).
+    let d = len(r.pts) / 2, mid = r.pts[0];
+    for (let i = 1; i < r.pts.length; i++) {
+      const l = Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]);
+      if (d <= l) {
+        mid = [r.pts[i - 1][0] + ((r.pts[i][0] - r.pts[i - 1][0]) * d) / l, r.pts[i - 1][1] + ((r.pts[i][1] - r.pts[i - 1][1]) * d) / l];
+        break;
+      }
+      d -= l;
+    }
+    return { a: r.pts[0], b: r.pts[r.pts.length - 1], mid };
+  });
+  check(!!street, 'a street to change');
+  const mid = street.mid;
+  await clickAt(mid);
+  await page.locator('.edit-road h2', { hasText: /^Change / }).waitFor({ timeout: 5000 });
+  check((await page.getByRole('radio', { name: 'Curve' }).getAttribute('aria-checked')) === 'true', 'clicked: picked to change, a curve to start with');
+  // The road picked (a piece of a drawn road is that whole road): squared off from its handle, the corner on the
+  // circle over its ends.
+  const picked = await page.evaluate(() => window.editRenderer.road);
+  await page.getByRole('radio', { name: 'Right angle' }).click();
+  await planned();
+  const corner = (() => {
+    const [a, b, h] = [picked.from, picked.to, picked.handle];
+    const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const r = Math.hypot(b[0] - a[0], b[1] - a[1]) / 2;
+    let dx = h[0] - m[0], dy = h[1] - m[1], d = Math.hypot(dx, dy);
+    if (d < 1e-6) [dx, dy, d] = [-(b[1] - a[1]), b[0] - a[0], 2 * r];
+    return [m[0] + (dx / d) * r, m[1] + (dy / d) * r];
+  })();
+  const near = (c) => page.evaluate((c) => Math.min(...window.editRenderer.town.roads.flatMap((r) => r.pts.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1])))), c);
+  const atCorner = await near(corner);
+  check(atCorner < 2.5, `squared off: a road turns a right angle there (${atCorner.toFixed(2)} tiles from the corner)`);
+  check((await page.getByRole('button', { name: 'Undo', exact: true }).first().getAttribute('title')).includes('Square off'), 'and undoable as "Square off …"');
+  const onOld = () => page.evaluate((m) => window.editRenderer.town.roads.some((r) => r.kind !== 'main' && r.pts.some((p) => Math.hypot(p[0] - m[0], p[1] - m[1]) < 0.6)), mid);
+  check(!(await onOld()), 'the old straight street gone from under it');
+  await page.getByRole('button', { name: 'Take it away' }).click();
+  await planned();
+  check((await near(corner)) > 2.5 && !(await onOld()), 'taken away: neither the new nor the old there');
 
   // A building: named, a favourite, made a shop, then taken away.
   await page.getByRole('button', { name: 'Buildings', exact: true }).click();

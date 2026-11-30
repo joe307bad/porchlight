@@ -82,6 +82,7 @@ dotnet run --project "unity/Tools~/Checks" -- sky                               
 dotnet run --project "unity/Tools~/Checks" -- storefronts server/towns               # every shop a name, display and sign of its own; each town's signs coherent
 dotnet run --project "unity/Tools~/Checks" -- buildingedits server/towns             # an editor's buildings taken away, changed, named, favourites rematched; slips asked for
 dotnet run --project "unity/Tools~/Checks" -- drawnroads server/towns 4              # the land shaped round a drawn street: no lake against it, no puddle, no new rock, graded; its ends joined
+dotnet run --project "unity/Tools~/Checks" -- editroads server/towns 3               # an existing road changed: a street curved, cornered, squared off; a main road bent; laid as drawn, the old one gone
 dotnet run --project "unity/Tools~/Checks" -- bulbs server/towns 24                  # no two cul-de-sacs' bulbs overlap
 dotnet run --project "unity/Tools~/Checks" -- displays                             # shop windows and floors dressed for what each sells; the models' real sizes
 dotnet run --project "unity/Tools~/Checks" -- camera                                 # running, the close camera comes round behind you: the side arrows turn you

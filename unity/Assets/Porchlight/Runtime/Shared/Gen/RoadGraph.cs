@@ -951,7 +951,9 @@ namespace Porchlight.Gen
         /// Two roads between the same two junctions: the shorter's kept (a main road over a street); a road back to
         /// where it began: dropped. Whether any went.
         /// </summary>
-        public static bool DropDoubles(GraphBuilder g)
+        /// <param name="kept">An editor's road (`kept`) always stays over one that isn't: a generated street with the same
+        /// two ends as a drawn one (the one it replaced, bent) goes, however much shorter.</param>
+        public static bool DropDoubles(GraphBuilder g, Func<RoadEdge, bool> kept = null)
         {
             bool changed = false;
             var between = new Dictionary<(int, int), RoadEdge>();
@@ -960,7 +962,9 @@ namespace Porchlight.Gen
                 if (e.from == e.to) { g.dead.Add(e.id); changed = true; continue; }
                 var k = (Math.Min(e.from, e.to), Math.Max(e.from, e.to));
                 if (!between.TryGetValue(k, out var o)) { between[k] = e; continue; }
-                bool better = e.kind != o.kind ? e.kind == RoadKind.Main || (e.kind == RoadKind.Street && o.kind == RoadKind.Path)
+                bool ek = kept != null && kept(e), ok = kept != null && kept(o);
+                bool better = ek != ok ? ek
+                    : e.kind != o.kind ? e.kind == RoadKind.Main || (e.kind == RoadKind.Street && o.kind == RoadKind.Path)
                     : Geo.PolylineLength(e.points) < Geo.PolylineLength(o.points);
                 g.dead.Add(better ? o.id : e.id);
                 if (better) between[k] = e;

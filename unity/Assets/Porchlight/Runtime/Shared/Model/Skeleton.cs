@@ -107,6 +107,37 @@ namespace Porchlight.Model
         /// </summary>
         public List<Vec2> parks;
 
+        /// <summary>
+        /// This skeleton with its roads kept on a `w` by `h` map, or itself if they are: an editor's handle dragged off
+        /// the edge, or a corner squared off past it, comes back a tile inside. A main road's ends (a gate's at the
+        /// edge) are left where they are.
+        /// </summary>
+        public Skeleton KeptInside(int w, int h)
+        {
+            bool Out(Vec2 q) => q.x < 1 || q.y < 1 || q.x > w - 1 || q.y > h - 1;
+            bool OutRoad(SkeletonRoad r, bool ends)
+            {
+                for (int i = 0; i < r.points.Count; i++)
+                    if ((ends || (i > 0 && i < r.points.Count - 1)) && Out(r.points[i])) return true;
+                return false;
+            }
+            bool any = false;
+            foreach (var r in streets) any |= OutRoad(r, true);
+            if (mains != null) foreach (var r in mains) any |= OutRoad(r, false);
+            if (!any) return this;
+            Vec2 In(Vec2 q) => new Vec2(Math.Min(w - 1, Math.Max(1, q.x)), Math.Min(h - 1, Math.Max(1, q.y)));
+            SkeletonRoad Kept(SkeletonRoad r, bool ends)
+            {
+                var o = new SkeletonRoad { kind = r.kind, cls = r.cls };
+                for (int i = 0; i < r.points.Count; i++) o.points.Add(ends || (i > 0 && i < r.points.Count - 1) ? In(r.points[i]) : r.points[i]);
+                return o;
+            }
+            var copy = (Skeleton)MemberwiseClone();
+            copy.streets = streets.ConvertAll(r => Kept(r, true));
+            if (mains != null) copy.mains = mains.ConvertAll(r => Kept(r, false));
+            return copy;
+        }
+
         public bool IsEmpty => center == null && mains == null && streets.Count == 0 && removed.Count == 0 && roads.Count == 0 && junctions.Count == 0 && buildings.Count == 0 && regions.Count == 0;
 
         /// <summary>The areas' tiles, worked out once for a map of this size (Gen.Regions).</summary>

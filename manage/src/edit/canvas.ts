@@ -5,8 +5,8 @@
 // block whose middle is inside the box. Drag the bullseye to move downtown: it stays within 0.7 of the town's
 // radius of its centre. Pan by dragging, zoom with the wheel or a pinch, double-click to zoom in.
 
-import { blocksInBox, clampDowntown, decodeWater, dist, inPoly } from './skeleton.ts';
-import type { BuildingKind, Pt, Town, TownRoad } from './types.ts';
+import { blocksInBox, clampDowntown, closestOn, decodeWater, dist, inPoly, rightCorner, roadShape, type RoadShape } from './skeleton.ts';
+import type { BuildingKind, Pt, SkeletonRoad, Town, TownRoad } from './types.ts';
 
 export interface EditLayers {
   blocks: boolean;
@@ -45,11 +45,18 @@ type Grab =
 /** What a click on the map does: picks blocks (to regenerate), a junction, a building, or draws a road. */
 export type EditTool = 'blocks' | 'junctions' | 'road' | 'buildings';
 
-/** A road being drawn: from one junction to another, curved through its handle (null: straight). */
+/**
+ * A road being drawn, or an existing one being changed: from one end to the other through its handle (null:
+ * straight), as a curve, a corner or a right-angled corner. One being changed is drawn as it is (`was`) until its
+ * handle moves.
+ */
 export interface RoadDraft {
   from: Pt;
   to: Pt | null;
   handle: Pt | null;
+  shape?: RoadShape;
+  kind?: SkeletonRoad['kind'];
+  was?: Pt[] | null;
 }
 
 /** How near (CSS pixels) a click has to be to a junction, a road's end or the curve handle. */
@@ -86,6 +93,8 @@ export class EditRenderer {
   onBuilding: (id: number | null) => void = () => {};
   /** The road drawn changed (an end clicked, its handle let go): what it is now. */
   onRoad: (road: RoadDraft | null) => void = () => {};
+  /** A road clicked with the road tool (not at a junction): to change it. */
+  onPickRoad: (road: TownRoad) => void = () => {};
 
   /** A block clicked: its polygon, to pick or put back. */
   onToggle: (poly: Pt[]) => void = () => {};
@@ -272,6 +281,24 @@ export class EditRenderer {
     return best;
   }
 
+  /** The road under a screen point (within its width, or a few pixels of it), if any. */
+  roadNear(x: number, y: number): TownRoad | null {
+    const t = this.town;
+    if (!t) return null;
+    const w = this.toWorld(x, y);
+    let best: TownRoad | null = null,
+      bestD = Infinity;
+    for (const r of t.roads) {
+      if (r.pts.length < 2) continue;
+      const d = closestOn(w, r.pts).d;
+      if (d <= Math.max(r.width / 2 + 0.3, 8 / this.cam.scale) && d < bestD) {
+        bestD = d;
+        best = r;
+      }
+    }
+    return best;
+  }
+
   /** The building under a screen point, if any. */
   buildingAt(x: number, y: number): number | null {
     const t = this.town;
@@ -287,10 +314,11 @@ export class EditRenderer {
     this.redraw();
   }
 
-  /** The road drawn's handle: where it is, or the straight road's middle. */
+  /** The road drawn's handle: where it is (a right angle's corner, squared), or the straight road's middle. */
   private handleOf(r: RoadDraft): Pt | null {
     if (!r.to) return null;
-    return r.handle ?? [(r.from[0] + r.to[0]) / 2, (r.from[1] + r.to[1]) / 2];
+    if (!r.handle) return [(r.from[0] + r.to[0]) / 2, (r.from[1] + r.to[1]) / 2];
+    return r.shape === 'right' ? rightCorner(r.from, r.to, r.handle) : r.handle;
   }
 
   /** What's picked: the junction ringed, the building outlined, the road drawn gold with its handle. */
@@ -322,13 +350,10 @@ export class EditRenderer {
       g.fill();
       if (r.to) {
         const h = this.handleOf(r)!;
-        const c: Pt = [2 * h[0] - (r.from[0] + r.to[0]) / 2, 2 * h[1] - (r.from[1] + r.to[1]) / 2];
         g.strokeStyle = '#f6b73c';
         g.lineWidth = Math.max(2.4, 8 / s);
         g.setLineDash([6 / s, 4 / s]);
-        g.beginPath();
-        g.moveTo(r.from[0], r.from[1]);
-        g.quadraticCurveTo(c[0], c[1], r.to[0], r.to[1]);
+        line(g, r.was ?? roadShape(r.from, r.to, r.handle, r.shape ?? 'curve', r.kind ?? 'street'));
         g.stroke();
         g.setLineDash([]);
         g.beginPath();
@@ -799,7 +824,7 @@ export class EditRenderer {
       }
       case 'handle':
         grab.at = this.toWorld(p.x, p.y);
-        if (this.road) this.road = { ...this.road, handle: grab.at };
+        if (this.road) this.road = { ...this.road, handle: grab.at, was: null };
         break;
     }
     this.redraw();
@@ -823,8 +848,13 @@ export class EditRenderer {
       case 'road': {
         // The first end, then the second (a road from a junction to itself is none); a third click starts again.
         const at = this.nodeNear(x, y);
-        if (!at) return;
-        if (!this.road || this.road.to) this.road = { from: at, to: null, handle: null };
+        if (!at) {
+          // Not at an end: the road there picked, to change it.
+          const road = this.roadNear(x, y);
+          if (road) this.onPickRoad(road);
+          return;
+        }
+        if (!this.road || this.road.to) this.road = { from: at, to: null, handle: null, shape: this.road?.shape };
         else if (dist(at, this.road.from) > 0.5) this.road = { ...this.road, to: at };
         this.redraw();
         this.onRoad(this.road);
@@ -849,7 +879,7 @@ export class EditRenderer {
     }
     if (grab.kind === 'handle') {
       // The handle let go: the road bent (a click on it straightens it).
-      if (this.road) this.road = { ...this.road, handle: this.moved ? grab.at : null };
+      if (this.road) this.road = { ...this.road, handle: this.moved ? grab.at : null, was: null };
       this.onRoad(this.road);
       return;
     }

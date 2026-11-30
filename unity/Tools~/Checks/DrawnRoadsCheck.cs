@@ -143,7 +143,7 @@ static class DrawnRoadsCheck
     }
 
     /// <summary>The town grown with `sk` laid over it, every stage checked, held to the rules above. Returns the failures.</summary>
-    static int Look(string what, TownModel before, string seed, GenParams p, Skeleton sk, Action<bool, string> expect)
+    internal static int Look(string what, TownModel before, string seed, GenParams p, Skeleton sk, Action<bool, string> expect)
     {
         TownModel m;
         try { m = Generator.Generate(seed, GenParams.Normalize(p), check: true); }

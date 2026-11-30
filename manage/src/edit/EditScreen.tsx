@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from './api.ts';
 import { DEFAULT_EDIT_LAYERS, EditRenderer, type EditLayers, type EditTool, type RoadDraft } from './canvas.ts';
-import { addBlocks, addRegion, addStreet, buildingAt, junctionAt, junctionNotes, canCommit, changeCount, CONTROLS, cornersOf, moveDowntown, NO_WANT, normalize, noteOf, rebase, reselect, roadCurve, sameHeading, sameSkeleton, setBuilding, setJunction, setStreet, toggleBlock, toggleSlip } from './skeleton.ts';
+import { addBlocks, addRegion, addStreet, buildingAt, editRoad, junctionAt, junctionNotes, canCommit, changeCount, CONTROLS, cornersOf, mainsOf, moveDowntown, NO_WANT, normalize, noteOf, pickRoad, rebase, removeRoad, reselect, roadShape, sameHeading, sameSkeleton, setBuilding, setJunction, setStreet, toggleBlock, toggleSlip, type RoadEdit, type RoadShape } from './skeleton.ts';
 import type { Changes, CommitAnswer, Commands, Control, Day, DayProgress, EverydayKind, Pt, Skeleton, Town, TownBuilding, TownJunction, Want } from './types.ts';
 import { SHOP_TRADES } from './trades.ts';
 
@@ -82,6 +82,13 @@ export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () =>
   const [roadStreet, setRoadStreet] = useState<number | null>(null);
   const roadStreetRef = useRef(roadStreet);
   roadStreetRef.current = roadStreet;
+  /** An existing road picked to change (null: drawing a new one), and where its change is held now. */
+  const [roadEdit, setRoadEdit] = useState<RoadEdit | null>(null);
+  const roadEditRef = useRef<RoadEdit | null>(null);
+  const editing = (e: RoadEdit | null) => {
+    roadEditRef.current = e;
+    setRoadEdit(e);
+  };
 
   const seq = useRef(0);
   const skelRef = useRef(skel);
@@ -191,6 +198,32 @@ export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () =>
     [replan],
   );
 
+  /** The road drawn, or the existing one being changed, laid as its draft has it now (and planned again). */
+  const applyRoad = useCallback(
+    (r: RoadDraft) => {
+      if (!r.to) return;
+      // Kept on the map, a tile in (a handle dragged off its edge, or a corner squared off past it), as the town keeps it.
+      const t = townRef.current;
+      const inside = (p: Pt): Pt => (t ? [Math.min(t.width - 1, Math.max(1, p[0])), Math.min(t.height - 1, Math.max(1, p[1]))] : p);
+      const pts = roadShape(r.from, r.to, r.handle, r.shape ?? 'curve', r.kind ?? 'street').map((p, i, all) => (r.kind === 'main' && (i === 0 || i === all.length - 1) ? p : inside(p)));
+      const how = !r.handle ? 'Straighten' : r.shape === 'right' ? 'Square off' : r.shape === 'corner' ? 'Turn a corner in' : 'Bend';
+      const edit = roadEditRef.current;
+      if (edit) {
+        const out = editRoad(skelRef.current, edit, pts, mainsOf(townRef.current?.roads ?? []));
+        editing(out.edit);
+        change(out.skel, `${how} ${edit.name || 'the road'}`);
+        return;
+      }
+      const i = roadStreetRef.current;
+      if (i === null) {
+        const next = addStreet(skelRef.current, pts);
+        change(next, 'Draw a road');
+        setRoadStreet((next.streets?.length ?? 1) - 1);
+      } else change(setStreet(skelRef.current, i, pts), `${how} the road`);
+    },
+    [change],
+  );
+
   // The tools: a junction or building clicked is picked; a road's second end puts it in the draft, and letting
   // its handle go bends it there (each re-planned at once, the buildings round it made again).
   useEffect(() => {
@@ -202,17 +235,20 @@ export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () =>
       setRoad(r);
       if (!r || !r.to) {
         setRoadStreet(null);
+        editing(null);
         return;
       }
-      const pts = roadCurve(r.from, r.to, r.handle);
-      const i = roadStreetRef.current;
-      if (i === null) {
-        const next = addStreet(skelRef.current, pts);
-        change(next, 'Draw a road');
-        setRoadStreet((next.streets?.length ?? 1) - 1);
-      } else change(setStreet(skelRef.current, i, pts), r.handle ? 'Bend the road' : 'Straighten the road');
+      applyRoad(r);
     };
-  }, [renderer, tool, change]);
+    renderer.onPickRoad = (picked) => {
+      const { edit, handle } = pickRoad(skelRef.current, picked);
+      editing(edit);
+      setRoadStreet(null);
+      const d: RoadDraft = { from: edit.from, to: edit.to, handle, shape: 'curve', kind: edit.kind, was: edit.pts };
+      renderer.setRoad(d);
+      setRoad(d);
+    };
+  }, [renderer, tool, change, applyRoad]);
   useEffect(() => {
     if (!renderer) return;
     renderer.pickedJunction = tool === 'junctions' ? pickedJunction : null;
@@ -224,6 +260,7 @@ export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () =>
     setTool(t);
     setRoad(null);
     setRoadStreet(null);
+    editing(null);
     if (t !== 'blocks') setSelection([]);
   };
 
@@ -549,15 +586,31 @@ export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () =>
           {tool === 'road' && (
             <RoadPanel
               road={road}
+              edit={roadEdit}
+              onShape={(shape) => {
+                if (!road) return;
+                // Squaring off a straight road needs a corner: off to one side of its middle.
+                const handle = road.handle ?? (shape === 'right' && road.to ? ([(road.from[0] + road.to[0]) / 2, (road.from[1] + road.to[1]) / 2] as Pt) : null);
+                // A road picked and not yet moved stays as it is, unless it's to be squared off (that moves it).
+                const apply = !!road.to && !!handle && (!road.was || shape === 'right');
+                const d: RoadDraft = { ...road, shape, handle, was: apply ? null : road.was };
+                renderer?.setRoad(d);
+                setRoad(d);
+                if (apply) applyRoad(d);
+              }}
               onRemove={() => {
-                if (roadStreet !== null) change(setStreet(skelRef.current, roadStreet, null), 'Take the road away');
+                const edit = roadEditRef.current;
+                if (edit) change(removeRoad(skelRef.current, edit), `Take ${edit.name || 'the road'} away`);
+                else if (roadStreet !== null) change(setStreet(skelRef.current, roadStreet, null), 'Take the road away');
                 setRoad(null);
                 setRoadStreet(null);
+                editing(null);
                 renderer?.setRoad(null);
               }}
               onNew={() => {
                 setRoad(null);
                 setRoadStreet(null);
+                editing(null);
                 renderer?.setRoad(null);
               }}
             />
@@ -691,7 +744,7 @@ function Stats({ town }: { town: Town }) {
 const TOOLS: { id: EditTool; label: string; title: string }[] = [
   { id: 'blocks', label: 'Blocks', title: 'Click blocks to pick them, then regenerate them' },
   { id: 'junctions', label: 'Junctions', title: 'Click a junction: its control, a roundabout, slip roads at its corners' },
-  { id: 'road', label: 'Draw road', title: 'Click one junction, then another: a road between them. Drag its handle to bend it' },
+  { id: 'road', label: 'Roads', title: 'Click one junction, then another: a road between them; or click a road to change it. Drag the handle to bend it, or turn a corner' },
   { id: 'buildings', label: 'Buildings', title: 'Click a building: take it away, change it, name it, make it a favourite' },
 ];
 
@@ -758,26 +811,50 @@ function JunctionPanel({
   );
 }
 
-/** The road being drawn: how to draw it, and taking it away. */
-function RoadPanel({ road, onRemove, onNew }: { road: RoadDraft | null; onRemove: () => void; onNew: () => void }) {
+const SHAPES: { id: RoadShape; label: string; title: string }[] = [
+  { id: 'curve', label: 'Curve', title: 'The road curves through the handle' },
+  { id: 'corner', label: 'Corner', title: 'The road runs straight to the handle and turns there' },
+  { id: 'right', label: 'Right angle', title: 'The road turns a square corner, the handle at the corner' },
+];
+
+/** The road being drawn, or an existing one picked: its shape, how to change it, and taking it away. */
+function RoadPanel({ road, edit, onShape, onRemove, onNew }: { road: RoadDraft | null; edit: RoadEdit | null; onShape: (s: RoadShape) => void; onRemove: () => void; onNew: () => void }) {
+  const shape = road?.shape ?? 'curve';
+  const what = edit ? (edit.name || (edit.kind === 'main' ? 'This main road' : edit.kind === 'path' ? 'This path' : 'This street')) : null;
   return (
     <section className="edit-form edit-road" aria-label="The road">
-      <h2>Draw a road</h2>
+      <h2>{what ? `Change ${what}` : 'Draw a road'}</h2>
       <p className="sub">
         {!road
-          ? 'Click a junction (or a road’s end) to start.'
+          ? 'Click a junction (or a road’s end) to start a road, or click a road to change it.'
           : !road.to
             ? 'Now click the junction it goes to.'
-            : 'Drag the gold handle to bend it; let go and the town is planned round it again (streets meet it, buildings made again beside it). Click the handle to straighten it.'}
+            : shape === 'curve'
+              ? 'Drag the gold handle to bend it; let go and the town is planned round it again (streets meet it, buildings made again beside it). Click the handle to straighten it.'
+              : shape === 'corner'
+                ? 'Drag the gold handle to where it turns: it runs straight there and on, the corner rounded for the kerbs. Click the handle to straighten it.'
+                : 'Drag the gold handle to either side: the road turns a square corner there. Click the handle to straighten it.'}
       </p>
+      {road && (
+        <div className="edit-row edit-shapes" role="radiogroup" aria-label="Shape">
+          {SHAPES.map((x) => (
+            <button key={x.id} role="radio" aria-checked={shape === x.id} className={`btn btn-small${shape === x.id ? ' on' : ''}`} title={x.title} onClick={() => onShape(x.id)}>
+              {x.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {edit?.kind === 'main' && <p className="sub edit-note">A main road: changing it makes all the main roads yours to keep as they are.</p>}
       {road?.to && (
         <div className="edit-row">
           <button className="btn btn-small" onClick={onNew}>
-            Another road
+            {edit ? 'Done' : 'Another road'}
           </button>
-          <button className="btn btn-small" onClick={onRemove}>
-            Take it away
-          </button>
+          {edit?.kind !== 'main' && (
+            <button className="btn btn-small" onClick={onRemove}>
+              Take it away
+            </button>
+          )}
         </div>
       )}
     </section>

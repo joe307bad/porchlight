@@ -1181,6 +1181,41 @@ road (a quadratic curve through the handle, `roadCurve`). Letting go puts the cu
 again; clicking the handle straightens the road. **Take it away** removes it, and **Another road** starts
 a fresh one.
 
+**Its shape.** Three buttons under the road's heading set how it runs through the handle:
+
+- **Curve**: a quadratic through the handle at its middle (`roadCurve`).
+- **Corner**: straight to the handle and on to the far end, the corner rounded 2 tiles (3 on a main road),
+  or less where a leg is short, so the kerbs meet cleanly (`cornerRoad`).
+- **Right angle**: the same, with the corner kept on the circle whose diameter is the road's two ends
+  (Thales), so the legs meet square (`rightCorner`). Picking it on a straight road squares it off to one
+  side of its middle.
+
+Whatever the shape, the road's points are kept a tile inside the map: Manage keeps them there, and so does
+the generator (`Skeleton.KeptInside`, called by `GenParams.Normalize`).
+
+### Changing a road
+
+With the road tool, clicking a road (anywhere but at a junction) picks it. It's drawn gold with its handle
+at its middle, and stays as it is until the handle moves or a shape is picked. The panel heading names it
+("Change Elm Street").
+
+- **A drawn street.** Clicking any piece of it picks the whole drawn street (`drawnStreetOf`). It's
+  changed in place in `skeleton.streets`.
+- **A generated street or path** (the road between two junctions). The first change puts its two ends in
+  `removed` and draws the new shape between them in `streets`. Later changes move that drawn street. The
+  generator keeps it: `DropRemoved` passes over a street that lies on a drawn one (`OnPinned`), and when
+  two streets join the same two junctions (`DropDoubles`), or run side by side (`FindDuplicate`), the
+  drawn one stays. A drawn street's ends are never merged through, so it can't join the generated street
+  it meets and lose its drawn status. **Take it away** removes the generated street by its ends.
+- **A main road.** The main roads become the editor's: `mains` holds every stretch of them as the town
+  has it, and this one's stretch is laid in the new shape (`editRoad`). When `mains` is already set, the
+  main road the stretch is part of is cut where the stretch leaves it, and the stretch is laid between.
+  A main road can't be taken away.
+
+`Checks editroads` changes a street into a curve, a corner and a right angle in each starter town and a
+few random ones, and bends a main road. It checks that every stage's rules hold, the new shape is laid as
+drawn, the old road is gone, and the land round it passes drawnroads' rules.
+
 ### Buildings
 
 Clicking a building picks it. Any building can be **named** (up to 40 letters) and made a **favourite**.

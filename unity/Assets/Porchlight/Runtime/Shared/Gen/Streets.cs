@@ -75,20 +75,17 @@ namespace Porchlight.Gen
             var pinnedStreets = skeleton?.streets ?? new List<SkeletonRoad>();
             if (pinnedStreets.Count > 0) AddPinned(g, pinnedStreets);
             // A street an editor laid stays, whatever the tidying below would make of it.
-            bool IsPinned(RoadEdge e)
-            {
-                if (pinnedStreets.Count == 0 || e.kind == RoadKind.Main) return false;
-                var mid = Geo.PolylinePointAt(e.points, Geo.PolylineLength(e.points) / 2);
-                foreach (var s in pinnedStreets)
-                    if (Geo.DistToPolyline(mid, s.points) < 0.35 && Geo.DistToPolyline(e.points[0], s.points) < 0.35 && Geo.DistToPolyline(e.points[e.points.Count - 1], s.points) < 0.35) return true;
-                return false;
-            }
+            bool IsPinned(RoadEdge e) => OnPinned(e, pinnedStreets);
             double Falloff(Vec2 pt) => Math.Max(0, 1 - Geo.Dist(pt, model.downtown) / R);
             var keep = new HashSet<int>();
             foreach (var n in g.nodes)
             {
                 bool near = Geo.Dist(C, n.at) < 0.01;
                 foreach (var q in model.gates) if (Geo.Dist(q, n.at) < 0.01) near = true;
+                // An editor's street's ends: merged through, a drawn street and the generated one it meets would be one
+                // road, no longer theirs, and could go as a duplicate of the one it replaced.
+                foreach (var ps in pinnedStreets)
+                    if (Geo.Dist(ps.points[0], n.at) < 0.01 || Geo.Dist(ps.points[ps.points.Count - 1], n.at) < 0.01) near = true;
                 if (near) keep.Add(n.id);
             }
 
@@ -268,9 +265,9 @@ namespace Porchlight.Gen
             yield return "/planarize";
             RoadGraphOps.MergePassThrough(g, keep);
             yield return "/merge";
-            foreach (var part in DropDuplicateStreets(g)) yield return part;
+            foreach (var part in DropDuplicateStreets(g, IsPinned)) yield return part;
             // Two streets between the same two junctions (a little loop): the shorter kept.
-            if (RoadGraphOps.DropDoubles(g)) RoadGraphOps.MergePassThrough(g, keep);
+            if (RoadGraphOps.DropDoubles(g, IsPinned)) RoadGraphOps.MergePassThrough(g, keep);
             yield return "/dedupe";
             // A dead end too short to serve anything, or without room for its bulb, is cut back, a stretch at a time.
             // Two whose bulbs would overlap are joined, or the shorter cut, before and after (cutting makes dead ends).
@@ -296,7 +293,7 @@ namespace Porchlight.Gen
                 }
             }
             // Cutting dead ends back can leave two streets between the same junctions again: the shorter kept.
-            if (RoadGraphOps.DropDoubles(g)) RoadGraphOps.MergePassThrough(g, keep);
+            if (RoadGraphOps.DropDoubles(g, IsPinned)) RoadGraphOps.MergePassThrough(g, keep);
             var roads = KeepConnected(RoadGraphOps.Compact(g), model.center, Regions.Count(model) > 0);
             bool droppedClose = false;
             // A street laid alongside a main road nearer than MIN_APART (beside a bend in it, say): it goes,
@@ -350,7 +347,7 @@ namespace Porchlight.Gen
                 if (any) roads = KeepConnected(RoadGraphOps.Compact(g), model.center, Regions.Count(model) > 0);
                 // And merging the junctions it left can leave two streets between the same two: the shorter kept.
                 g = RoadGraphOps.BuilderFrom(roads);
-                if (RoadGraphOps.DropDoubles(g))
+                if (RoadGraphOps.DropDoubles(g, IsPinned))
                 {
                     RoadGraphOps.MergePassThrough(g, keepAgain);
                     roads = KeepConnected(RoadGraphOps.Compact(g), model.center, Regions.Count(model) > 0);
@@ -569,13 +566,25 @@ namespace Porchlight.Gen
         }
 
         /// <summary>Generated roads an editor deleted (by their ends) taken out, and the graph tidied after them.</summary>
+        /// <summary>Whether a street is (a piece of) one an editor drew: its middle and both ends on one of theirs.</summary>
+        public static bool OnPinned(RoadEdge e, List<SkeletonRoad> pinned)
+        {
+            if (pinned == null || pinned.Count == 0 || e.kind == RoadKind.Main) return false;
+            var mid = Geo.PolylinePointAt(e.points, Geo.PolylineLength(e.points) / 2);
+            foreach (var s in pinned)
+                if (Geo.DistToPolyline(mid, s.points) < 0.35 && Geo.DistToPolyline(e.points[0], s.points) < 0.35 && Geo.DistToPolyline(e.points[e.points.Count - 1], s.points) < 0.35) return true;
+            return false;
+        }
+
         static RoadGraph DropRemoved(RoadGraph roads, Skeleton skeleton, TownModel model)
         {
             var g = RoadGraphOps.BuilderFrom(roads);
             bool any = false;
             foreach (var e in g.edges)
             {
-                if (e.kind == RoadKind.Main) continue;
+                // A street an editor drew in its place (a generated one bent: removed by its ends, drawn again
+                // between them) has the same ends, and stays.
+                if (e.kind == RoadKind.Main || OnPinned(e, skeleton.streets)) continue;
                 if (skeleton.Removed(g.nodes[e.from].at, g.nodes[e.to].at))
                 {
                     g.dead.Add(e.id);
@@ -871,13 +880,13 @@ namespace Porchlight.Gen
             }
         }
 
-        static IEnumerable<string> DropDuplicateStreets(GraphBuilder g)
+        static IEnumerable<string> DropDuplicateStreets(GraphBuilder g, Func<RoadEdge, bool> pinned = null)
         {
             for (int pass = 0; pass < MAX_DUPLICATE_PASSES; pass++)
             {
                 var copy = new GraphBuilder { nodes = g.nodes, edges = g.edges, dead = new HashSet<int>(g.dead) };
                 var graph = RoadGraphOps.Compact(copy);
-                var dup = FindDuplicate(graph, true);
+                var dup = FindDuplicate(graph, true, pinned);
                 if (dup == null) yield break;
                 RoadEdge victim = null;
                 foreach (var e in RoadGraphOps.LiveEdges(g))
@@ -978,7 +987,8 @@ namespace Porchlight.Gen
             public List<Vec2> points;
         }
 
-        static Duplicate? FindDuplicate(RoadGraph graph, bool droppable = false)
+        /// <param name="pinned">An editor's street: beside a generated street, the generated one goes.</param>
+        static Duplicate? FindDuplicate(RoadGraph graph, bool droppable = false, Func<RoadEdge, bool> pinned = null)
         {
             var edges = graph.edges;
             // Asked of every half tile of every road: the nodes by cell, not all of them each time.
@@ -1006,6 +1016,13 @@ namespace Porchlight.Gen
                         if (run >= 4)
                         {
                             var street = A.kind == RoadKind.Street ? A : B.kind == RoadKind.Street ? B : A.kind == RoadKind.Path ? A : B;
+                            if (droppable && pinned != null && pinned(street))
+                            {
+                                // A generated street beside it goes instead; beside a main road or another of theirs,
+                                // theirs goes as before (a street may not run alongside a road).
+                                var other = street == A ? B : A;
+                                if (other.kind != RoadKind.Main && !pinned(other)) street = other;
+                            }
                             return new Duplicate { a = A.id, b = B.id, at = pt, points = street.points };
                         }
                     }

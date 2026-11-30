@@ -161,9 +161,12 @@ jobs:
       # An editor's drawn streets (Gen/Banks.cs, Streets.cs): the land shaped round them (no lake against a kerb, no
       # puddle, no new rock, graded under the slope a street may climb), their loose ends joined; and nowhere in any
       # town do two cul-de-sacs' bulbs overlap.
-      - name: Game — the land round a drawn street, and cul-de-sacs apart
+      # And an existing road changed (EditRoadsCheck.cs): a street curved, turned at a corner and squared off, a main
+      # road bent; laid as drawn, the old one gone.
+      - name: Game — the land round a drawn street, roads changed, and cul-de-sacs apart
         run: |
           dotnet run --project "unity/Tools~/Checks" -c Release -- drawnroads server/towns 4
+          dotnet run --project "unity/Tools~/Checks" -c Release -- editroads server/towns 3
           dotnet run --project "unity/Tools~/Checks" -c Release -- bulbs server/towns 24
       # Shops' windows and floors dressed for what they sell (Interiors.DISPLAYS, Tools~/storefronts/displays.py).
       - name: Game — every shop's window dressed for what it sells, facing the street
