@@ -13,7 +13,7 @@ How the keys and the controller turn into movement, on foot and at the wheel. Th
 | Gas / brake and reverse | W / S | RT / LT (analog), or the stick pushed up / pulled back while no trigger is touched |
 | Boost (at the wheel) | Shift | Hold A |
 
-**On foot, push where you want to go as the screen shows it, in either camera.** Overhead, the camera's heading is held from the moment you start moving, so a camera turn mid-walk doesn't turn you. In the close camera the frame is the camera's own: the camera comes round behind you only as you walk away from it (`FOOT_FOLLOW`, scaled by how directly away from it you're walking). Walk across the screen and it stays put, so you strafe; walk towards it and you can walk back at the camera. While auto-walking it follows wherever the walk goes. The right stick and Q / E turn it.
+**On foot, push where you want to go as the screen shows it, in either camera.** Overhead, the camera's heading is held from the moment you start moving, so a camera turn mid-walk doesn't turn you. In the close camera the frame is the camera's own. **Running** (2 tiles/s or more, which the arrows always are), the camera keeps behind you whichever way you go (`Orbit.FootFollow`, `RUN_FOLLOW`), so holding ← or → turns you round, about 145° a second, with no Q / E. Only running straight back at it (more than 120° round) leaves it put, so ↓ still runs at the camera. **Walking** (a light push of the stick), it comes round only as you walk away from it (`FOOT_FOLLOW`, scaled by how directly away you're walking), so a slow sideways push strafes. While auto-walking it follows wherever the walk goes. The right stick and Q / E turn it.
 
 **At the wheel, steering is car-relative in both cameras**: left turns the car left.
 
@@ -62,5 +62,7 @@ dotnet run --project "unity/Tools~/Checks" -- steering
 - reversing
 - every `Controls.Throttle` / `Steer` / `WalkShare` case
 - the player's walk, run, sprint and part-pulled-RT speeds
+
+`camera` checks the close camera on foot: running with a side arrow held turns you (and a short press turns you a little), running back at it or walking across it leaves it put.
 
 `chase` checks that police cars on the shared model still catch up (79/79).

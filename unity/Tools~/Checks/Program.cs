@@ -68,6 +68,7 @@ static class Program
         if (args.Length > 0 && args[0] == "fingerprint") return Fingerprint.Run(args.Length > 1 ? int.Parse(args[1]) : 0);
         if (args.Length > 0 && args[0] == "ride") return RideCheck.Run();
         if (args.Length > 0 && args[0] == "servers") return ServersCheck.Run();
+        if (args.Length > 0 && args[0] == "camera") return CameraCheck.Run();
         if (args.Length > 0 && args[0] == "sky") return SkyCheck.Run();
         if (args.Length > 0 && args[0] == "clock") return ClockCheck.Run();
         if (args.Length > 0 && args[0] == "corner") return CornerCheck.Run(args.Length > 1 ? args[1] : "server/towns");

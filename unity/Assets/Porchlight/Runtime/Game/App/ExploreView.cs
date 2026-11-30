@@ -141,11 +141,6 @@ namespace Porchlight.App
         const double DRIVING_CHASE = 1.7;
         const double PAD_SWING_RATE = 2.4;
         const double PAD_ZOOM_RATE = 1.4;
-        /// <summary>
-        /// On foot, the close camera eases round behind you this fast (per second) while you walk away from it,
-        /// less as you walk across it and not at all towards it: walk at the camera and it stays put.
-        /// </summary>
-        const double FOOT_FOLLOW = 2;
         /// <summary>How fast a turn of the close camera (right stick, Q / E) comes in, on foot.</summary>
         const double FOOT_SWING = 8;
 
@@ -3267,14 +3262,13 @@ namespace Porchlight.App
             }
             else
             {
-                // On foot the camera's yours to turn, and comes round behind you only as you walk away from it.
+                // On foot the camera's yours to turn (Q / E, the right stick). Running, it keeps behind you, so the
+                // side arrows turn you; walking, it comes round only as you walk away from it (Orbit.FootFollow).
                 double swing = chaseSwing * Orbit.EaseBy(FOOT_SWING, dt);
                 chaseYawNow += swing;
                 chaseSwing -= swing;
                 double off = Orbit.ShortestTurn(chaseYawNow, Orbit.ChaseYaw(p.heading));
-                // (Auto walking, it follows you round wherever the walk goes.)
-                double away = (p.IsAuto ? 1 : Math.Max(0, Math.Cos(off))) * Math.Min(1, p.speed);
-                chaseYawNow += off * Orbit.EaseBy(FOOT_FOLLOW * away, dt);
+                chaseYawNow += off * Orbit.EaseBy(Orbit.FootFollow(off, p.speed, p.IsAuto), dt);
             }
             // A plane's camera stands back by as much again as it's long, so all of it is in view.
             var flown = driving != null ? cars[driving.Value].car : null;

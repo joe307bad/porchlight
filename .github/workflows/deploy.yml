@@ -146,10 +146,11 @@ jobs:
           dotnet run --project "unity/Tools~/Checks" -c Release -- walks server/towns
           dotnet run --project "unity/Tools~/Checks" -c Release -- company server/towns
       # Parked cars are dark (flagged parked by the life, and over the wire); no stars by day.
-      - name: Game — parked cars' lamps off, flagged over the wire; no stars by day
+      - name: Game — parked cars' lamps off, flagged over the wire; no stars by day; the camera behind you as you run
         run: |
           dotnet run --project "unity/Tools~/Checks" -c Release -- lamps server/towns
           dotnet run --project "unity/Tools~/Checks" -c Release -- sky
+          dotnet run --project "unity/Tools~/Checks" -c Release -- camera
       # The town's calendar (docs/town-calendar.md): holidays, school terms, rosters, the school run, market day.
       - name: Game — weekends and holidays, 180 school days, children taken to school, the Saturday market
         run: dotnet run --project "unity/Tools~/Checks" -c Release -- calendar server/towns
