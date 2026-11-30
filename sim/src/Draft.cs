@@ -52,8 +52,23 @@ namespace Porchlight.Sim
 
         static readonly JsonSerializerOptions JSON = new JsonSerializerOptions { IncludeFields = true };
 
+        /// <summary>Where answers (and a day's progress lines) go.</summary>
+        static TextWriter writer;
+
+        /// <summary>
+        /// A long job's progress, a line on the way (`{"id", "progress": {"stage", "done"}}`, done 0..1): the server
+        /// keeps the latest for Manage's loader. Never an answer (it has no `ok`).
+        /// </summary>
+        static void Progress(JsonElement id, string stage, double done)
+        {
+            if (writer == null) return;
+            writer.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = IdOf(id), ["progress"] = new Dictionary<string, object> { ["stage"] = stage, ["done"] = Math.Round(done, 3) } }, JSON));
+            writer.Flush();
+        }
+
         public static int Run(TextReader input, TextWriter output)
         {
+            writer = output;
             Log("draft worker ready");
             string line;
             while ((line = input.ReadLine()) != null)
@@ -656,12 +671,18 @@ namespace Porchlight.Sim
             string sig = key + "\n" + (skeleton?.ToJson() ?? "");
             if (days.TryGetValue(sig, out var known))
                 return new Dictionary<string, object> { ["id"] = IdOf(id), ["ok"] = true, ["ms"] = sw.ElapsedMilliseconds, ["day"] = known };
+            Progress(id, "Growing the town", 0);
             var model = Grow(key, skeleton, false, out _, out _);
+            Progress(id, "Laying out its streets and lots", 0.04);
             var layout = Layout.Build(model);
             var zoning = Zoning.Plan(model, layout);
+            Progress(id, "Moving everyone in", 0.07);
             var life = new TownLife(model, layout, zoning, new LifeOptions());
             long start = TownClock.At(DAY, 0);
             life.Start(start);
+            // The day's 27 hours: the last nine tenths of the bar, a line each simulated half hour.
+            const double LIVED = 0.1;
+            long lastSaid = -1;
             // Each drive's time, to find the slowest tenth: watched minute by minute (a trip begun and ended
             // inside one minute between two others is missed; they're the shortest, so p90 is barely moved).
             var last = new Trip[life.people.Count];
@@ -680,7 +701,14 @@ namespace Porchlight.Sim
             {
                 life.RunUntil(t);
                 Watch();
+                long half = (t - start) / (30 * TownClock.MINUTE);
+                if (half != lastSaid)
+                {
+                    lastSaid = half;
+                    Progress(id, $"Living the day: {TownClock.Format(t)}{(t - start >= 24 * TownClock.HOUR ? " (the next morning)" : "")}", LIVED + (1 - LIVED) * (t - start) / (27.0 * TownClock.HOUR));
+                }
             }
+            Progress(id, "Counting the trips and the hold-ups", 1);
             foreach (var was in last)
                 if (was != null && was.ended >= 0 && was.mode == Mode.Drive) drives.Add(was.ended - was.started);
             drives.Sort();

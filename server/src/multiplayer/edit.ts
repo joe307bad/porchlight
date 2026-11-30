@@ -9,6 +9,7 @@
 //   DELETE /mp/edit/draft?town=      throw it away
 //   POST   /mp/edit/plan             { town, skeleton, seq } the town grown with this skeleton, against the town as it is
 //   POST   /mp/edit/day              { town, skeleton } a day of the draft's traffic, and of the town as it is
+//   GET    /mp/edit/day/progress?town= how that day's going (Manage's loader): each run's stage and how far through
 //   POST   /mp/edit/commit           { town, skeleton, message } the new revision (409 { problems } if it has errors)
 //   GET    /mp/edit/history?town=    its revisions, newest first
 //
@@ -27,7 +28,7 @@ import { foreignOrigin, readJson, readSession, type GameDeps } from './accounts.
 import { isAdmin } from '../admins.ts';
 import { openRooms } from './CityRoom.ts';
 import { CharacterError, revOf, type EditTown } from './persistence.ts';
-import type { DraftAnswer, DraftClient } from '../sim/draft.ts';
+import type { DraftAnswer, DraftClient, DraftProgress } from '../sim/draft.ts';
 import { sim } from '../sim/link.ts';
 
 /** How long players are given between the warning and the move (s). */
@@ -35,6 +36,13 @@ export const REBUILD_SECONDS = 10;
 /** The most a skeleton and its commands may weigh (a town's every main road, pinned, is a few hundred KB at most). */
 const BODY_LIMIT = 4 * 1024 * 1024;
 const MESSAGE_MAX = 200;
+
+/** One editor's day under way in a town: each run's progress (null: waiting its turn), and when it was asked for. */
+interface DayRun {
+  started: number;
+  draft: DraftProgress | null;
+  live: DraftProgress | null;
+}
 
 export interface EditOptions {
   /** The draft worker; none: the routes that need it answer 503. */
@@ -52,6 +60,8 @@ const skeletonOf = (raw: unknown): Record<string, unknown> => {
 };
 
 export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
+  /** The days under way, by editor and town. */
+  const dayRuns = new Map<string, DayRun>();
   const committing = new Set<string>();
   const rebuildSeconds = opts.rebuildSeconds ?? REBUILD_SECONDS;
 
@@ -142,6 +152,14 @@ export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
         return send(405, { error: 'Method not allowed.' });
       }
 
+      if (path === '/mp/edit/day/progress') {
+        if (method !== 'GET') return send(405, { error: 'Method not allowed.' });
+        const town = await editable(url.searchParams.get('town'));
+        const run = dayRuns.get(`${account.id}:${town.key}`);
+        if (!run) return send(200, { running: false });
+        return send(200, { running: true, seconds: Math.round((Date.now() - run.started) / 1000), draft: run.draft, live: run.live });
+      }
+
       if (path === '/mp/edit/history') {
         if (method !== 'GET') return send(405, { error: 'Method not allowed.' });
         const town = await editable(url.searchParams.get('town'));
@@ -166,11 +184,17 @@ export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
         const town = await editable(b.town);
         const now = await current(town);
         const w = opts.days ?? worker();
+        // How it's going, for the loader (GET /mp/edit/day/progress), till it's answered.
+        const runKey = `${account.id}:${town.key}`;
+        const run: DayRun = { started: Date.now(), draft: null, live: null };
+        dayRuns.set(runKey, run);
         // A second press while the first still waits replaces it.
         const [draft, live] = await Promise.all([
-          w.request({ op: 'day', key: town.key, skeleton: skeletonOf(b.skeleton) }, `day-draft:${account.id}:${town.key}`),
-          w.request({ op: 'day', key: town.key, skeleton: now.skeleton }, `day-live:${account.id}:${town.key}`),
-        ]);
+          w.request({ op: 'day', key: town.key, skeleton: skeletonOf(b.skeleton) }, `day-draft:${runKey}`, (p) => (run.draft = p)),
+          w.request({ op: 'day', key: town.key, skeleton: now.skeleton }, `day-live:${runKey}`, (p) => (run.live = p)),
+        ]).finally(() => {
+          if (dayRuns.get(runKey) === run) dayRuns.delete(runKey);
+        });
         const failed = [draft, live].find((a) => !a.ok);
         if (failed) return send(502, { error: failed.error ?? 'The day could not be run.' });
         return send(200, { draft: draft.day, live: live.day });

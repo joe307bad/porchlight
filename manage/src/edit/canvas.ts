@@ -53,6 +53,11 @@ export class EditRenderer {
   /** The bullseye as the skeleton has it (shown before the answer catches up); else the answer's downtown. */
   downtown: Pt | null = null;
 
+  /** A day's worst junctions (its results), drawn red: none till a day's run, and none again once cleared. */
+  private results: { at: Pt; delayS: number }[] = [];
+  /** The result clicked in the list: its roads in, red. */
+  private resultPicked: number | null = null;
+
   /** A block clicked: its polygon, to pick or put back. */
   onToggle: (poly: Pt[]) => void = () => {};
   /** A box drawn: the blocks whose middle is inside it. */
@@ -204,6 +209,66 @@ export class EditRenderer {
     return [this.cam.cx + (x - this.width / 2) / this.cam.scale, this.cam.cy + (y - this.height / 2) / this.cam.scale];
   }
 
+  /** A day's results to draw (empty: cleared), and the one picked (null: none). */
+  setResults(results: { at: Pt; delayS: number }[], picked: number | null = null): void {
+    this.results = results;
+    this.resultPicked = picked;
+    this.redraw();
+  }
+
+  /** The roads into the result picked: those that meet at the junction it's at (for the red, and for tests). */
+  resultRoads(): number[] {
+    const t = this.town;
+    const r = this.resultPicked !== null ? this.results[this.resultPicked] : null;
+    if (!t || !r) return [];
+    // The node it's at: the nearest within a few tiles (a roundabout's junction is its middle).
+    let node = -1,
+      best = 4 * 4;
+    for (const n of t.nodes) {
+      const d = (n.at[0] - r.at[0]) ** 2 + (n.at[1] - r.at[1]) ** 2;
+      if (d < best) {
+        best = d;
+        node = n.id;
+      }
+    }
+    return node < 0 ? [] : t.roads.filter((x) => x.from === node || x.to === node).map((x) => x.id);
+  }
+
+  /**
+   * The day's results in red: each worst junction a disc, deeper and bigger the longer cars waited there; the one
+   * picked, its roads in stroked red over the streets and a ring round it.
+   */
+  private drawResults(g: CanvasRenderingContext2D, t: Town, s: number): void {
+    if (this.results.length === 0) return;
+    const worst = Math.max(1, ...this.results.map((r) => r.delayS));
+    const picked = new Set(this.resultRoads());
+    if (picked.size) {
+      g.strokeStyle = 'rgba(255, 59, 59, 0.85)';
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      for (const road of t.roads) {
+        if (!picked.has(road.id)) continue;
+        g.lineWidth = Math.max(road.width + 1.2, 6 / s);
+        line(g, road.pts);
+        g.stroke();
+      }
+    }
+    this.results.forEach((r, i) => {
+      const share = r.delayS / worst;
+      g.fillStyle = `rgba(255, 59, 59, ${0.25 + 0.45 * share})`;
+      g.beginPath();
+      g.arc(r.at[0], r.at[1], 1.2 + 2.8 * share, 0, Math.PI * 2);
+      g.fill();
+      if (i === this.resultPicked) {
+        g.strokeStyle = '#ff3b3b';
+        g.lineWidth = 3 / s;
+        g.beginPath();
+        g.arc(r.at[0], r.at[1], 5 + 2.8 * share, 0, Math.PI * 2);
+        g.stroke();
+      }
+    });
+  }
+
   /** Where a town point is on screen, in CSS pixels from the canvas's corner (for tests). */
   screenOf(p: Pt): { x: number; y: number } {
     return this.toScreen(p);
@@ -244,6 +309,7 @@ export class EditRenderer {
     this.drawRoads(g, t);
     g.globalAlpha = 1;
     this.drawJunctions(g, t);
+    this.drawResults(g, t, s);
     this.drawGhost(g, s);
     this.drawCircle(g, t, s);
     // Back to screen pixels for the markers, the bullseye and the box.

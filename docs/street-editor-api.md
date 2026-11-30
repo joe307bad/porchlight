@@ -119,7 +119,11 @@ signal counts are 0.
 roadsAdded, roadsRemoved, roundabouts: [before, after], signals: [before, after] }`.
 
 **`day`**: `{ trips, meanCarMin, p90CarMin, meanWalkMin, failed, gaveUp,
-worst: [{ at, delayS, control }], pockets: [{ at, storage, worstQueue }] }`. `worst`: the ten junctions
+worst: [{ at, delayS, control }], pockets: [{ at, storage, worstQueue }] }`. While it runs, the worker
+writes progress lines with the request's id and no `ok`: `{ id, progress: { stage, done } }` (`done`
+0..1): "Growing the town", "Laying out its streets and lots", "Moving everyone in", "Living the day:
+7:30 AM" each simulated half hour, then "Counting the trips and the hold-ups". A day already run (the
+same key and skeleton) is answered at once, with none. `worst`: the ten junctions
 with the most car delay in all, `delayS` their mean wait. `p90CarMin` is from each drive's time, watched
 minute by minute. `pockets` is `[]` until the road network's lanes say which are pockets.
 
@@ -139,6 +143,7 @@ game grows edited towns with it). `EDITORS` is gone.
 | `DELETE /mp/edit/draft` | `?town=<key>` | `{}` |
 | `POST /mp/edit/plan` | `{ town, skeleton, seq }` | the worker's `plan` answer (base: the current revision), plus `seq`; `{ ok: false, error: "superseded", seq }` if a newer plan from the same editor for the same town came while it waited |
 | `POST /mp/edit/day` | `{ town, skeleton }` | `{ draft: day, live: day }` |
+| `GET /mp/edit/day/progress` | `?town=<key>` | `{ running: false }`, or while this editor's day runs `{ running: true, seconds, draft, live }`, each run's latest `{ stage, done }` (null: waiting its turn) |
 | `POST /mp/edit/commit` | `{ town, skeleton, message }` | `{ key, rev, rehoused, players }` (households moved; characters playing there now); 409 `{ problems }` if it has errors, 409 `{ error }` if a commit's under way or the town changed since; 400 if the worker can't grow it |
 | `GET /mp/edit/history` | `?town=<key>` | `[{ rev, message, by, at }]` |
 

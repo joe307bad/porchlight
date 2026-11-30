@@ -9,10 +9,11 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
-    "test:browser": "node test-browser/stress.mjs && node test-browser/menu.mjs && node test-browser/sidebar.mjs && node test-browser/admin.mjs",
+    "test:browser": "node test-browser/stress.mjs && node test-browser/menu.mjs && node test-browser/sidebar.mjs && node test-browser/admin.mjs && node test-browser/edit.mjs",
     "test:menu": "node test-browser/menu.mjs",
     "test:sidebar": "node test-browser/sidebar.mjs",
-    "test:admin": "node test-browser/admin.mjs"
+    "test:admin": "node test-browser/admin.mjs",
+    "test:edit": "node test-browser/edit.mjs"
   },
   "dependencies": {
     "react": "^19.2.0",

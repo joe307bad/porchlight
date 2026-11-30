@@ -1471,3 +1471,32 @@ p {
   margin-left: 8px;
   font-size: 11px;
 }
+
+/* A day under way in the street editor: a bar a run, what it's doing under it. */
+.day-loader {
+  margin: 6px 0 10px;
+}
+.day-run {
+  margin-top: 6px;
+}
+.day-run-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+}
+.day-bar {
+  height: 6px;
+  margin: 3px 0 2px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.day-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.4s ease-out;
+}
+.edit-row .btn + .btn {
+  margin-left: 6px;
+}

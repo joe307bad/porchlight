@@ -692,6 +692,18 @@ from the same population. It shows, beside the live town's last weekday:
 
 This is the mayor proposal's "preview tomorrow" (PR #25), for streets.
 
+While it runs, the panel shows a bar for each run (the draft, then the
+town as it is: the worker does one at a time, so the second waits its
+turn), with what it's doing under it ("Growing the town", "Living the
+day: 7:30 AM", "Counting the trips and the hold-ups") and how many seconds
+it's been. The worker says how it's going at each step and each simulated
+half hour; Manage asks every half second (`GET /mp/edit/day/progress`).
+
+The worst junctions are red on the map, each disc deeper and bigger the
+longer cars waited there. Picking one in the list takes the map to it and
+strokes its roads in red, with a ring round it; picking it again lets go.
+**Clear results** takes the figures and the red away.
+
 ### 6.7 Drafts and staging
 
 - **Saved as you go:** the skeleton and undo commands are written to

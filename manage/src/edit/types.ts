@@ -189,6 +189,14 @@ export interface Day {
   pockets: { at: Pt; storage: number; worstQueue: number }[];
 }
 
+/** How a day's going (GET /mp/edit/day/progress): each run's stage and how far through (0..1); null, waiting its turn. */
+export interface DayProgress {
+  running: boolean;
+  seconds?: number;
+  draft?: { stage: string; done: number } | null;
+  live?: { stage: string; done: number } | null;
+}
+
 /** What the edit screen keeps with a draft (the server stores it as it is): the skeleton it started from, and undo. */
 export interface Commands {
   base: Skeleton;

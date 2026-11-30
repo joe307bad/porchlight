@@ -7,7 +7,7 @@
 // real answers come from `porchlight-sim --draft`.
 
 import { clampDowntown, closestOn, dist, inPoly, middle, normalize, polyLength, sameEnds } from './skeleton.ts';
-import type { BuildingKind, Changes, CommitAnswer, Day, Draft, EditableTown, PlanAnswer, Problem, Pt, RegionResult, Skeleton, Town, TownBuilding, TownJunction, TownRoad, Want } from './types.ts';
+import type { BuildingKind, Changes, CommitAnswer, Day, DayProgress, Draft, EditableTown, PlanAnswer, Problem, Pt, RegionResult, Skeleton, Town, TownBuilding, TownJunction, TownRoad, Want } from './types.ts';
 
 const W = 160, H = 160;
 const NAMES = ['High Street', 'Elm Street', 'Oak Lane', 'Mill Road', 'Church Street', 'Station Road', 'Park Avenue', 'Brook Lane', 'Maple Road', 'Hill Street', 'Bridge Street', 'Cedar Close', 'Ash Grove', 'Willow Way', 'Kings Road', 'Queens Walk'];
@@ -442,6 +442,9 @@ const state = {
 };
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** How long a made-up day takes (ms), and when the one under way began (0: none). */
+const MOCK_DAY_MS = 2400;
+let dayStarted = 0;
 const keyOf = () => (state.rev > 0 ? `${KEY}&rev=${state.rev}` : KEY);
 
 export const mock = {
@@ -471,7 +474,9 @@ export const mock = {
     return grow(state.current).town;
   },
   async day(skeleton: Skeleton): Promise<{ draft: Day; live: Day }> {
-    await wait(600);
+    dayStarted = Date.now();
+    await wait(MOCK_DAY_MS);
+    dayStarted = 0;
     const dayOf = (t: Town): Day => {
       const signals = t.stats.signals as number, rb = t.stats.roundabouts as number;
       const mean = 7.5 - rb * 0.3 + Math.max(0, 4 - signals) * 0.2 + (t.roads.length % 5) * 0.1;
@@ -487,6 +492,13 @@ export const mock = {
       };
     };
     return { draft: dayOf(grow(skeleton).town), live: dayOf(grow(state.current).town) };
+  },
+  /** The made-up day's progress: the draft through its stages, then the town as it is. */
+  async dayProgress(): Promise<DayProgress> {
+    if (!dayStarted) return { running: false };
+    const t = Math.min(1, (Date.now() - dayStarted) / MOCK_DAY_MS);
+    const stage = (d: number) => ({ stage: d < 0.1 ? 'Growing the town' : d < 1 ? `Living the day: ${Math.floor(d * 24) % 12 || 12}:00 ${d * 24 < 12 ? 'AM' : 'PM'}` : 'Counting the trips and the hold-ups', done: Math.round(d * 1000) / 1000 });
+    return { running: true, seconds: Math.round((Date.now() - dayStarted) / 1000), draft: stage(Math.min(1, t * 2)), live: t < 0.5 ? null : stage((t - 0.5) * 2) };
   },
   async commit(skeleton: Skeleton, message: string): Promise<CommitAnswer | { problems: Problem[] }> {
     await wait(400);

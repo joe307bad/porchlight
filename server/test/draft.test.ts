@@ -1,7 +1,7 @@
 // The street editor's draft worker (sim/src/Draft.cs) run for real through DraftWorker: a plan, a plan
 // against a base with the bullseye (the downtown) moved, an area of blocks regenerated, houses, a skeleton
 // it can't read, a plan superseded while it waited, and a worker that stops started again; and the
-// simulation (SimPool) growing an edited town from the skeleton sent with it.
+// simulation (SimPool) growing an edited town from the skeleton sent with it; and a day, saying how it goes.
 // Skipped where there's no build of it (as sim.test.ts).
 
 import { test } from 'node:test';
@@ -105,6 +105,28 @@ test('a plan still waiting is superseded by the next for the same editor; a work
     while ((w as any).proc) await new Promise((r) => setTimeout(r, 20));
     const after = await w.request({ op: 'houses', key: KEY, skeleton: null });
     assert.equal(after.ok, true, String(after.error));
+  } finally {
+    w.close();
+  }
+});
+
+test("a day run for real says how it's going on the way: growing, each half hour lived, counting; then its figures", { skip, timeout: 300_000 }, async () => {
+  const w = new DraftWorker(worker!);
+  w.log = () => {};
+  try {
+    const heard: { stage: string; done: number }[] = [];
+    const day = (await w.request({ op: 'day', key: KEY, skeleton: null }, undefined, (p) => heard.push(p))) as any;
+    assert.equal(day.ok, true, String(day.error));
+    assert.ok(day.day.trips > 0, 'trips made');
+    assert.equal(heard[0].stage, 'Growing the town');
+    assert.ok(heard.some((p) => /^Living the day: 12:00 PM/.test(p.stage)), 'midday lived');
+    assert.equal(heard[heard.length - 1].stage, 'Counting the trips and the hold-ups');
+    assert.ok(heard.every((p, i) => i === 0 || p.done >= heard[i - 1].done), 'never backwards');
+    assert.ok(heard.length >= 50, `a line each half hour (${heard.length})`);
+    // The same day again is kept: answered at once, nothing to say on the way.
+    const again: unknown[] = [];
+    assert.equal(((await w.request({ op: 'day', key: KEY, skeleton: null }, undefined, (p) => again.push(p))) as any).ok, true);
+    assert.equal(again.length, 0);
   } finally {
     w.close();
   }

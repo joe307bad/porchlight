@@ -25,9 +25,15 @@ const NEW_HOUSES = PORCHLIGHT.houses.slice(1);
 /** The draft worker, as the routes see it: what it's asked, and answers made up to suit. */
 const asked: Record<string, unknown>[] = [];
 let planProblems: { level: string; text: string; at: number[] | null }[] = [];
+/** Held, a day says how it's going and waits for it to be let go (the loader's test). */
+let dayGate: Promise<void> | null = null;
 const fakeDraft: DraftClient = {
-  async request(req): Promise<DraftAnswer> {
+  async request(req, _coalesce, progress): Promise<DraftAnswer> {
     asked.push(req);
+    if (req.op === 'day' && dayGate) {
+      progress?.({ stage: req.skeleton ? 'Living the day: 6:00 AM' : 'Growing the town', done: req.skeleton ? 0.3 : 0 });
+      await dayGate;
+    }
     if (req.op === 'plan') return { ok: true, ms: 5, town: { roads: [] }, problems: planProblems, changes: req.base ? { population: [100, 98] } : null };
     if (req.op === 'houses') return { ok: true, houses: NEW_HOUSES };
     if (req.op === 'day') return { ok: true, ms: 9, day: { trips: req.skeleton ? 2 : 1 } };
@@ -144,6 +150,29 @@ test('drafts: made from the town as it is, kept, and thrown away', async () => {
   assert.deepEqual(asked.at(-1), { op: 'plan', key: PORCHLIGHT.key, skeleton, base: { key: PORCHLIGHT.key, skeleton: null } });
   const day = await api('editor', 'POST', '/mp/edit/day', { town: PORCHLIGHT.key, skeleton });
   assert.deepEqual(day.json, { draft: { trips: 2 }, live: { trips: 1 } });
+});
+
+test("a day's loader: each run's stage and how far through while it runs, nothing once it's done; an admin's alone", async () => {
+  let release = () => {};
+  dayGate = new Promise((r) => (release = r));
+  const progress = () => api('editor', 'GET', `/mp/edit/day/progress?town=${q(PORCHLIGHT.key)}`);
+  assert.deepEqual((await progress()).json, { running: false }, 'nothing under way');
+  const running = api('editor', 'POST', '/mp/edit/day', { town: PORCHLIGHT.key, skeleton: { v: 1, center: [1, 1] } });
+  await until('the day to say how it is going', () => true);
+  let now = (await progress()).json;
+  for (let k = 0; k < 50 && !(now.draft && now.live); k++) {
+    await new Promise((r) => setTimeout(r, 20));
+    now = (await progress()).json;
+  }
+  assert.equal(now.running, true);
+  assert.deepEqual(now.draft, { stage: 'Living the day: 6:00 AM', done: 0.3 });
+  assert.deepEqual(now.live, { stage: 'Growing the town', done: 0 });
+  assert.ok(Number.isInteger(now.seconds), 'how long it has been running');
+  assert.equal((await api('stranger', 'GET', `/mp/edit/day/progress?town=${q(PORCHLIGHT.key)}`)).status, 403, 'only an admin');
+  release();
+  dayGate = null;
+  assert.equal((await running).status, 200);
+  assert.deepEqual((await progress()).json, { running: false }, 'done: nothing under way');
 });
 
 test('households are rehoused to the nearest free house, north to south', () => {

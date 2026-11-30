@@ -1,7 +1,7 @@
 // The server's street-editor calls (docs/street-editor-api.md, "The server"), or the mock's with `?mock=1`.
 
 import { mock } from './mock.ts';
-import type { CommitAnswer, Day, Draft, EditableTown, PlanAnswer, Problem, Skeleton, Town } from './types.ts';
+import type { CommitAnswer, Day, DayProgress, Draft, EditableTown, PlanAnswer, Problem, Skeleton, Town } from './types.ts';
 import { normalize } from './skeleton.ts';
 
 export const isMock = (): boolean => new URLSearchParams(location.search).has('mock');
@@ -77,6 +77,12 @@ export async function liveTown(town: string, current: Skeleton): Promise<Town | 
 export async function runDay(town: string, skeleton: Skeleton): Promise<{ draft: Day; live: Day }> {
   if (isMock()) return mock.day(skeleton);
   return call('POST', '/mp/edit/day', { town, skeleton });
+}
+
+/** How the day asked for is going, for the loader. */
+export async function dayProgress(town: string): Promise<DayProgress> {
+  if (isMock()) return mock.dayProgress();
+  return call('GET', `/mp/edit/day/progress?${q(town)}`);
 }
 
 export async function commit(town: string, skeleton: Skeleton, message: string): Promise<CommitAnswer | { problems: Problem[] }> {

@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from './api.ts';
 import { DEFAULT_EDIT_LAYERS, EditRenderer, type EditLayers } from './canvas.ts';
 import { addBlocks, addRegion, canCommit, changeCount, moveDowntown, NO_WANT, normalize, noteOf, rebase, reselect, sameSkeleton, toggleBlock } from './skeleton.ts';
-import type { Changes, CommitAnswer, Commands, Day, Pt, Skeleton, Town, Want } from './types.ts';
+import type { Changes, CommitAnswer, Commands, Day, DayProgress, Pt, Skeleton, Town, Want } from './types.ts';
 
 const UNDO_CAP = 100;
 const SAVE_MS = 1000;
@@ -68,6 +68,9 @@ export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () =>
   const [day, setDay] = useState<{ draft: Day; live: Day } | null>(null);
   const [dayBusy, setDayBusy] = useState(false);
   const [dayError, setDayError] = useState<string | null>(null);
+  /** How the day under way is going (the loader), and which of its worst junctions is picked (red on the map). */
+  const [dayProgress, setDayProgress] = useState<DayProgress | null>(null);
+  const [dayPicked, setDayPicked] = useState<number | null>(null);
   const [committing, setCommitting] = useState(false);
 
   const seq = useRef(0);
@@ -329,14 +332,42 @@ export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () =>
   const runDay = async () => {
     setDayBusy(true);
     setDayError(null);
+    setDayProgress(null);
+    setDayPicked(null);
     try {
       setDay(await api.runDay(townKey, skelRef.current));
     } catch (e) {
       setDayError((e as Error).message);
     } finally {
       setDayBusy(false);
+      setDayProgress(null);
     }
   };
+  const clearDay = () => {
+    setDay(null);
+    setDayPicked(null);
+    setDayError(null);
+  };
+  // While a day runs: how it's going, asked every half second.
+  useEffect(() => {
+    if (!dayBusy) return;
+    let stopped = false;
+    const ask = () =>
+      void api
+        .dayProgress(townKey)
+        .then((p) => !stopped && p.running && setDayProgress(p))
+        .catch(() => {});
+    ask();
+    const timer = setInterval(ask, 500);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [dayBusy, townKey]);
+  // The results on the map, red; cleared, gone.
+  useEffect(() => {
+    renderer?.setResults(day?.draft.worst ?? [], dayPicked);
+  }, [renderer, day, dayPicked]);
 
   const goTo = (p: Pt | null) => {
     if (p) renderer?.goTo(p, 10);
@@ -488,11 +519,26 @@ export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () =>
           <h2>A day</h2>
           <div className="edit-row">
             <button className="btn btn-small" onClick={() => void runDay()} disabled={dayBusy || !town}>
-              {dayBusy ? 'Running a day…' : 'Run a day'}
+              {dayBusy ? 'Running a day…' : day ? 'Run it again' : 'Run a day'}
             </button>
+            {day && !dayBusy && (
+              <button className="btn btn-small" onClick={clearDay}>
+                Clear results
+              </button>
+            )}
           </div>
+          {dayBusy && <DayLoader progress={dayProgress} />}
           {dayError && <p className="sub bad">{dayError}</p>}
-          {day && <DayView day={day} onGo={goTo} />}
+          {day && !dayBusy && (
+            <DayView
+              day={day}
+              picked={dayPicked}
+              onPick={(i) => {
+                setDayPicked(i === dayPicked ? null : i);
+                if (i !== dayPicked) goTo(day.draft.worst[i].at);
+              }}
+            />
+          )}
 
           <div className="edit-commit">
             <button className="btn btn-primary" disabled={!canCommit(skel, base, pending)} onClick={() => setCommitting(true)} title={pending ? 'Wait for the plan' : count === 0 ? 'Nothing to commit yet' : undefined}>
@@ -551,7 +597,36 @@ function Stats({ town }: { town: Town }) {
   );
 }
 
-function DayView({ day, onGo }: { day: { draft: Day; live: Day }; onGo: (p: Pt) => void }) {
+/**
+ * A day under way: the draft's run and the town-as-it-is run, each a bar with what it's doing ("Living the day:
+ * 7:30 AM"), and how long it's been. The worker runs one at a time, so the second waits its turn.
+ */
+function DayLoader({ progress }: { progress: DayProgress | null }) {
+  const bar = (label: string, p: { stage: string; done: number } | null | undefined) => (
+    <div className="day-run" key={label}>
+      <div className="day-run-head">
+        <span>{label}</span>
+        <span className="sub">{p ? `${Math.round(p.done * 100)}%` : ''}</span>
+      </div>
+      <div className="day-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={p ? Math.round(p.done * 100) : 0}>
+        <i style={{ width: `${(p?.done ?? 0) * 100}%` }} />
+      </div>
+      <p className="sub line">{p ? p.stage : 'Waiting its turn'}</p>
+    </div>
+  );
+  return (
+    <div className="day-loader" aria-live="polite" aria-label="Running a day">
+      <p className="sub">
+        A day of everyone's trips, midnight to the next morning, in the draft and in the town as it is
+        {progress?.seconds ? ` · ${progress.seconds} s` : ''}
+      </p>
+      {bar('The draft', progress?.draft)}
+      {bar('The town as it is', progress?.live)}
+    </div>
+  );
+}
+
+function DayView({ day, picked, onPick }: { day: { draft: Day; live: Day }; picked: number | null; onPick: (i: number) => void }) {
   const row = (label: string, f: (d: Day) => number, unit = '', lowerBetter = true) => {
     const [a, b] = [f(day.live), f(day.draft)];
     const better = lowerBetter ? b < a : b > a;
@@ -590,11 +665,11 @@ function DayView({ day, onGo }: { day: { draft: Day; live: Day }; onGo: (p: Pt) 
       </table>
       {day.draft.worst.length > 0 && (
         <>
-          <p className="sub">Worst junctions in the draft</p>
+          <p className="sub">Worst junctions in the draft (red on the map; pick one for its roads in)</p>
           <ul className="list">
             {day.draft.worst.map((w, i) => (
               <li key={i}>
-                <button className="row line" onClick={() => onGo(w.at)}>
+                <button className={`row line ${picked === i ? 'sel bad' : ''}`} onClick={() => onPick(i)} aria-pressed={picked === i} title={picked === i ? 'Picked: red on the map (click again to let go)' : 'Show it on the map, in red'}>
                   <span className="name">{w.control}</span>
                   <span className="sub">{w.delayS} s a car</span>
                 </button>
