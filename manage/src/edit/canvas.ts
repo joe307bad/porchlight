@@ -6,7 +6,7 @@
 // radius of its centre. Pan by dragging, zoom with the wheel or a pinch, double-click to zoom in.
 
 import { blocksInBox, clampDowntown, decodeWater, dist, inPoly } from './skeleton.ts';
-import type { BuildingKind, Pt, Town } from './types.ts';
+import type { BuildingKind, Pt, Town, TownRoad } from './types.ts';
 
 export interface EditLayers {
   blocks: boolean;
@@ -504,11 +504,26 @@ export class EditRenderer {
     g.lineCap = 'round';
     g.lineJoin = 'round';
     const order = [...t.roads].sort((a, b) => (a.kind === 'main' ? 1 : 0) - (b.kind === 'main' ? 1 : 0));
+    // Slip roads with the roads, at their width in the game, each end run into its road's asphalt (the game's
+    // slips leave from the parking lane, which isn't drawn here), so their kerbs and asphalt join the roads'.
+    const slips = t.junctions.flatMap((j) => j.slips.map((s) => slipIntoRoads(s, t, j.node)));
     // Kerb and asphalt.
     for (const r of order) {
       g.strokeStyle = '#0e1216';
       g.lineWidth = Math.max(r.width, 0.35) + 0.5;
       line(g, r.pts);
+      g.stroke();
+    }
+    for (const s of slips) {
+      g.strokeStyle = '#0e1216';
+      g.lineWidth = SLIP_WIDTH + 0.5;
+      line(g, s);
+      g.stroke();
+    }
+    for (const s of slips) {
+      g.strokeStyle = '#3a3f46';
+      g.lineWidth = SLIP_WIDTH;
+      line(g, s);
       g.stroke();
     }
     for (const r of order) {
@@ -555,7 +570,7 @@ export class EditRenderer {
       }
       g.setLineDash([]);
       // Turn pockets: an arrow in each.
-      for (const p of d.pockets) this.drawPocket(g, pts, p.atTo, p.left, p.length, lane, half);
+      for (const p of d.pockets) drawPocket(g, t, r, p.atTo, p.left, p.length);
       // One way: an arrow along it.
       if (fwd === 0 || back === 0) {
         const way = fwd > 0 ? pts : [...pts].reverse();
@@ -564,33 +579,6 @@ export class EditRenderer {
         arrow(g, a, b, '#fff', 0.5);
       }
     }
-  }
-
-  private drawPocket(g: CanvasRenderingContext2D, pts: Pt[], atTo: boolean, left: boolean, length: number, lane: number, half: number): void {
-    // Traffic towards the end it's at: the pocket's beside the middle (left) or the kerb (right) on its side.
-    const way = atTo ? pts : [...pts].reverse();
-    const total = way.reduce((acc, p, i) => (i ? acc + dist(way[i - 1], p) : 0), 0);
-    if (total < 1) return;
-    const o = left ? half + lane * 0.5 : half + lane * 1.5;
-    const side = offset(way, o);
-    const end = pointAlong(side, Math.max(0, total - 0.8));
-    const start = pointAlong(side, Math.max(0, total - 0.8 - Math.min(length, total * 0.6)));
-    g.strokeStyle = '#ffffff';
-    g.lineWidth = 0.06;
-    line(g, [start, end]);
-    g.stroke();
-    // The arrow's head turns the pocket's way.
-    const dx = end[0] - start[0], dy = end[1] - start[1], l = Math.hypot(dx, dy) || 1;
-    const ux = dx / l, uy = dy / l;
-    // Screen right of travel is (-uy, ux); left is the other way.
-    const sx = left ? uy : -uy, sy = left ? -ux : ux;
-    g.fillStyle = '#ffffff';
-    g.beginPath();
-    g.moveTo(end[0] + sx * 0.35, end[1] + sy * 0.35);
-    g.lineTo(end[0] - ux * 0.15, end[1] - uy * 0.15);
-    g.lineTo(end[0] + ux * 0.25 + sx * 0.05, end[1] + uy * 0.25 + sy * 0.05);
-    g.closePath();
-    g.fill();
   }
 
   private drawJunctions(g: CanvasRenderingContext2D, t: Town): void {
@@ -605,12 +593,6 @@ export class EditRenderer {
         g.beginPath();
         g.arc(j.at[0], j.at[1], Math.max(0.4, j.radius - 0.8), 0, Math.PI * 2);
         g.fill();
-      }
-      for (const slip of j.slips) {
-        g.strokeStyle = '#3a3f46';
-        g.lineWidth = 0.7;
-        line(g, slip);
-        g.stroke();
       }
     }
   }
@@ -887,6 +869,125 @@ function poly(g: CanvasRenderingContext2D, pts: Pt[]): void {
 function line(g: CanvasRenderingContext2D, pts: Pt[]): void {
   g.beginPath();
   pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
+}
+
+// The game's measures (tiles): Gen/Design.cs's SLIP_WIDTH, Gen/Raster.cs's PARKING_WIDTH, and
+// Explore/Markings.cs's EDGE_STOP (the least a road's lines stop short of its junction).
+const SLIP_WIDTH = 1.0, PARKING_WIDTH = 0.5, EDGE_STOP = 1.3;
+
+/** The roads (not paths) at a node, but one. */
+function roadsAt(t: Town, node: number, but = -1): TownRoad[] {
+  return t.roads.filter((x) => x.id !== but && x.kind !== 'path' && (x.from === node || x.to === node));
+}
+
+/**
+ * A slip road with each end carried on into the road it leaves or joins: the game lays its ends on the pocket's
+ * line out in the parking lane, past the asphalt drawn here, so each runs on to where the slip lies wholly on
+ * its road and the two meet without a gap or a stub of slip out on the verge.
+ */
+function slipIntoRoads(slip: Pt[], t: Town, node: number): Pt[] {
+  if (slip.length < 2) return slip;
+  const legs = roadsAt(t, node);
+  const inward = (p: Pt): Pt | null => {
+    let best: { q: Pt; d: number; w: number } | null = null;
+    for (const r of legs) {
+      const { at, d } = nearestOn(r.pts, p);
+      if (!best || d < best.d) best = { q: at, d, w: r.width };
+    }
+    if (!best || best.d < 1e-6) return null;
+    const reach = Math.max(0, best.w / 2 - SLIP_WIDTH / 2);
+    if (best.d <= reach) return null;
+    const k = reach / best.d;
+    return [best.q[0] + (p[0] - best.q[0]) * k, best.q[1] + (p[1] - best.q[1]) * k];
+  };
+  const a = inward(slip[0]), b = inward(slip[slip.length - 1]);
+  return [...(a ? [a] : []), ...slip, ...(b ? [b] : [])];
+}
+
+/**
+ * A turn pocket's arrow where the game paints it (Explore/Markings.cs): in its lane on the side of the road the
+ * traffic into the junction drives on, from the junction's kerb back along its length (a slip road's from where
+ * the slip leaves), its head bent the way it turns.
+ */
+function drawPocket(g: CanvasRenderingContext2D, t: Town, r: TownRoad, atTo: boolean, left: boolean, length: number): void {
+  const d = r.design;
+  if (!d) return;
+  // Out from the junction.
+  const out = atTo ? [...r.pts].reverse() : r.pts;
+  const total = polyLength(out);
+  if (total < 3) return;
+  const node = atTo ? r.to : r.from;
+  let stop = EDGE_STOP;
+  for (const o of roadsAt(t, node, r.id)) stop = Math.max(stop, o.width / 2 + PARKING_WIDTH + 0.3);
+  const back = Math.min(total - 1.5, stop + length);
+  if (!left)
+    for (const j of t.junctions) {
+      if (j.node !== node) continue;
+      for (const s of j.slips) {
+        if (!s.length) continue;
+        const { d: off, along } = nearestOn(out, s[0]);
+        if (off <= r.width / 2 + 1.5) stop = Math.max(stop, Math.min(back - 0.5, along));
+      }
+    }
+  if (back - stop < 0.5) return;
+  // The way its traffic goes, toward the junction; its lane right of the middle by this much.
+  const way = subPolyline(out, stop, back).reverse();
+  // (The game's left pocket on a street of a lane each way runs down the middle, its centre line moved aside;
+  // here the centre line stays, so the arrow keeps to its own side of it.)
+  const lateral = left ? Math.min((0.12 + 0.67) / 2, r.width / 4) : r.width / 2 - 0.325;
+  const shaft = offset(way, lateral);
+  if (shaft.length < 2) return;
+  g.strokeStyle = '#ffffff';
+  g.lineWidth = 0.06;
+  line(g, shaft);
+  g.stroke();
+  // The arrow's head turns the pocket's way.
+  const end = shaft[shaft.length - 1], pre = shaft[shaft.length - 2];
+  const dx = end[0] - pre[0], dy = end[1] - pre[1], l = Math.hypot(dx, dy) || 1;
+  const ux = dx / l, uy = dy / l;
+  // Screen right of travel is (-uy, ux); left is the other way.
+  const sx = left ? uy : -uy, sy = left ? -ux : ux;
+  g.fillStyle = '#ffffff';
+  g.beginPath();
+  g.moveTo(end[0] + sx * 0.35, end[1] + sy * 0.35);
+  g.lineTo(end[0] - ux * 0.15, end[1] - uy * 0.15);
+  g.lineTo(end[0] + ux * 0.25 + sx * 0.05, end[1] + uy * 0.25 + sy * 0.05);
+  g.closePath();
+  g.fill();
+}
+
+function polyLength(pts: Pt[]): number {
+  let s = 0;
+  for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]);
+  return s;
+}
+
+/** The stretch of a polyline from `a` to `b` along it, its bends kept. */
+function subPolyline(pts: Pt[], a: number, b: number): Pt[] {
+  const out: Pt[] = [pointAlong(pts, a)];
+  let s = 0;
+  for (let i = 1; i < pts.length; i++) {
+    s += dist(pts[i - 1], pts[i]);
+    if (s > a && s < b) out.push(pts[i]);
+  }
+  out.push(pointAlong(pts, b));
+  return out;
+}
+
+/** The point of a polyline nearest `p`: where, how far off, and how far along. */
+function nearestOn(pts: Pt[], p: Pt): { at: Pt; d: number; along: number } {
+  let best = { at: pts[0], d: Infinity, along: 0 };
+  let s = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+    const u = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+    const q: Pt = [a[0] + dx * u, a[1] + dy * u];
+    const d = dist(q, p);
+    if (d < best.d) best = { at: q, d, along: s + Math.sqrt(l2) * u };
+    s += Math.sqrt(l2);
+  }
+  return best;
 }
 
 /** A polyline moved `d` tiles to the right of its way (screen right, y down): the side its forward traffic drives on. */
