@@ -1212,6 +1212,70 @@ the block is regenerated, and slips laid or explained. `manage/test/skeleton.tes
 `test-browser/edit.mjs` the three tools, and `server/test/draft.test.ts` the worker's `legs`, `asked` and
 building fields.
 
+## 15. The land round a drawn road
+
+The street planner keeps its own streets off water and cliffs. A drawn road goes where it was drawn, so the
+land gives way to it instead (`Gen/Banks.cs`, run by the streets stage before it plans). Before this, a road
+drawn past a pond left the pond against its sidewalk, with a stub of bridge whose parapet stood open at the
+ends. A road drawn across a hillside broke the streets' slope rule.
+
+**Water.**
+- Out to a tile past its sidewalks (`SHORE`), the ground is dry. A lake it clips or runs beside is pushed
+  back, and the new edge is a beach.
+- A real crossing keeps its water and is bridged: the road's middle over one lake for 4 tiles or more
+  (`CROSSING`). Its approaches still get clean banks, so the bridge starts and ends square at the water.
+- A piece of lake the road leaves with fewer than 12 tiles (`MIN_POND`) is filled.
+- Rivers are drawn from their own lines, not the heightmap, so a drawn road crosses one on a bridge.
+
+**Grading.**
+- The road gets a profile of heights along its middle: the land's, averaged over 4 tiles either way, then held
+  to 0.8 of `maxRoadSlope`.
+- Its ends, and anywhere it meets a main road, keep the land's own height. A main road's ground is never
+  changed (water under it can be).
+- The middle of the road (`BED`, 1¼ tiles either side) is set to the profile. It leans with the land across it,
+  up to half of `maxRoadSlope` a tile.
+- Everything between that and the land as it was settles to the smoothest ground that joins them: each tile
+  becomes the average of its neighbours, over and over. That covers the rest of the road's width, its
+  embankments, and the lake it dries or fills. An embankment is 4 to 10 tiles wide, as wide as it needs to be
+  to stay lawn, not rock.
+- Last, steps across the road's width steeper than a street may climb are shared out between their tiles.
+
+Only the heightmap changes. The blocks, lots, the tiles the game draws and Manage's map all see the new land.
+A town with no drawn roads is untouched.
+
+**Loose ends.** A drawn road's end that nothing meets (the junction it was drawn to was planned away) is joined
+up (`StreetsStage.JoinDrawnEnds`):
+- The nearest generated dead end within 5 tiles (`DRAWN_JOIN`) is brought to it. Its last stretch is a curve
+  leaving the drawn end the way it was going. This gives one street, not two bulbs side by side.
+- Failing that, a short street runs to the side of the nearest road within 5 tiles, if the land and the roads
+  allow it.
+
+**Cul-de-sacs apart, in every town** (`StreetsStage.ApartBulbs`). Two dead ends whose bulbs would overlap
+(sidewalks and all) are either:
+- joined by a street that curves out of one and into the other, if each heads toward the other, or
+- reduced to one: the shorter is cut, never a drawn one.
+
+This was in the generator before the editor. The starter towns had five such pairs, and they were regrown.
+
+**Bridges.** A parapet's ends are closed (`MeshBuilder.Parapet`), so one cut short is solid seen end on.
+
+`Checks drawnroads` grows, with every stage's rules checked:
+- a town drawn on in Manage, as committed (a curved road past a pond);
+- in each starter town and four random ones, a road drawn between junctions that clips a lake, one curved
+  past a lake with Manage's handle, and one that crosses a lake.
+
+It fails on any of these:
+- lake within a drawn road's shore except under its bridge;
+- a puddle beside it;
+- a loose end with a street to meet;
+- a dead end shorter than a cul-de-sac;
+- more rock within 12 tiles than the land had;
+- two bulbs overlapping.
+
+`Checks bulbs` holds every starter town and 24 random ones to no overlapping bulbs. CI runs both. The junction
+pictures (`Checks junctions <town> <dir> at:x,y`, with `HALF=` and `SKELETON=`) now show water, sand, rock,
+bridges and fences, to look at a drawn road without Unity.
+
 ## Credits
 
 The ideas of lane-level turns with lane choice at the start of a road,

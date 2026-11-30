@@ -28,6 +28,8 @@
 //   dotnet run --project "unity/Tools~/Checks" -- parks [dir]       # the parks' benches, tables, bins and playgrounds inside their parks, clear of roads, sidewalks, buildings, trees and each other (ParksCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- parking [dir]     # every car parked at the kerb stands on a straight, clear of junctions' corners and cul-de-sacs' bulbs (ParkingCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- bridges [dir] [count] # the bridges' walls and parapets stop short of every street they meet (BridgeCheck.cs)
+//   dotnet run --project "unity/Tools~/Checks" -- bulbs [dir] [count] # no two cul-de-sacs' bulbs overlap (BulbsCheck.cs)
+//   dotnet run --project "unity/Tools~/Checks" -- drawnroads [dir] [count] # the land round an editor's drawn streets, their ends joined (DrawnRoadsCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- junctions <town.json | key> <out dir> [rings|slips|pockets|all] [most]   # pictures of the designed junctions from above (JunctionPicture.cs)
 
 using System;
@@ -103,6 +105,8 @@ static class Program
         if (args.Length > 0 && args[0] == "traffic-day") return TrafficDay.Run(args.Length > 1 ? args[1] : "server/towns", args.Length > 2 ? int.Parse(args[2]) : 2);
         if (args.Length > 0 && args[0] == "arrival") return ArrivalCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "bridges") return BridgeCheck.Run(args.Length > 1 ? args[1] : "server/towns", args.Length > 2 ? int.Parse(args[2]) : 24);
+        if (args.Length > 0 && args[0] == "bulbs") return BulbsCheck.Run(args.Length > 1 ? args[1] : "server/towns", args.Length > 2 ? int.Parse(args[2]) : 12);
+        if (args.Length > 0 && args[0] == "drawnroads") return DrawnRoadsCheck.Run(args.Length > 1 ? args[1] : "server/towns", args.Length > 2 ? int.Parse(args[2]) : 4);
         if (args.Length > 0 && args[0] == "marks") return MarksCheck.Run(args.Length > 1 ? args[1] : "server/towns", args.Length > 2 ? int.Parse(args[2]) : 20);
         if (args.Length > 0 && args[0] == "towns") return Towns(args.Length > 1 ? int.Parse(args[1]) : 50);
         Console.Error.WriteLine("usage: towns [count] | hitches [limit ms] | ride | ways | kerbs [towns dir] | fences [towns dir] [generated count] | crowd [towns dir] | corner [towns dir] | where | fingerprint [towns] | course [picture dir] | chase [count] | net '<json from Tools~/net/server.ts>' | mission <compiled mission json> | sleigh");

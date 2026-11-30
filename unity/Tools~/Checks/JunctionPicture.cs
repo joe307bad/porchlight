@@ -5,7 +5,11 @@
 // Each picture is one junction, a 24-tile square round it at 24 pixels a tile: the ground as the kerbs cut it
 // (carriageway dark, sidewalk pale, land green), a roundabout's island, the buildings (brown), the painted lines
 // (white, pocket lines and arrows yellow), the sidewalks walkers follow (thin orange), each lane's line (thin blue) and the turns cars drive (thin cyan; a
-// slip road's magenta). Written as PNGs with CoursePicture's encoder.
+// slip road's magenta), water (blue), sand, rock (grey), bridges' sides and yards' fences. Written as PNGs with
+// CoursePicture's encoder.
+//
+// `at:x,y` draws round any point and says what's there (the block and its lots too). HALF=<tiles> sets how far the
+// picture reaches each way, and SKELETON=<file> lays an editor's skeleton (as the server keeps it) over the town.
 
 using System;
 using System.Collections.Generic;
@@ -22,12 +26,15 @@ static class JunctionPicture
 {
     /// <summary>Pixels a tile and half the picture's width in tiles: ZOOM=1 for a closer look (48, 6).</summary>
     static readonly int SCALE = Environment.GetEnvironmentVariable("ZOOM") != null ? 48 : 24;
-    static readonly double HALF = Environment.GetEnvironmentVariable("ZOOM") != null ? 6 : 12;
+    static readonly double HALF = Environment.GetEnvironmentVariable("HALF") is string half ? double.Parse(half, System.Globalization.CultureInfo.InvariantCulture) : Environment.GetEnvironmentVariable("ZOOM") != null ? 6 : 12;
 
     public static int Run(string town, string outDir, string which, int most)
     {
         string key = File.Exists(town) ? JsonDocument.Parse(File.ReadAllText(town)).RootElement.GetProperty("key").GetString() : town;
         var (seed, p) = TownKey.Parse(key);
+        // SKELETON=<file>: an editor's skeleton (as the server keeps it) laid over the town.
+        string sk = Environment.GetEnvironmentVariable("SKELETON");
+        if (sk != null) p.skeleton = Skeleton.FromJson(File.ReadAllText(sk));
         var model = Generator.Generate(seed, GenParams.Normalize(p));
         var layout = Layout.Build(model);
         var net = new RoadNet(model, layout);
@@ -58,6 +65,13 @@ static class JunctionPicture
             Console.WriteLine($"tile ({(int)spot.x},{(int)spot.y}): use {layout.use[i]} kerb edge {layout.kerbs.Edge(spot.x, spot.y):0.00}");
             foreach (var r in layout.roads)
                 if (Geo.DistToPolyline(spot, r.points) < 3) Console.WriteLine($"    road {layout.roads.IndexOf(r)} {r.kind} width {r.width:0.00} {Geo.DistToPolyline(spot, r.points):0.00} from its middle");
+            foreach (var bl in model.blocks)
+                if (Geo.PointInPolygon(spot, bl.polygon))
+                {
+                    int lots = model.lots.Count(l => l.blockId == bl.id);
+                    Console.WriteLine($"    block {bl.id} {bl.transect} {bl.era} area {Geo.PolygonArea(bl.polygon):0} points {bl.polygon.Count} lots {lots} holes {bl.holes?.Count ?? 0}");
+                    foreach (var l in model.lots.Where(l => l.blockId == bl.id)) Console.WriteLine($"      lot {l.id} frontage {l.frontageEdgeId} area {Geo.PolygonArea(l.polygon):0}");
+                }
             Draw(Path.Combine(outDir, $"at-{(int)spot.x}-{(int)spot.y}.png"), model, layout, net, marks, spot);
             return 0;
         }
@@ -105,6 +119,14 @@ static class JunctionPicture
                 double x = x0 + (qx + 0.5) / SCALE, y = y0 + (qy + 0.5) / SCALE;
                 double e = kerbs.Edge(x, y);
                 int rgb = e < 0 ? 0x5a5a5a : e < Kerbs.REACH ? 0xd8d2c4 : 0x9cbf7c;
+                int tx = (int)Math.Floor(x), ty = (int)Math.Floor(y);
+                if (e >= Kerbs.REACH && Grid.InBounds(tx, ty, model.width, model.height))
+                {
+                    byte t = model.tiles.terrain[Grid.Index(tx, ty, model.width)];
+                    if (t == Terrain.WATER_SHALLOW || t == Terrain.WATER_DEEP) rgb = 0x7fb6e0;
+                    else if (t == Terrain.SAND) rgb = 0xe6d7a0;
+                    else if (t == Terrain.ROCK) rgb = 0x8c8c8c;
+                }
                 if (e >= Kerbs.REACH && buildingAt.Contains(((int)Math.Floor(x), (int)Math.Floor(y)))) rgb = 0x8a5a3c;
                 foreach (var (ra, rr) in rings)
                 {
@@ -129,6 +151,27 @@ static class JunctionPicture
             }
         }
         bool Near(IReadOnlyList<Vec2> pts) => pts.Any(q => Math.Abs(q.x - c.x) < HALF + 2 && Math.Abs(q.y - c.y) < HALF + 2);
+        // Bridges (their decks' outlines, stone) and fences (brown).
+        foreach (var br in layout.bridges)
+            if (Near(br.points))
+            {
+                double half = Layout.BridgeHalf(br);
+                Line(Layout.OffsetPolyline(br.points, half), 0.12, 0x707070);
+                Line(Layout.OffsetPolyline(br.points, -half), 0.12, 0x707070);
+            }
+        foreach (var f in layout.fences)
+        {
+            if (Math.Abs(f.x - c.x) > HALF + 1 || Math.Abs(f.y - c.y) > HALF + 1) continue;
+            Vec2 a, b;
+            switch (f.side)
+            {
+                case Facing.N: a = new Vec2(f.x + f.cut0, f.y); b = new Vec2(f.x + 1 - f.cut1, f.y); break;
+                case Facing.S: a = new Vec2(f.x + f.cut0, f.y + 1); b = new Vec2(f.x + 1 - f.cut1, f.y + 1); break;
+                case Facing.W: a = new Vec2(f.x, f.y + f.cut0); b = new Vec2(f.x, f.y + 1 - f.cut1); break;
+                default: a = new Vec2(f.x + 1, f.y + f.cut0); b = new Vec2(f.x + 1, f.y + 1 - f.cut1); break;
+            }
+            Line(new List<Vec2> { a, b }, 0.08, 0x7a4a20);
+        }
         foreach (var m in marks)
             if (Near(m.points)) Line(m.points, Math.Max(m.width, 0.06), m.kind == MarkKind.PocketLine || m.kind == MarkKind.Arrow ? 0xf0d040 : 0xffffff);
         foreach (var sp in layout.sidewalks.paths)

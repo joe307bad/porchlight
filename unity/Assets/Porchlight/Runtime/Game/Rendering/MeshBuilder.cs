@@ -156,14 +156,26 @@ namespace Porchlight.Rendering
             }
         }
 
-        /// <summary>A low wall `thickness` thick centred on a polyline offset by `offset`: two sides and a top.</summary>
+        /// <summary>A low wall `thickness` thick centred on a polyline offset by `offset`: two sides, a top, and both ends closed.</summary>
         public void Parapet(IReadOnlyList<Vec2> pts, double offset, double thickness, double h0, double h1, int color, int shade)
         {
             double t = thickness / 2;
             double s = Math.Sign(offset == 0 ? 1 : offset);
+            var outer = Layout.OffsetPolyline(pts, offset + s * t);
+            var inner = Layout.OffsetPolyline(pts, offset - s * t);
             Wall(pts, offset + s * t, h0, h1, shade);
             Wall(pts, offset - s * t, h0, h1, color);
             Ribbon(Layout.OffsetPolyline(pts, offset), thickness, h1, color);
+            if (pts.Count < 2) return;
+            // Its ends: each faces on along the line, so a parapet cut short is solid seen end on.
+            int last = pts.Count - 1;
+            foreach (var (k, toward) in new[] { (0, 1), (last, last - 1) })
+            {
+                var a = outer[k];
+                var b = inner[k];
+                var n = new V3(pts[k].x - pts[toward].x, 0, pts[k].y - pts[toward].y);
+                Quad(v(a.x, h0, a.y), v(b.x, h0, b.y), v(b.x, h1, b.y), v(a.x, h1, a.y), shade, n);
+            }
         }
 
         /// <summary>An axis-aligned box, with an optional colour for its top.</summary>
