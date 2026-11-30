@@ -39,7 +39,21 @@ const MIN_SCALE = 1, MAX_SCALE = 80;
 type Grab =
   | { kind: 'pan'; last: { x: number; y: number } }
   | { kind: 'box'; from: { x: number; y: number }; to: { x: number; y: number } }
-  | { kind: 'downtown'; at: Pt };
+  | { kind: 'downtown'; at: Pt }
+  | { kind: 'handle'; at: Pt };
+
+/** What a click on the map does: picks blocks (to regenerate), a junction, a building, or draws a road. */
+export type EditTool = 'blocks' | 'junctions' | 'road' | 'buildings';
+
+/** A road being drawn: from one junction to another, curved through its handle (null: straight). */
+export interface RoadDraft {
+  from: Pt;
+  to: Pt | null;
+  handle: Pt | null;
+}
+
+/** How near (CSS pixels) a click has to be to a junction, a road's end or the curve handle. */
+const PICK_PX = 14;
 
 export class EditRenderer {
   town: Town | null = null;
@@ -57,6 +71,21 @@ export class EditRenderer {
   private results: { at: Pt; delayS: number }[] = [];
   /** The result clicked in the list: its roads in, red. */
   private resultPicked: number | null = null;
+
+  /** What a click does. */
+  tool: EditTool = 'blocks';
+  /** The junction (its node) and building (its id) picked, drawn ringed; null: none. */
+  pickedJunction: number | null = null;
+  pickedBuilding: number | null = null;
+  /** The road being drawn (the road tool), drawn gold with its handle. */
+  road: RoadDraft | null = null;
+
+  /** A junction clicked (the junctions tool): its node, or null for none there. */
+  onJunction: (node: number | null) => void = () => {};
+  /** A building clicked (the buildings tool): its id, or null for none there. */
+  onBuilding: (id: number | null) => void = () => {};
+  /** The road drawn changed (an end clicked, its handle let go): what it is now. */
+  onRoad: (road: RoadDraft | null) => void = () => {};
 
   /** A block clicked: its polygon, to pick or put back. */
   onToggle: (poly: Pt[]) => void = () => {};
@@ -209,6 +238,114 @@ export class EditRenderer {
     return [this.cam.cx + (x - this.width / 2) / this.cam.scale, this.cam.cy + (y - this.height / 2) / this.cam.scale];
   }
 
+  /** The junction (a node with three roads or more) nearest a screen point, within PICK_PX. */
+  junctionNear(x: number, y: number): number | null {
+    const t = this.town;
+    if (!t) return null;
+    let best: number | null = null,
+      bestD = PICK_PX;
+    for (const j of t.junctions) {
+      const s = this.toScreen(j.at);
+      const d = Math.hypot(s.x - x, s.y - y);
+      if (d < bestD) {
+        bestD = d;
+        best = j.node;
+      }
+    }
+    return best;
+  }
+
+  /** A road's end (any node: a junction, a dead end, a gate) nearest a screen point, within PICK_PX. */
+  nodeNear(x: number, y: number): Pt | null {
+    const t = this.town;
+    if (!t) return null;
+    let best: Pt | null = null,
+      bestD = PICK_PX;
+    for (const n of t.nodes) {
+      const s = this.toScreen(n.at);
+      const d = Math.hypot(s.x - x, s.y - y);
+      if (d < bestD) {
+        bestD = d;
+        best = n.at;
+      }
+    }
+    return best;
+  }
+
+  /** The building under a screen point, if any. */
+  buildingAt(x: number, y: number): number | null {
+    const t = this.town;
+    if (!t) return null;
+    const w = this.toWorld(x, y);
+    for (const b of t.buildings) if (inPoly(w, b.poly)) return b.id;
+    return null;
+  }
+
+  /** The road drawn, set from outside (null: none), and drawn. */
+  setRoad(road: RoadDraft | null): void {
+    this.road = road;
+    this.redraw();
+  }
+
+  /** The road drawn's handle: where it is, or the straight road's middle. */
+  private handleOf(r: RoadDraft): Pt | null {
+    if (!r.to) return null;
+    return r.handle ?? [(r.from[0] + r.to[0]) / 2, (r.from[1] + r.to[1]) / 2];
+  }
+
+  /** What's picked: the junction ringed, the building outlined, the road drawn gold with its handle. */
+  private drawPicked(g: CanvasRenderingContext2D, t: Town, s: number): void {
+    if (this.pickedBuilding !== null) {
+      const b = t.buildings.find((x) => x.id === this.pickedBuilding);
+      if (b) {
+        g.strokeStyle = '#ffffff';
+        g.lineWidth = 2.5 / s;
+        poly(g, b.poly);
+        g.stroke();
+      }
+    }
+    if (this.pickedJunction !== null) {
+      const j = t.junctions.find((x) => x.node === this.pickedJunction);
+      if (j) {
+        g.strokeStyle = '#ffffff';
+        g.lineWidth = 2.5 / s;
+        g.beginPath();
+        g.arc(j.at[0], j.at[1], Math.max(3, j.radius + 1.5), 0, Math.PI * 2);
+        g.stroke();
+      }
+    }
+    const r = this.road;
+    if (r) {
+      g.fillStyle = '#f6b73c';
+      g.beginPath();
+      g.arc(r.from[0], r.from[1], 6 / s, 0, Math.PI * 2);
+      g.fill();
+      if (r.to) {
+        const h = this.handleOf(r)!;
+        const c: Pt = [2 * h[0] - (r.from[0] + r.to[0]) / 2, 2 * h[1] - (r.from[1] + r.to[1]) / 2];
+        g.strokeStyle = '#f6b73c';
+        g.lineWidth = Math.max(2.4, 8 / s);
+        g.setLineDash([6 / s, 4 / s]);
+        g.beginPath();
+        g.moveTo(r.from[0], r.from[1]);
+        g.quadraticCurveTo(c[0], c[1], r.to[0], r.to[1]);
+        g.stroke();
+        g.setLineDash([]);
+        g.beginPath();
+        g.arc(r.to[0], r.to[1], 6 / s, 0, Math.PI * 2);
+        g.fill();
+        // The handle: drag it to bend the road.
+        g.fillStyle = '#0b0f14';
+        g.strokeStyle = '#f6b73c';
+        g.lineWidth = 2.5 / s;
+        g.beginPath();
+        g.arc(h[0], h[1], 7 / s, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+      }
+    }
+  }
+
   /** A day's results to draw (empty: cleared), and the one picked (null: none). */
   setResults(results: { at: Pt; delayS: number }[], picked: number | null = null): void {
     this.results = results;
@@ -310,6 +447,7 @@ export class EditRenderer {
     g.globalAlpha = 1;
     this.drawJunctions(g, t);
     this.drawResults(g, t, s);
+    this.drawPicked(g, t, s);
     this.drawGhost(g, s);
     this.drawCircle(g, t, s);
     // Back to screen pixels for the markers, the bullseye and the box.
@@ -642,7 +780,10 @@ export class EditRenderer {
     }
     this.downAt = p;
     this.moved = false;
-    if (this.town && this.nearDowntown(p.x, p.y)) this.grab = { kind: 'downtown', at: this.downtownAt(this.town) };
+    const handle = this.tool === 'road' && this.road ? this.handleOf(this.road) : null;
+    const hs = handle ? this.toScreen(handle) : null;
+    if (handle && hs && Math.hypot(hs.x - p.x, hs.y - p.y) < PICK_PX) this.grab = { kind: 'handle', at: handle };
+    else if (this.town && this.nearDowntown(p.x, p.y)) this.grab = { kind: 'downtown', at: this.downtownAt(this.town) };
     else if (e.shiftKey || this.boxMode) this.grab = { kind: 'box', from: p, to: p };
     else this.grab = { kind: 'pan', last: p };
   };
@@ -674,9 +815,41 @@ export class EditRenderer {
         grab.at = this.town ? clampDowntown(w, this.town.center, this.town.townRadius) : w;
         break;
       }
+      case 'handle':
+        grab.at = this.toWorld(p.x, p.y);
+        if (this.road) this.road = { ...this.road, handle: grab.at };
+        break;
     }
     this.redraw();
   };
+
+  /** A click, as the tool has it. */
+  private click(x: number, y: number): void {
+    switch (this.tool) {
+      case 'blocks': {
+        // The block under it picked, or put back.
+        const b = this.blockAt(x, y);
+        if (b) this.onToggle(b);
+        return;
+      }
+      case 'junctions':
+        this.onJunction(this.junctionNear(x, y));
+        return;
+      case 'buildings':
+        this.onBuilding(this.buildingAt(x, y));
+        return;
+      case 'road': {
+        // The first end, then the second (a road from a junction to itself is none); a third click starts again.
+        const at = this.nodeNear(x, y);
+        if (!at) return;
+        if (!this.road || this.road.to) this.road = { from: at, to: null, handle: null };
+        else if (dist(at, this.road.from) > 0.5) this.road = { ...this.road, to: at };
+        this.redraw();
+        this.onRoad(this.road);
+        return;
+      }
+    }
+  }
 
   private readonly up = (e: PointerEvent) => {
     if (e.button === 2) return;
@@ -688,10 +861,14 @@ export class EditRenderer {
     this.grab = null;
     this.redraw();
     if (wasPinch || !grab) return;
-    if (!this.moved) {
-      // A click: the block under it picked, or put back.
-      const b = this.blockAt(p.x, p.y);
-      if (b) this.onToggle(b);
+    if (!this.moved && grab.kind !== 'handle') {
+      this.click(p.x, p.y);
+      return;
+    }
+    if (grab.kind === 'handle') {
+      // The handle let go: the road bent (a click on it straightens it).
+      if (this.road) this.road = { ...this.road, handle: this.moved ? grab.at : null };
+      this.onRoad(this.road);
       return;
     }
     if (grab.kind === 'box' && this.town) this.onBox(blocksInBox(this.town.blocks, this.toWorld(grab.from.x, grab.from.y), this.toWorld(grab.to.x, grab.to.y)));

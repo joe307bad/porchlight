@@ -39,6 +39,8 @@ namespace Porchlight.Gen
         const double CYCLE_S = 70, CAR_SPACE = 1.6;
         /// <summary>A slip road's carriageway (tiles: one 4 m lane), and how far past the corner's kerbs it leaves and joins its roads.</summary>
         public const double SLIP_WIDTH = 1.0, SLIP_RUN = 2.5;
+        /// <summary>How near (radians) an editor's slip heading has to be to a leg's to be that leg's corner.</summary>
+        const double SLIP_MATCH = 0.6;
         /// <summary>The most houses a slip road may take off its corner.</summary>
         const int SLIP_TAKES = 3;
         /// <summary>The least pocket (two cars), and its taper (tiles).</summary>
@@ -913,6 +915,25 @@ namespace Porchlight.Gen
                 _ => byRank,
             };
 
+            // The slip roads an editor asked for (Skeleton.junctions' slips), a corner each: from the leg nearest each
+            // heading round to the next on the right, laid wherever one fits, whatever the traffic.
+            var slipped = new HashSet<int>();
+            if (o != null)
+                foreach (double deg in o.slips)
+                {
+                    Leg from = null;
+                    double off = SLIP_MATCH;
+                    foreach (var l in legs)
+                    {
+                        double dd = Math.Abs(Math.IEEERemainder(l.angle - deg * Math.PI / 180, 2 * Math.PI));
+                        if (dd < off) { off = dd; from = l; }
+                    }
+                    if (from == null || slipped.Contains(from.edge)) continue;
+                    var to = RightLeg(legs, from);
+                    if (to != null && TrySlip(model, d, nd, from, to, buildings, taken, asked: true)) slipped.Add(from.edge);
+                    else d.notes.Add(new DesignNote { at = at, text = "No room for a slip road at that corner: the roads are too short or too wide there, or something other than a house is in its way" });
+                }
+
             // Pockets, protected lefts and slips.
             double most = 0;
             foreach (var l in legs) most = Math.Max(most, l.rank);
@@ -933,6 +954,8 @@ namespace Porchlight.Gen
                     if (AddPocket(model, d, e, atTo, true, Math.Max(POCKET_MIN, queue * CAR_SPACE)) && nd.control == DesignControl.Signal && a.left * opposing >= PROTECTED_AT)
                         nd.protectedLeft = true;
                 }
+                // Its corner has the editor's slip road (and the pocket that goes with it).
+                if (slipped.Contains(a.edge)) continue;
                 bool wantRight = (a.right >= RIGHT_AT && a.rank == 3) || (nd.control == DesignControl.Signal && a.right >= RIGHT_AT / 2 && a.right >= a.inFlow / 3);
                 if (!wantRight) continue;
                 // A heavy right off an arterial at a signal, onto a collector or better, round a corner no sharper than a
@@ -1118,7 +1141,7 @@ namespace Porchlight.Gen
         /// A slip road round the corner from leg a to leg b: its way in a right pocket on `a` (a single lane that way),
         /// no road but its own two near it, and no building on its corner but a house or two, which make way.
         /// </summary>
-        static bool TrySlip(TownModel model, RoadDesign d, NodeDesign nd, Leg a, Leg b, List<Building> buildings, HashSet<int> taken)
+        static bool TrySlip(TownModel model, RoadDesign d, NodeDesign nd, Leg a, Leg b, List<Building> buildings, HashSet<int> taken, bool asked = false)
         {
             var roads = model.roads;
             var ea = roads.edges[a.edge];
@@ -1130,11 +1153,15 @@ namespace Porchlight.Gen
             if (!LaySlip(model, d, nd.node, slip)) return false;
             // Room along both roads to leave and join, short of whatever's at their far ends.
             double lenA = Geo.PolylineLength(ea.points);
-            if (lenA < slip.leave + SLIP_QUEUE + TAPER + 4 || Geo.PolylineLength(eb.points) < slip.join + 3) return false;
+            // (An editor's asks for less room past the pocket's taper: they've seen the corner.)
+            if (lenA < slip.leave + SLIP_QUEUE + TAPER + (asked ? 1 : 4) || Geo.PolylineLength(eb.points) < slip.join + (asked ? 1.5 : 3)) return false;
             double reach = SLIP_WIDTH / 2 + Raster.SIDEWALK_WIDTH + 0.6;
             foreach (var e in roads.edges)
             {
                 if (e.id == a.edge || e.id == b.edge || e.kind == RoadKind.Path) continue;
+                // An editor's: the junction's other roads are past the roads it joins (b is the next on a's right), so
+                // only their ends at the junction come near it.
+                if (asked && (e.from == nd.node || e.to == nd.node)) continue;
                 if (Geo.PolylineDistance(slip.points, e.points) < SLIP_WIDTH / 2 + 0.3 + Raster.RoadReach(e.kind, model.@params)) return false;
             }
             var inWay = BuildingsWithin(buildings, slip.points, reach).FindAll(id => !taken.Contains(id));

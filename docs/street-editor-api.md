@@ -17,7 +17,10 @@ What an editor decided, as `Model/Skeleton.cs` reads and writes it:
   "streets": [ { "pts": [[x,y], …], "kind": "street", "cls": "local" } ],  // pinned streets
   "removed": [ [[x,y],[x,y]] ],              // generated roads deleted, by their two ends
   "roads": [ { "a": [x,y], "b": [x,y], "cls": "collector", "lanes": 2, "divided": true, "oneWay": false, "locked": true } ],
-  "junctions": [ { "at": [x,y], "control": "auto|free|stop|allway|signal|roundabout" } ],
+  "junctions": [ { "at": [x,y], "control": "auto|free|stop|allway|signal|roundabout",
+                   "slips": [0, 90] } ],                       // slip roads asked for: the heading (degrees) of the road each leaves
+  "buildings": [ { "at": [x,y], "removed": false, "kind": "house|shop|workshop", "trade": "Books",
+                   "name": "Joe's Place", "favorite": true } ],  // §14: matched within 1.5 tiles of a building's middle
   "regions": [ { "blocks": [ [[x,y], …], … ], "salt": 123456,             // areas regenerated, in order
                  "want": { "roundabout": false, "park": false, "school": false, "shops": false, "houses": false } } ],
   "parks": [[x,y]]                           // the town's extra parks' middles, kept green (set by the worker with the first region)
@@ -25,9 +28,10 @@ What an editor decided, as `Model/Skeleton.cs` reads and writes it:
 ```
 
 `center` is the **downtown**: moving it gathers the core, the zones, the shops and the tall buildings
-round it, but the town's circle, gates and main roads stay. `mains`, `streets`, `removed`, `roads` and
-`junctions` are read for older drafts and revisions, but the edit screen no longer makes them, and it may
-leave out any of the lists.
+round it, but the town's circle, gates and main roads stay. `mains`, `removed` and `roads` are read for
+older drafts and revisions, but the edit screen no longer makes them, and it may leave out any of the lists.
+`streets` (a road drawn between two junctions), `junctions` and `buildings` are made by its tools
+(street-editor.md §14).
 
 What the edit screen does (street-editor.md §13):
 
@@ -97,9 +101,14 @@ to a second worker of its own, so a day never holds up a `plan`.
   } ],
   "junctions": [ { "node": 3, "at": [x,y], "form": "plain|roundabout", "radius": 0,
                    "control": "free|stop|allway|signal|yield|auto", "protectedLeft": false,
-                   "slips": [ [[x,y], …] ], "entering": 1200 } ],
+                   "slips": [ [[x,y], …] ], "entering": 1200,
+                   "legs": [ { "road": 7, "heading": -90.0, "name": "Elm Street" } ],      // its roads out, by heading (degrees, y south)
+                   "asked": { "control": "roundabout", "slips": [0] } | null } ],        // the skeleton's word on it
   "blocks": [ { "id": 0, "poly": [[x,y], …], "transect": 4, "era": "core|garden|postwar", "park": false } ],
-  "buildings": [ { "id": 0, "kind": "house|shop|workshop|church|hall|school|supermarket|petrol|fire|clinic", "poly": [[x,y], …], "floors": 2 } ],
+  "buildings": [ { "id": 0, "kind": "house|shop|workshop|church|hall|school|supermarket|petrol|fire|clinic", "poly": [[x,y], …], "floors": 2,
+                   "at": [x,y], "everyday": true,                                   // its middle; may an editor change it
+                   "name": "Maple Books", "trade": "Books", "what": "Bookshop",    // a business's (Explore/Storefronts.cs)
+                   "named": false, "favorite": false } ],                          // an editor's name; an editor's favourite
   "notes": [ { "at": [x,y], "text": "Elm Street is still over capacity (1.2)" } ],
   "stats": { "houses": 1789, "people": 4473, "shops": 120, "buildings": 2171, "roads": 502, "junctions": 307,
              "roundabouts": 2, "pockets": 14, "signals": 7, "ms": { "roads": 40, "streets": 120 } }

@@ -166,6 +166,8 @@ namespace Porchlight.Life
             }
             frontMemo = new double[cars.Count + 16];
             frontStamp = new long[cars.Count + 16];
+            // The names and trades an editor gave its buildings (Skeleton.buildings): what the town calls them.
+            if (model != null) buildingOverrides = Gen.BuildingEdits.NamesOf(model);
         }
 
         /// <summary>Car slots for a town of this many people: enough for its busiest hour, with room to spare.</summary>

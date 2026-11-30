@@ -54,7 +54,7 @@ namespace Porchlight.Rendering
             foreach (var b in model.buildings) if (b.kind == BuildingKind.Shop) shops.Add(b);
             if (shops.Count == 0) return null;
             var pick = shops[(int)(Layout.Hash(id, 76) * shops.Count)];
-            return Storefronts.Of(model.seed, pick.id, 0, pick.kind);
+            return ShopOf(pick.id, pick.kind);
         }
 
         /// <summary>Whether a renderer under a shell is in its dressing.</summary>
@@ -251,7 +251,17 @@ namespace Porchlight.Rendering
         }
 
         /// <summary>The business in a building (one a building, as the townsfolk see it: Manage names the same), or null for a house or church.</summary>
-        Storefront ShopAt(Placed p) => Storefronts.Of(model.seed, p.house.buildingId, 0, p.house.kind);
+        Storefront ShopAt(Placed p) => ShopOf(p.house.buildingId, p.house.kind);
+
+        /// <summary>An editor's names and trades for the town's buildings (Skeleton.buildings), worked out once.</summary>
+        Dictionary<int, (string name, Trade? trade)> shopNames;
+
+        Storefront ShopOf(int buildingId, BuildingKind kind)
+        {
+            shopNames ??= Porchlight.Gen.BuildingEdits.NamesOf(model);
+            shopNames.TryGetValue(buildingId, out var o);
+            return Storefronts.Of(model.seed, buildingId, 0, kind, o.name, o.trade);
+        }
 
         /// <summary>
         /// A shop's sign (or a civic building's), in its own style (SignBoards.Board): hung out over the sidewalk from

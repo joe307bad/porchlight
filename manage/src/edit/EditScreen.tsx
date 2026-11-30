@@ -9,9 +9,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from './api.ts';
-import { DEFAULT_EDIT_LAYERS, EditRenderer, type EditLayers } from './canvas.ts';
-import { addBlocks, addRegion, canCommit, changeCount, moveDowntown, NO_WANT, normalize, noteOf, rebase, reselect, sameSkeleton, toggleBlock } from './skeleton.ts';
-import type { Changes, CommitAnswer, Commands, Day, DayProgress, Pt, Skeleton, Town, Want } from './types.ts';
+import { DEFAULT_EDIT_LAYERS, EditRenderer, type EditLayers, type EditTool, type RoadDraft } from './canvas.ts';
+import { addBlocks, addRegion, addStreet, buildingAt, junctionAt, canCommit, changeCount, CONTROLS, cornersOf, moveDowntown, NO_WANT, normalize, noteOf, rebase, reselect, roadCurve, sameHeading, sameSkeleton, setBuilding, setJunction, setStreet, toggleBlock, toggleSlip } from './skeleton.ts';
+import type { Changes, CommitAnswer, Commands, Control, Day, DayProgress, EverydayKind, Pt, Skeleton, Town, TownBuilding, TownJunction, Want } from './types.ts';
+import { SHOP_TRADES } from './trades.ts';
 
 const UNDO_CAP = 100;
 const SAVE_MS = 1000;
@@ -72,6 +73,15 @@ export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () =>
   const [dayProgress, setDayProgress] = useState<DayProgress | null>(null);
   const [dayPicked, setDayPicked] = useState<number | null>(null);
   const [committing, setCommitting] = useState(false);
+  // What a click on the map does, and what's picked with it.
+  const [tool, setTool] = useState<EditTool>('blocks');
+  const [pickedJunction, setPickedJunction] = useState<number | null>(null);
+  const [pickedBuilding, setPickedBuilding] = useState<number | null>(null);
+  /** The road being drawn, and which of the skeleton's streets it is once both ends are down (null: not yet). */
+  const [road, setRoad] = useState<RoadDraft | null>(null);
+  const [roadStreet, setRoadStreet] = useState<number | null>(null);
+  const roadStreetRef = useRef(roadStreet);
+  roadStreetRef.current = roadStreet;
 
   const seq = useRef(0);
   const skelRef = useRef(skel);
@@ -180,6 +190,42 @@ export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () =>
     },
     [replan],
   );
+
+  // The tools: a junction or building clicked is picked; a road's second end puts it in the draft, and letting
+  // its handle go bends it there (each re-planned at once, the buildings round it made again).
+  useEffect(() => {
+    if (!renderer) return;
+    renderer.tool = tool;
+    renderer.onJunction = (node) => setPickedJunction(node);
+    renderer.onBuilding = (id) => setPickedBuilding(id);
+    renderer.onRoad = (r) => {
+      setRoad(r);
+      if (!r || !r.to) {
+        setRoadStreet(null);
+        return;
+      }
+      const pts = roadCurve(r.from, r.to, r.handle);
+      const i = roadStreetRef.current;
+      if (i === null) {
+        const next = addStreet(skelRef.current, pts);
+        change(next, 'Draw a road');
+        setRoadStreet((next.streets?.length ?? 1) - 1);
+      } else change(setStreet(skelRef.current, i, pts), r.handle ? 'Bend the road' : 'Straighten the road');
+    };
+  }, [renderer, tool, change]);
+  useEffect(() => {
+    if (!renderer) return;
+    renderer.pickedJunction = tool === 'junctions' ? pickedJunction : null;
+    renderer.pickedBuilding = tool === 'buildings' ? pickedBuilding : null;
+    if (tool !== 'road') renderer.setRoad(null);
+    renderer.redraw();
+  }, [renderer, tool, pickedJunction, pickedBuilding]);
+  const pickTool = (t: EditTool) => {
+    setTool(t);
+    setRoad(null);
+    setRoadStreet(null);
+    if (t !== 'blocks') setSelection([]);
+  };
 
   useEffect(() => {
     if (!renderer) return;
@@ -403,6 +449,13 @@ export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () =>
           <button className="btn btn-small" onClick={back} title="Back to the county map">
             ← Back
           </button>
+          <span className="edit-tool-group" role="group" aria-label="What a click does">
+            {TOOLS.map((t) => (
+              <button key={t.id} className={`btn btn-small ${tool === t.id ? 'on' : ''}`} onClick={() => pickTool(t.id)} aria-pressed={tool === t.id} title={t.title}>
+                {t.label}
+              </button>
+            ))}
+          </span>
           <button className={`btn btn-small ${boxMode ? 'on' : ''}`} onClick={() => setBoxMode(!boxMode)} aria-pressed={boxMode} title="Drag a box to pick every block in it (B, or shift-drag)">
             Box <kbd>B</kbd>
           </button>
@@ -483,7 +536,43 @@ export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () =>
           </span>
         </div>
         <div className="panel-body">
-          <div className="edit-form edit-regen">
+          {tool === 'junctions' && (
+            <JunctionPanel
+              junction={town?.junctions.find((j) => j.node === pickedJunction) ?? null}
+              skel={skel}
+              onControl={(j, c) => change(setJunction(skelRef.current, j.at, { control: c }), `Make it ${CONTROLS.find((x) => x.id === c)?.label.toLowerCase()}`)}
+              onSlip={(j, heading, where) => change(toggleSlip(skelRef.current, j.at, heading), `Slip road, ${where} corner`)}
+            />
+          )}
+          {tool === 'road' && (
+            <RoadPanel
+              road={road}
+              onRemove={() => {
+                if (roadStreet !== null) change(setStreet(skelRef.current, roadStreet, null), 'Take the road away');
+                setRoad(null);
+                setRoadStreet(null);
+                renderer?.setRoad(null);
+              }}
+              onNew={() => {
+                setRoad(null);
+                setRoadStreet(null);
+                renderer?.setRoad(null);
+              }}
+            />
+          )}
+          {tool === 'buildings' && (
+            <BuildingPanel
+              key={pickedBuilding ?? -1}
+              building={town?.buildings.find((b) => b.id === pickedBuilding) ?? null}
+              skel={skel}
+              onEdit={(b, patch, label) => {
+                if (!b.at) return;
+                change(setBuilding(skelRef.current, b.at, patch), label);
+                if (patch.removed) setPickedBuilding(null);
+              }}
+            />
+          )}
+          <div className="edit-form edit-regen" hidden={tool !== 'blocks'}>
             <p className="sub">
               {picked ? `${picked} block${picked === 1 ? '' : 's'} picked.` : 'Click blocks on the map to pick them; shift-drag (or Box) to pick many.'}
             </p>
@@ -594,6 +683,169 @@ function Stats({ town }: { town: Town }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+const TOOLS: { id: EditTool; label: string; title: string }[] = [
+  { id: 'blocks', label: 'Blocks', title: 'Click blocks to pick them, then regenerate them' },
+  { id: 'junctions', label: 'Junctions', title: 'Click a junction: its control, a roundabout, slip roads at its corners' },
+  { id: 'road', label: 'Draw road', title: 'Click one junction, then another: a road between them. Drag its handle to bend it' },
+  { id: 'buildings', label: 'Buildings', title: 'Click a building: take it away, change it, name it, make it a favourite' },
+];
+
+/** A junction picked: what controls it (a roundabout among them), and a slip road at each corner, to ask for. */
+function JunctionPanel({
+  junction: j,
+  skel,
+  onControl,
+  onSlip,
+}: {
+  junction: TownJunction | null;
+  /** The draft: what's asked of the junction is read from it (at once, before the plan comes back). */
+  skel: Skeleton;
+  onControl: (j: TownJunction, c: Control) => void;
+  onSlip: (j: TownJunction, heading: number, where: string) => void;
+}) {
+  if (!j) return <p className="sub edit-pick-help">Click a junction on the map.</p>;
+  const mine = junctionAt(skel, j.at);
+  const asked = mine?.control ?? 'auto';
+  const now = j.form === 'roundabout' ? 'a roundabout' : ({ free: 'no control', stop: 'stop signs', allway: 'an all-way stop', signal: 'traffic lights', yield: 'give way', auto: 'as the town would' } as Record<string, string>)[j.control] ?? j.control;
+  const corners = cornersOf(j.legs ?? []);
+  const askedSlips = mine?.slips ?? [];
+  return (
+    <section className="edit-form edit-junction" aria-label="The junction">
+      <h2>Junction</h2>
+      <p className="sub">
+        {j.legs?.length ?? '?'} roads meet · now {now}
+        {j.slips.length ? ` · ${j.slips.length} slip road${j.slips.length === 1 ? '' : 's'}` : ''}
+      </p>
+      <label className="edit-field">
+        Control
+        <select value={asked} onChange={(e) => onControl(j, e.target.value as Control)} aria-label="Control">
+          {CONTROLS.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {j.form !== 'roundabout' && corners.length > 0 && (
+        <div role="group" aria-label="Slip roads">
+          <p className="sub">Slip roads (a right turn round the corner, free of the junction)</p>
+          {corners.map((c) => (
+            <label key={c.heading} className="check">
+              <input type="checkbox" checked={askedSlips.some((h) => sameHeading(h, c.heading))} onChange={() => onSlip(j, c.heading, c.where)} /> {c.where}: {c.from} → {c.to}
+            </label>
+          ))}
+        </div>
+      )}
+      {j.form === 'roundabout' && <p className="sub">A roundabout has no slip roads.</p>}
+    </section>
+  );
+}
+
+/** The road being drawn: how to draw it, and taking it away. */
+function RoadPanel({ road, onRemove, onNew }: { road: RoadDraft | null; onRemove: () => void; onNew: () => void }) {
+  return (
+    <section className="edit-form edit-road" aria-label="The road">
+      <h2>Draw a road</h2>
+      <p className="sub">
+        {!road
+          ? 'Click a junction (or a road’s end) to start.'
+          : !road.to
+            ? 'Now click the junction it goes to.'
+            : 'Drag the gold handle to bend it; let go and the town is planned round it again (streets meet it, buildings made again beside it). Click the handle to straighten it.'}
+      </p>
+      {road?.to && (
+        <div className="edit-row">
+          <button className="btn btn-small" onClick={onNew}>
+            Another road
+          </button>
+          <button className="btn btn-small" onClick={onRemove}>
+            Take it away
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** A building picked: its name and favourite, its kind (and trade), or taken away. The town's own can be named, not changed. */
+function BuildingPanel({
+  building: b,
+  skel,
+  onEdit,
+}: {
+  building: TownBuilding | null;
+  /** The draft: the edit's read from it (at once, before the plan comes back), else from the plan's answer. */
+  skel: Skeleton;
+  onEdit: (b: TownBuilding, patch: { removed?: boolean; kind?: EverydayKind; trade?: string; name?: string; favorite?: boolean }, label: string) => void;
+}) {
+  const [name, setName] = useState(b?.named ? (b.name ?? '') : '');
+  if (!b) return <p className="sub edit-pick-help">Click a building on the map.</p>;
+  const mine = b.at ? buildingAt(skel, b.at) : null;
+  const favorite = mine ? !!mine.favorite : !!b.favorite;
+  const kind = mine?.kind ?? b.kind;
+  const trade = mine?.trade ?? b.trade ?? '';
+  const everyday = b.everyday ?? (b.kind === 'house' || b.kind === 'shop' || b.kind === 'workshop');
+  const saveName = () => {
+    if ((b.named ? b.name : '') !== name.trim()) onEdit(b, { name: name.trim() || undefined }, name.trim() ? `Name it ${name.trim()}` : 'Take its name away');
+  };
+  return (
+    <section className="edit-form edit-building" aria-label="The building">
+      <h2>{b.name ?? `${b.kind[0].toUpperCase()}${b.kind.slice(1)} ${b.id}`}</h2>
+      <p className="sub">
+        {b.what ?? b.kind} · {b.floors} floor{b.floors === 1 ? '' : 's'}
+        {b.named ? ' · named by you' : ''}
+      </p>
+      <label className="edit-field">
+        Name
+        <input
+          value={name}
+          maxLength={40}
+          placeholder={b.name ?? 'A name of its own'}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={saveName}
+          onKeyDown={(e) => e.key === 'Enter' && saveName()}
+          aria-label="Name"
+        />
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={favorite} onChange={(e) => onEdit(b, { favorite: e.target.checked }, e.target.checked ? 'Make it a favourite' : 'No longer a favourite')} /> A favourite: everyone
+        playing gets directions to it (it stays one when the town's planned again, perhaps a few doors along)
+      </label>
+      {everyday ? (
+        <>
+          <label className="edit-field">
+            What it is
+            <select value={kind} onChange={(e) => onEdit(b, { kind: e.target.value as EverydayKind }, `Make it a ${e.target.value}`)} aria-label="What it is">
+              <option value="house">House</option>
+              <option value="shop">Shop</option>
+              <option value="workshop">Workshop</option>
+            </select>
+          </label>
+          {kind === 'shop' && (
+            <label className="edit-field">
+              Sells
+              <select value={trade} onChange={(e) => onEdit(b, { trade: e.target.value || undefined }, `Make it a ${e.target.selectedOptions[0]?.text.toLowerCase()}`)} aria-label="Sells">
+                {SHOP_TRADES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <div className="edit-row">
+            <button className="btn btn-small" onClick={() => onEdit(b, { removed: true }, 'Take a building away')}>
+              Take it away
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="sub">The town places its {b.kind === 'petrol' ? 'gas station' : b.kind}s itself: it can be named, not changed or taken away.</p>
+      )}
+    </section>
   );
 }
 

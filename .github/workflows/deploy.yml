@@ -154,6 +154,10 @@ jobs:
       # Shops' identities and signs (docs/streetscape.md#signs).
       - name: Game — every shop a name, a window display and a sign of its own; each town's signs keep to its faces and palette
         run: dotnet run --project "unity/Tools~/Checks" -c Release -- storefronts server/towns
+      # An editor's buildings and junctions (Gen/BuildingEdits.cs, Design.cs's asked-for slips): taken away,
+      # changed, named, favourites kept through a regeneration; slip roads laid or the town says why not.
+      - name: Game — an editor's buildings and slip roads
+        run: dotnet run --project "unity/Tools~/Checks" -c Release -- buildingedits server/towns
       # The town's calendar (docs/town-calendar.md): holidays, school terms, rosters, the school run, market day.
       - name: Game — weekends and holidays, 180 school days, children taken to school, the Saturday market
         run: dotnet run --project "unity/Tools~/Checks" -c Release -- calendar server/towns

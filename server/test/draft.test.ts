@@ -131,3 +131,42 @@ test("a day run for real says how it's going on the way: growing, each half hour
     w.close();
   }
 });
+
+test("the draft worker's junctions say their roads and what's asked of them; its buildings their edits (§14)", { skip, timeout: 120_000 }, async () => {
+  const w = new DraftWorker(worker!);
+  w.log = () => {};
+  try {
+    const plain = (await w.request({ op: 'plan', key: KEY, skeleton: null })) as any;
+    const t = plain.town;
+    assert.ok(t.junctions.every((j: any) => Array.isArray(j.legs) && j.legs.length >= 3 && j.legs.every((l: any) => typeof l.heading === 'number' && typeof l.name === 'string')), 'each junction its roads, by heading');
+    assert.ok(t.junctions.every((j: any) => j.asked === null), 'nothing asked of them yet');
+    assert.ok(t.buildings.every((b: any) => Array.isArray(b.at) && typeof b.everyday === 'boolean'));
+    const shop = t.buildings.find((b: any) => b.kind === 'shop' && b.everyday);
+    const house = t.buildings.filter((b: any) => b.kind === 'house');
+    assert.ok(shop && typeof shop.name === 'string' && shop.name.length > 0, 'a shop has its name');
+    const j = t.junctions.find((x: any) => x.form === 'plain');
+    const edited = (await w.request({
+      op: 'plan',
+      key: KEY,
+      skeleton: {
+        v: 1,
+        junctions: [{ at: j.at, control: 'roundabout' }],
+        buildings: [
+          { at: shop.at, name: "Joe's Place", trade: 'Books', favorite: true },
+          { at: house[0].at, removed: true },
+          { at: house[1].at, kind: 'workshop' },
+        ],
+      },
+    })) as any;
+    assert.equal(edited.ok, true, edited.error);
+    const e = edited.town;
+    const jj = e.junctions.find((x: any) => Math.hypot(x.at[0] - j.at[0], x.at[1] - j.at[1]) < 1.5);
+    assert.equal(jj?.asked?.control, 'roundabout', 'what was asked of the junction, said back');
+    const named = e.buildings.find((b: any) => b.name === "Joe's Place");
+    assert.ok(named && named.named && named.favorite && named.trade === 'Books', 'the shop named, a favourite, selling books');
+    assert.equal(e.buildings.length, t.buildings.length - 1, 'a house taken away');
+    assert.ok(e.buildings.some((b: any) => b.kind === 'workshop' && Math.hypot(b.at[0] - house[1].at[0], b.at[1] - house[1].at[1]) < 1), 'a house made a workshop');
+  } finally {
+    w.close();
+  }
+});

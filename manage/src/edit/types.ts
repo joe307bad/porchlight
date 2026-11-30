@@ -25,6 +25,24 @@ export interface RoadOverride {
 export interface JunctionOverride {
   at: Pt;
   control: Control;
+  /** Slip roads asked for, a corner each: the heading (degrees) of the road each leaves, out from the junction. */
+  slips?: number[];
+}
+
+/** The kinds an editor may make a building. */
+export type EverydayKind = 'house' | 'shop' | 'workshop';
+
+/**
+ * What an editor did to one building, by a point in it (its middle): taken away, made another kind, named, given a
+ * trade (a shop's), made a favourite. A name or favourite whose building goes finds the nearest of its kind.
+ */
+export interface BuildingOverride {
+  at: Pt;
+  removed?: boolean;
+  kind?: EverydayKind;
+  trade?: string;
+  name?: string;
+  favorite?: boolean;
 }
 
 /** What an editor would like in a region they regenerate (the panel's checkboxes). */
@@ -55,6 +73,7 @@ export interface Skeleton {
   removed?: [Pt, Pt][];
   roads?: RoadOverride[];
   junctions?: JunctionOverride[];
+  buildings?: BuildingOverride[];
 }
 
 export interface Pocket {
@@ -102,6 +121,10 @@ export interface TownJunction {
   protectedLeft: boolean;
   slips: Pt[][];
   entering: number;
+  /** Its roads out, each by heading (degrees, x towards y) and name. Older workers: none. */
+  legs?: { road: number; heading: number; name: string }[];
+  /** What the editor asked of it (Skeleton.junctions), if anything. */
+  asked?: { control: Control; slips: number[] } | null;
 }
 
 export interface TownBlock {
@@ -119,6 +142,16 @@ export interface TownBuilding {
   kind: BuildingKind;
   poly: Pt[];
   floors: number;
+  /** Its middle (where an edit to it is kept). */
+  at?: Pt;
+  /** A house, shop or workshop: an editor may take it away or change it. */
+  everyday?: boolean;
+  /** A business's name (made up, or an editor's: `named`), trade and what that is. */
+  name?: string;
+  trade?: string;
+  what?: string;
+  named?: boolean;
+  favorite?: boolean;
 }
 
 export interface Town {

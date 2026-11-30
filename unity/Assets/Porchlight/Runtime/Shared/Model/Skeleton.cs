@@ -43,6 +43,29 @@ namespace Porchlight.Model
         public Vec2 at;
         /// <summary>"auto", "free", "stop", "allway", "signal" or "roundabout".</summary>
         public string control = "auto";
+        /// <summary>
+        /// Slip roads an editor asked for, a corner each: the heading (degrees, the map's x towards y) of the road the
+        /// slip leaves, out from the junction; it runs round to the next road on the right. Laid where they fit.
+        /// </summary>
+        public List<double> slips = new List<double>();
+    }
+
+    /// <summary>
+    /// What an editor did to one building (docs/street-editor.md §14), found by a point in it (its middle when edited):
+    /// taken away, made another kind, or named, given a trade and made a favourite. A name or a favourite whose
+    /// building has gone (the streets round it changed) goes to the nearest building of the same kind
+    /// (Gen/BuildingEdits.cs), so it lasts through a regeneration, perhaps somewhere else.
+    /// </summary>
+    public sealed class BuildingOverride
+    {
+        public Vec2 at;
+        /// <summary>Taken away: no building there.</summary>
+        public bool removed;
+        /// <summary>Made a house, shop or workshop (null: as the generator has it).</summary>
+        public BuildingKind? kind;
+        /// <summary>A shop's trade (Explore.Trade's name), its name, and whether it's one of the town's favourites.</summary>
+        public string trade, name;
+        public bool favorite;
     }
 
     /// <summary>What an editor asked a regenerated area to have (RegionStage): each wanted, else as the generator likes.</summary>
@@ -75,6 +98,7 @@ namespace Porchlight.Model
         public List<(Vec2 a, Vec2 b)> removed = new List<(Vec2, Vec2)>();
         public List<RoadOverride> roads = new List<RoadOverride>();
         public List<JunctionOverride> junctions = new List<JunctionOverride>();
+        public List<BuildingOverride> buildings = new List<BuildingOverride>();
         /// <summary>Areas regenerated, in order: a later one over an earlier.</summary>
         public List<SkeletonRegion> regions = new List<SkeletonRegion>();
         /// <summary>
@@ -83,7 +107,7 @@ namespace Porchlight.Model
         /// </summary>
         public List<Vec2> parks;
 
-        public bool IsEmpty => center == null && mains == null && streets.Count == 0 && removed.Count == 0 && roads.Count == 0 && junctions.Count == 0 && regions.Count == 0;
+        public bool IsEmpty => center == null && mains == null && streets.Count == 0 && removed.Count == 0 && roads.Count == 0 && junctions.Count == 0 && buildings.Count == 0 && regions.Count == 0;
 
         /// <summary>The areas' tiles, worked out once for a map of this size (Gen.Regions).</summary>
         [NonSerialized] public object areas;
@@ -180,8 +204,33 @@ namespace Porchlight.Model
             }
             o["roads"] = roadsJ;
             var junctionsJ = new List<object>();
-            foreach (var j in junctions) junctionsJ.Add(new Dictionary<string, object> { ["at"] = Pt(j.at), ["control"] = j.control });
+            foreach (var j in junctions)
+            {
+                var x = new Dictionary<string, object> { ["at"] = Pt(j.at), ["control"] = j.control };
+                if (j.slips.Count > 0)
+                {
+                    var slipsJ = new List<object>();
+                    foreach (double a in j.slips) slipsJ.Add(Math.Round(a * 10) / 10);
+                    x["slips"] = slipsJ;
+                }
+                junctionsJ.Add(x);
+            }
             o["junctions"] = junctionsJ;
+            if (buildings.Count > 0)
+            {
+                var buildingsJ = new List<object>();
+                foreach (var b in buildings)
+                {
+                    var x = new Dictionary<string, object> { ["at"] = Pt(b.at) };
+                    if (b.removed) x["removed"] = true;
+                    if (b.kind != null) x["kind"] = KindName(b.kind.Value);
+                    if (b.trade != null) x["trade"] = b.trade;
+                    if (b.name != null) x["name"] = b.name;
+                    if (b.favorite) x["favorite"] = true;
+                    buildingsJ.Add(x);
+                }
+                o["buildings"] = buildingsJ;
+            }
             if (regions.Count > 0)
             {
                 var regionsJ = new List<object>();
@@ -257,7 +306,31 @@ namespace Porchlight.Model
             {
                 string control = Json.Str(j, "control") ?? "auto";
                 if (Array.IndexOf(Controls, control) < 0) throw new FormatException($"no such control: {control}");
-                s.junctions.Add(new JunctionOverride { at = ReadPt(((Dictionary<string, object>)j)["at"]), control = control });
+                var jo = new JunctionOverride { at = ReadPt(((Dictionary<string, object>)j)["at"]), control = control };
+                foreach (var a in Json.Arr(j, "slips") ?? new List<object>())
+                {
+                    if (!(a is double deg) || !Numbers.IsFinite(deg)) throw new FormatException("a slip is a heading in degrees");
+                    jo.slips.Add(deg);
+                }
+                s.junctions.Add(jo);
+            }
+            foreach (var b in Json.Arr(o, "buildings") ?? new List<object>())
+            {
+                var bo = new BuildingOverride { at = ReadPt(((Dictionary<string, object>)b)["at"]), removed = ReadBool(b, "removed") == true, favorite = ReadBool(b, "favorite") == true };
+                string kind = Json.Str(b, "kind");
+                if (kind != null)
+                {
+                    bo.kind = ReadKind(kind) ?? throw new FormatException($"a building can be made a house, shop or workshop, not {kind}");
+                }
+                string name = Json.Str(b, "name");
+                if (name != null)
+                {
+                    name = name.Trim();
+                    if (name.Length > NAME_MAX) throw new FormatException($"a building's name is {NAME_MAX} letters at most");
+                    bo.name = name.Length == 0 ? null : name;
+                }
+                bo.trade = Json.Str(b, "trade");
+                s.buildings.Add(bo);
             }
             foreach (var r in Json.Arr(o, "regions") ?? new List<object>())
             {
@@ -293,6 +366,36 @@ namespace Porchlight.Model
         }
 
         public static readonly string[] Controls = { "auto", "free", "stop", "allway", "signal", "roundabout" };
+
+        /// <summary>The longest name a building may be given.</summary>
+        public const int NAME_MAX = 40;
+
+        /// <summary>The kinds an editor may make a building: the everyday ones (a school or a fire station is the town's to place).</summary>
+        static string KindName(BuildingKind k) => k == BuildingKind.Shop ? "shop" : k == BuildingKind.Workshop ? "workshop" : "house";
+
+        static BuildingKind? ReadKind(string s) => s switch
+        {
+            "house" => BuildingKind.House,
+            "shop" => BuildingKind.Shop,
+            "workshop" => BuildingKind.Workshop,
+            _ => null,
+        };
+
+        /// <summary>The editor's word for a building at `at` (within MATCH_BUILDING tiles of where it was edited), or null.</summary>
+        public BuildingOverride BuildingAt(Vec2 at)
+        {
+            BuildingOverride best = null;
+            double bestD = MATCH_BUILDING;
+            foreach (var b in buildings)
+            {
+                double d = Geo.Dist(b.at, at);
+                if (d <= bestD) { best = b; bestD = d; }
+            }
+            return best;
+        }
+
+        /// <summary>How near (tiles) a building's middle has to be to where it was edited to be that building.</summary>
+        public const double MATCH_BUILDING = 1.5;
     }
 
     /// <summary>

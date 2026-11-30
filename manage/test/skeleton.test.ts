@@ -6,6 +6,13 @@ import { test } from 'node:test';
 import { mockGrow, mockPlan } from '../src/edit/mock.ts';
 import {
   addBlocks,
+  addStreet,
+  cornersOf,
+  roadCurve,
+  setBuilding,
+  setJunction,
+  setStreet,
+  toggleSlip,
   addRegion,
   blocksInBox,
   canCommit,
@@ -185,4 +192,82 @@ test('a fall in population is one warning line; a region that lacks what it aske
   assert.equal(populationNote({ ...down, changes: { ...down.changes, population: [1200, 1300] } }), null);
   assert.equal(noteOf(down, s)?.text, 'Population down by 50 (1,200 → 1,150)');
   assert.equal(noteOf({ ...down, regions: [{ index: 0, ok: false, text: 'No room for a roundabout there' }] }, s)?.text, 'No room for a roundabout there');
+});
+
+// --- Junctions, roads and buildings (docs/street-editor.md §14) --------------------------------------------
+
+test('a junction made a roundabout, then back to the town’s choice: the edit dropped', () => {
+  const s = setJunction(normalize(null), [10, 10], { control: 'roundabout' });
+  assert.deepEqual(s.junctions, [{ at: [10, 10], control: 'roundabout' }]);
+  const again = setJunction(s, [10.4, 10.2], { control: 'signal' });
+  assert.equal(again.junctions!.length, 1, 'the same junction (within 1.5 tiles), not another');
+  assert.equal(again.junctions![0].control, 'signal');
+  assert.equal(setJunction(again, [10, 10], { control: 'auto' }).junctions, undefined, 'back to auto with no slips: nothing kept');
+});
+
+test("a junction's corners: from each road round to the next on the right, said by where they are", () => {
+  // A crossroads: east (0°), south (90°), west (180°), north (-90°); y runs south.
+  const legs = [
+    { road: 1, heading: 0, name: 'High Street' },
+    { road: 2, heading: 90, name: 'Oak Avenue' },
+    { road: 3, heading: 180, name: 'High Street' },
+    { road: 4, heading: -90, name: '' },
+  ];
+  const c = cornersOf(legs);
+  assert.equal(c.length, 4, 'four corners');
+  // Arriving from the east (heading west), a right turn goes north: the north-east corner.
+  const east = c.find((x) => x.heading === 0)!;
+  assert.equal(east.where, 'north-east');
+  assert.equal(east.to, 'the road', "an unnamed road is 'the road'");
+  assert.deepEqual(c.map((x) => x.where).sort(), ['north-east', 'north-west', 'south-east', 'south-west']);
+  // A T: three corners at most, one with no road to its right.
+  assert.equal(cornersOf(legs.slice(0, 3)).length, 2);
+});
+
+test('slip roads asked for a corner at a time, and taken back', () => {
+  let s = toggleSlip(normalize(null), [5, 5], 0);
+  s = toggleSlip(s, [5, 5], 90);
+  assert.deepEqual(s.junctions![0].slips, [0, 90]);
+  assert.equal(s.junctions![0].control, 'auto', 'the control left as the town would have it');
+  s = toggleSlip(s, [5, 5], 2); // the same corner, a heading a little off
+  assert.deepEqual(s.junctions![0].slips, [90]);
+  assert.equal(toggleSlip(s, [5, 5], 90).junctions, undefined, 'no slips and auto: nothing kept');
+});
+
+test('a road drawn between two junctions, bent through its handle, and taken away', () => {
+  const straight = roadCurve([0, 0], [20, 0], null);
+  assert.deepEqual(straight, [[0, 0], [20, 0]]);
+  const bent = roadCurve([0, 0], [20, 0], [10, 6]);
+  assert.deepEqual(bent[0], [0, 0]);
+  assert.deepEqual(bent[bent.length - 1], [20, 0]);
+  const mid = bent[Math.floor(bent.length / 2)];
+  assert.ok(Math.abs(mid[0] - 10) < 0.6 && Math.abs(mid[1] - 6) < 0.3, `through the handle at its middle (${mid})`);
+  let s = addStreet(normalize(null), straight);
+  assert.deepEqual(s.streets, [{ pts: straight, kind: 'street' }]);
+  s = setStreet(s, 0, bent);
+  assert.equal(s.streets![0].pts.length, bent.length);
+  assert.equal(setStreet(s, 0, null).streets, undefined);
+  assert.equal(changeCount(addStreet(normalize(null), straight)), 1);
+});
+
+test('a building named, made a favourite, given a trade, made a house, taken away; an edit that says nothing is dropped', () => {
+  let s = setBuilding(normalize(null), [30, 30], { name: "  Joe's Place  ", favorite: true });
+  assert.deepEqual(s.buildings, [{ at: [30, 30], name: "Joe's Place", favorite: true }]);
+  s = setBuilding(s, [30.5, 29.8], { trade: 'Books' });
+  assert.equal(s.buildings!.length, 1, 'the same building');
+  assert.equal(s.buildings![0].trade, 'Books');
+  s = setBuilding(s, [30, 30], { favorite: false, name: undefined, trade: undefined });
+  assert.equal(s.buildings, undefined, 'nothing left to say: no edit');
+  s = setBuilding(normalize(null), [40, 40], { removed: true });
+  assert.deepEqual(s.buildings, [{ at: [40, 40], removed: true }]);
+  assert.equal(setBuilding(normalize(null), [1, 1], { name: 'x'.repeat(60) }).buildings![0].name!.length, 40, 'a name 40 letters at most');
+});
+
+test("rebasing keeps the draft's building edits over a revision that changed others", () => {
+  const base = normalize(null);
+  const draft = setBuilding(base, [10, 10], { name: 'Mine' });
+  const current = setBuilding(base, [50, 50], { removed: true });
+  const { skeleton, clashes } = rebase(base, draft, current);
+  assert.equal(skeleton.buildings!.length, 2);
+  assert.deepEqual(clashes, []);
 });

@@ -333,7 +333,21 @@ function grow(skel: Skeleton): { town: Town; regions: RegionResult[] } {
         form = 'roundabout';
         control = 'yield';
       } else if (o && o.control !== 'auto') control = o.control;
-      return { node: n.id, at: n.at, form, radius: form === 'roundabout' ? 3 : 0, control, protectedLeft: control === 'signal' && mainsHere >= 4, slips: [], entering: here.reduce((a, r) => a + (r.design?.flow[0] ?? 0), 0) };
+      // Its roads out by heading, and a slip road drawn round each corner asked for (the real worker lays them where they fit).
+      const legs = here.map((r) => {
+        const pts = r.from === n.id ? r.pts : [...r.pts].reverse();
+        const ahead = pts[Math.min(1, pts.length - 1)];
+        return { road: r.id, heading: Math.round((Math.atan2(ahead[1] - pts[0][1], ahead[0] - pts[0][0]) * 1800) / Math.PI) / 10, name: r.name ?? '' };
+      });
+      const slips: Pt[][] = form === 'plain' ? (o?.slips ?? []).map((h) => {
+        const a = (h * Math.PI) / 180, b = a + Math.PI / 2;
+        const p0: Pt = [n.at[0] + Math.cos(a) * 5, n.at[1] + Math.sin(a) * 5], p1: Pt = [n.at[0] + Math.cos(b) * 5, n.at[1] + Math.sin(b) * 5];
+        return [p0, [n.at[0] + (Math.cos(a) + Math.cos(b)) * 3, n.at[1] + (Math.sin(a) + Math.sin(b)) * 3], p1];
+      }) : [];
+      return {
+        node: n.id, at: n.at, form, radius: form === 'roundabout' ? 3 : 0, control, protectedLeft: control === 'signal' && mainsHere >= 4, slips,
+        entering: here.reduce((a, r) => a + (r.design?.flow[0] ?? 0), 0), legs, asked: o ? { control: o.control, slips: o.slips ?? [] } : null,
+      };
     });
   // Blocks: the grid's cells round the centre (halved where a region laid a street across one); buildings
   // along their edges, clear of every road. Zones and shops by how far they are from downtown.
@@ -376,7 +390,20 @@ function grow(skel: Skeleton): { town: Town; regions: RegionResult[] } {
             schools.add(m.region);
           }
           if (!m && Math.floor((downtown[0] - CENTRE[0]) / CELL) === i && Math.floor((downtown[1] - CENTRE[1]) / CELL) === k && a === 2 && b === 2) kind = 'church';
-          buildings.push({ id: bid++, kind, poly: [[bx, by], [bx + 2.5, by], [bx + 2.5, by + 2.5], [bx, by + 2.5]], floors: kind === 'shop' ? (dd < 16 ? 4 : 3) : kind === 'house' ? 2 : 1 });
+          // The editor's word on it (Skeleton.buildings): gone, another kind, named, a favourite.
+          const edit = (s.buildings ?? []).find((e) => dist(e.at, c) <= 1.5);
+          if (edit?.removed && (kind === 'house' || kind === 'shop' || kind === 'workshop')) continue;
+          const everyday = kind === 'house' || kind === 'shop' || kind === 'workshop';
+          if (edit?.kind && everyday) kind = edit.kind;
+          const made = kind === 'shop' ? MOCK_SHOPS[Math.floor(h * MOCK_SHOPS.length)] : null;
+          buildings.push({
+            id: bid++, kind, poly: [[bx, by], [bx + 2.5, by], [bx + 2.5, by + 2.5], [bx, by + 2.5]], floors: kind === 'shop' ? (dd < 16 ? 4 : 3) : kind === 'house' ? 2 : 1,
+            at: c, everyday,
+            ...(made ? { name: made[0], trade: made[1], what: made[1] } : {}),
+            ...(edit?.trade && kind === 'shop' ? { trade: edit.trade, what: edit.trade } : {}),
+            ...(edit?.name ? { name: edit.name, named: true } : {}),
+            ...(edit?.favorite ? { favorite: true } : {}),
+          });
         }
     }
   (s.regions ?? []).forEach((r, index) => {
@@ -442,6 +469,16 @@ const state = {
 };
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** The made-up town's shops: a name and a trade each. */
+const MOCK_SHOPS: [string, string][] = [
+  ["Brekke's Bakery", 'Bakery'],
+  ['The Copper Café', 'Cafe'],
+  ['Maple Books', 'Books'],
+  ['Hahn & Lowe', 'Boutique'],
+  ["Wilma's", 'Bistro'],
+  ['Ortiz Electronics', 'Electronics'],
+];
+
 /** How long a made-up day takes (ms), and when the one under way began (0: none). */
 const MOCK_DAY_MS = 2400;
 let dayStarted = 0;

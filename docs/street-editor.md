@@ -1152,6 +1152,66 @@ tiles outside it.
 
 ---
 
+## 14. Junctions, roads and buildings
+
+Besides **Blocks** (§13), the map's tool bar has three more tools. Each change is one undoable edit in the
+draft, planned at once like any other.
+
+### Junctions
+
+Clicking a junction picks it (the nearest node of three or more roads within 14 px). The panel says how
+many roads meet and what controls it now, and offers:
+
+- **Control:** as the town would (`auto`), none, stop signs, an all-way stop, traffic lights, or a
+  roundabout. It goes in `skeleton.junctions` (matched within 1.5 tiles); `auto` with no slip roads drops
+  the entry.
+- **Slip roads,** one checkbox per corner. A corner runs from one road round to the next on its right, and
+  it's named by the compass ("north-east: High Street → Oak Avenue"). Each is asked for by the heading of
+  the road it leaves (`slips`). `Gen/Design.cs` tries the leg nearest each heading (within 0.6 rad) and the
+  next on its right, with the auto slips' rules relaxed a little: a shorter run past the pocket's taper,
+  and the junction's other roads not counted as in the way. A slip that won't fit leaves a note ("No room
+  for a slip road …") at the junction. A roundabout has none.
+
+### Drawing a road
+
+Click a junction (or a road's end), then another. The road between them goes into `skeleton.streets` as a
+straight street, and the town is planned round it. The streets it crosses meet it in new junctions, and
+the blocks either side are cut and built again. A gold handle sits at its middle: dragging it bends the
+road (a quadratic curve through the handle, `roadCurve`). Letting go puts the curve in the draft and plans
+again; clicking the handle straightens the road. **Take it away** removes it, and **Another road** starts
+a fresh one.
+
+### Buildings
+
+Clicking a building picks it. Any building can be **named** (up to 40 letters) and made a **favourite**.
+Houses, shops and workshops (`everyday`) can also be **taken away** or made one of the others, and a shop
+given a **trade** (`trades.ts`, the game's `Storefronts` list, kept the same by `test/trades.test.ts`).
+The town places its own buildings (the hall, schools, services, a neighbourhood's corner store), so those
+can only be named.
+
+Edits go in `skeleton.buildings`, matched by the building's middle (within 1.5 tiles):
+
+- **Removals and kind changes** (`Gen/BuildingEdits.Apply`) are made at the end of the buildings stage, once
+  the town has picked its hall, schools and services. If any building went, the ids are renumbered, along
+  with every list of them. They stay where they were made: if the building is no longer there (its block
+  regenerated), the edit does nothing.
+- **Names, trades and favourites** (`BuildingEdits.Match`) go to the building where they were made, if one
+  of the same kind is still there. Otherwise a name or favourite goes to the nearest building of that kind,
+  within 40 tiles, that no other edit has claimed. So a favourite lasts through a regeneration, perhaps a
+  few doors along.
+- The town's life (`TownLife.BusinessName`, `AboutBuilding`) uses the names and trades, so Manage, the
+  game's signs and the shops' tags all show the given name.
+
+**Favourites are the town's:** an admin's choice in the skeleton, the same for everyone who plays it. In the
+game, the Directions panel lists them under **Favourites** (★), and picking one routes to it like any other
+place.
+
+`Checks buildingedits` covers the following in every starter town, with every stage checked: removals,
+kind changes, the town's own refused, names in the town's life and Manage, favourites, rematching after
+the block is regenerated, and slips laid or explained. `manage/test/skeleton.test.ts` covers the helpers,
+`test-browser/edit.mjs` the three tools, and `server/test/draft.test.ts` the worker's `legs`, `asked` and
+building fields.
+
 ## Credits
 
 The ideas of lane-level turns with lane choice at the start of a road,

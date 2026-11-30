@@ -581,9 +581,24 @@ namespace Porchlight.Sim
                     if (jo.control == "roundabout") form = "roundabout";
                     else control = jo.control;
                 }
+                // Its roads out, by heading (degrees, the map's x towards y), for the editor's corners: each corner's
+                // slip leaves one road and runs round to the next on the right.
+                var legsOut = new List<object>();
+                foreach (var e in g.edges)
+                {
+                    if (e.from != n && e.to != n) continue;
+                    var pts = new List<Vec2>(e.points);
+                    if (e.from != n) pts.Reverse();
+                    var ahead = Geo.PolylinePointAt(pts, Math.Min(1.5, Geo.PolylineLength(pts) / 2));
+                    double heading = Math.Atan2(ahead.y - pts[0].y, ahead.x - pts[0].x) * 180 / Math.PI;
+                    legsOut.Add(new Dictionary<string, object> { ["road"] = e.id, ["heading"] = Math.Round(heading * 10) / 10, ["name"] = NameOf(e.id) });
+                }
+                var asked = skeleton?.JunctionAt(g.nodes[n].at);
                 junctions.Add(new Dictionary<string, object>
                 {
                     ["node"] = n,
+                    ["legs"] = legsOut,
+                    ["asked"] = asked == null ? null : new Dictionary<string, object> { ["control"] = asked.control, ["slips"] = asked.slips },
                     ["at"] = Pt(g.nodes[n].at),
                     ["form"] = form,
                     ["radius"] = R(nd?.radius ?? 0),
@@ -603,12 +618,36 @@ namespace Porchlight.Sim
                 ["era"] = Era(b.era),
                 ["park"] = parks.Contains(b.id),
             }).ToList();
-            var buildings = model.buildings.Where(b => b.footprint != null && b.footprint.Count >= 3).Select(b => new Dictionary<string, object>
+            // Each building, with its name if it's a business (Explore/Storefronts.cs) and the editor's word on it
+            // (Skeleton.buildings, matched as the sim and the game match them: Gen/BuildingEdits.cs).
+            var edits = BuildingEdits.Match(skeleton, model.buildings);
+            var buildings = model.buildings.Where(b => b.footprint != null && b.footprint.Count >= 3).Select(b =>
             {
-                ["id"] = b.id,
-                ["kind"] = Kind(b.kind),
-                ["poly"] = Pts(b.footprint),
-                ["floors"] = b.floors,
+                edits.TryGetValue(b.id, out var bo);
+                Trade? trade = bo?.trade != null && Enum.TryParse<Trade>(bo.trade, out var t) ? t : (Trade?)null;
+                var shop = Storefronts.Of(model.seed, b.id, 0, b.kind, bo?.name, trade);
+                var o = new Dictionary<string, object>
+                {
+                    ["id"] = b.id,
+                    ["kind"] = Kind(b.kind),
+                    ["poly"] = Pts(b.footprint),
+                    ["floors"] = b.floors,
+                    ["at"] = Pt(Geo.PolygonCentroid(b.footprint)),
+                    ["everyday"] = BuildingEdits.Everyday(b.kind),
+                };
+                if (shop != null)
+                {
+                    o["name"] = shop.name;
+                    o["trade"] = shop.trade.ToString();
+                    o["what"] = shop.what;
+                }
+                if (bo != null)
+                {
+                    o["named"] = bo.name != null;
+                    o["favorite"] = bo.favorite;
+                    if (bo.name != null) o["name"] = bo.name;
+                }
+                return o;
             }).ToList();
 
             return new Dictionary<string, object>

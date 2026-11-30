@@ -2734,7 +2734,20 @@ namespace Porchlight.App
                 int x = h.x, y = h.y;
                 rows.Add((name, h.townKey == TownKey ? null : h.townName, tripTo == c.id, () => DirectionsTo(id, townKey, townName, x, y, label)));
             }
-            sidebar.SetDirections(rows);
+            // The town's favourites (an editor's stars, Skeleton.buildings: they last through its regenerations,
+            // perhaps a few doors along), the way to each as to a house.
+            var favorites = new List<(string name, string where, bool on, Action go)>();
+            var m = iso.world?.model;
+            if (m != null)
+                foreach (var (building, fname) in BuildingEdits.Favorites(m))
+                {
+                    var b = m.buildings[building];
+                    if (b.tiles.Count == 0) continue;
+                    string id = $"favorite:{building}", townKey = TownKey, townName = TownLabel(TownKey), label = fname;
+                    int x = b.tiles[0].x, y = b.tiles[0].y;
+                    favorites.Add((fname, null, tripTo == id, () => DirectionsTo(id, townKey, townName, x, y, label)));
+                }
+            sidebar.SetDirections(rows, favorites);
         }
 
         /// <summary>The county's space for this town (by its key), if it's one of the county's.</summary>

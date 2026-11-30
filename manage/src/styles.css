@@ -1500,3 +1500,25 @@ p {
 .edit-row .btn + .btn {
   margin-left: 6px;
 }
+
+/* The street editor's tools, and the junction, road and building panels. */
+.edit-tool-group {
+  display: inline-flex;
+  gap: 2px;
+  margin-right: 6px;
+}
+.edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 6px 0;
+  font-size: 12px;
+}
+.edit-field select,
+.edit-field input {
+  font: inherit;
+  padding: 3px 6px;
+}
+.edit-pick-help {
+  margin: 6px 0 10px;
+}

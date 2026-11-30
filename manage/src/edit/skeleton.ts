@@ -5,7 +5,7 @@
 // `removed`, `roads` and `junctions`; they're kept as they are, but nothing here makes new ones.
 // Pure: no DOM, so the tests run it as it is.
 
-import type { JunctionOverride, PlanAnswer, Pt, Region, RoadOverride, Skeleton, SkeletonRoad, TownBlock, Want } from './types.ts';
+import type { BuildingOverride, Control, JunctionOverride, PlanAnswer, Pt, Region, RoadOverride, Skeleton, SkeletonRoad, TownBlock, Want } from './types.ts';
 
 /** How near a saved end has to be to a road's end to be it (tiles). */
 export const MATCH = 1;
@@ -158,7 +158,8 @@ export function normalize(s: Partial<Skeleton> | null | undefined): Skeleton {
   if (s.streets?.length) out.streets = roads(s.streets);
   if (s.removed?.length) out.removed = s.removed.map(([a, b]) => [[a[0], a[1]], [b[0], b[1]]] as [Pt, Pt]);
   if (s.roads?.length) out.roads = s.roads.map((r) => ({ ...r }));
-  if (s.junctions?.length) out.junctions = s.junctions.map((j) => ({ ...j }));
+  if (s.junctions?.length) out.junctions = s.junctions.map((j) => ({ ...j, ...(j.slips?.length ? { slips: [...j.slips] } : {}) }));
+  if (s.buildings?.length) out.buildings = s.buildings.map((b) => ({ ...b, at: [b.at[0], b.at[1]] as Pt }));
   if (s.regions?.length) out.regions = s.regions.map((r) => ({ blocks: r.blocks.map(clonePts), salt: r.salt, want: { ...NO_WANT, ...r.want } }));
   return out;
 }
@@ -209,7 +210,7 @@ export function decodeWater(town: { width: number; height: number; water: string
 
 // --- Rebasing --------------------------------------------------------------------------------------
 
-type ListField = 'streets' | 'removed' | 'roads' | 'junctions' | 'regions';
+type ListField = 'streets' | 'removed' | 'roads' | 'junctions' | 'buildings' | 'regions';
 
 /**
  * A draft whose base revision is behind: its own changes (from `base` to `draft`) laid over the `current`
@@ -257,6 +258,7 @@ export function rebase(base: Skeleton, draft: Skeleton, current: Skeleton): { sk
   merge<[Pt, Pt]>('removed', (r) => at(r[0]) + '–' + at(r[1]), 'the road');
   merge<RoadOverride>('roads', (r) => at(r.a) + '–' + at(r.b), 'the road');
   merge<JunctionOverride>('junctions', (j) => at(j.at), 'the junction');
+  merge<BuildingOverride>('buildings', (x) => at(x.at), 'the building');
   merge<Region>('regions', () => '', 'the area');
   return { skeleton: normalize(out), clashes };
 }
@@ -275,6 +277,7 @@ export function changeCount(s: Skeleton, base: Skeleton = normalize(null)): numb
     diff(n.removed, b.removed) +
     diff(n.roads, b.roads) +
     diff(n.junctions, b.junctions) +
+    diff(n.buildings, b.buildings) +
     diff(n.regions, b.regions)
   );
 }
@@ -304,4 +307,138 @@ export function noteOf(a: PlanAnswer, planned: Skeleton): { ok: boolean; text: s
   const region = latestRegionNote(a, planned);
   if (region && !region.ok) return region;
   return populationNote(a) ?? region;
+}
+
+// --- Junctions, roads and buildings (docs/street-editor.md §14) -----------------------------------------
+
+/** How near (tiles) a junction edit is to its junction (Skeleton.JunctionAt), and a building edit to its building. */
+export const JUNCTION_MATCH = 1.5;
+export const BUILDING_MATCH = 1.5;
+
+/** A junction's controls as the panel offers them. */
+export const CONTROLS: { id: Control; label: string }[] = [
+  { id: 'auto', label: 'As the town would' },
+  { id: 'free', label: 'No control' },
+  { id: 'stop', label: 'Stop signs on the minor road' },
+  { id: 'allway', label: 'All-way stop' },
+  { id: 'signal', label: 'Traffic lights' },
+  { id: 'roundabout', label: 'Roundabout' },
+];
+
+/** The editor's word on the junction at `at`, if any. */
+export function junctionAt(skel: Skeleton, at: Pt): JunctionOverride | null {
+  return normalize(skel).junctions?.find((j) => dist(j.at, at) <= JUNCTION_MATCH) ?? null;
+}
+
+/** A junction's control or slip roads set (back to `auto` with no slips: the edit's dropped). */
+export function setJunction(skel: Skeleton, at: Pt, patch: { control?: Control; slips?: number[] }): Skeleton {
+  const s = normalize(skel);
+  const was = junctionAt(s, at);
+  const next: JunctionOverride = { at: was?.at ?? round(at), control: patch.control ?? was?.control ?? 'auto' };
+  const slips = patch.slips ?? was?.slips ?? [];
+  if (slips.length) next.slips = slips.map((d) => Math.round(d * 10) / 10);
+  const rest = (s.junctions ?? []).filter((j) => dist(j.at, at) > JUNCTION_MATCH);
+  const list = next.control === 'auto' && !next.slips ? rest : [...rest, next];
+  const out: Skeleton = { ...s, junctions: list };
+  if (!list.length) delete out.junctions;
+  return out;
+}
+
+/**
+ * A junction's corners, a slip road's each: from a road out of it round to the next road on the right (as the
+ * town's design stage pairs them: Gen/Design.cs RightLeg), with a word for where it is ("north-east").
+ */
+export function cornersOf(legs: { road: number; heading: number; name: string }[]): { heading: number; from: string; to: string; where: string }[] {
+  const out: { heading: number; from: string; to: string; where: string }[] = [];
+  const dir = (deg: number): Pt => [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+  for (const a of legs) {
+    const ad = dir(a.heading);
+    const arriving: Pt = [-ad[0], -ad[1]];
+    let best: (typeof legs)[number] | null = null,
+      bestAngle = 0;
+    for (const b of legs) {
+      if (b === a) continue;
+      const bd = dir(b.heading);
+      const angle = Math.atan2(arriving[0] * bd[1] - arriving[1] * bd[0], arriving[0] * bd[0] + arriving[1] * bd[1]);
+      if (angle > 0.5 && (!best || angle > bestAngle)) {
+        best = b;
+        bestAngle = angle;
+      }
+    }
+    if (!best) continue;
+    const bd = dir(best.heading);
+    out.push({ heading: a.heading, from: a.name || 'the road', to: best.name || 'the road', where: compass([ad[0] + bd[0], ad[1] + bd[1]]) });
+  }
+  return out;
+}
+
+/** A direction on the map (x east, y south) in words. */
+export function compass(d: Pt): string {
+  const names = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'];
+  const a = Math.atan2(d[1], d[0]);
+  return names[((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8];
+}
+
+/** Whether two headings (degrees) are the same corner's (within the design stage's SLIP_MATCH). */
+export const sameHeading = (a: number, b: number): boolean => Math.abs(((((a - b) % 360) + 540) % 360) - 180) < (0.6 * 180) / Math.PI;
+
+/** A slip road at a corner asked for, or not. */
+export function toggleSlip(skel: Skeleton, at: Pt, heading: number): Skeleton {
+  const slips = junctionAt(skel, at)?.slips ?? [];
+  const has = slips.some((h) => sameHeading(h, heading));
+  return setJunction(skel, at, { slips: has ? slips.filter((h) => !sameHeading(h, heading)) : [...slips, heading] });
+}
+
+/** A road from one junction to another, curved through `handle` (null: straight), as points a tile or so apart. */
+export function roadCurve(a: Pt, b: Pt, handle: Pt | null): Pt[] {
+  if (!handle) return [round(a), round(b)];
+  // A quadratic through the handle at its middle: its control point twice as far out.
+  const c: Pt = [2 * handle[0] - (a[0] + b[0]) / 2, 2 * handle[1] - (a[1] + b[1]) / 2];
+  const n = Math.max(4, Math.min(24, Math.round((dist(a, handle) + dist(handle, b)) / 2)));
+  const out: Pt[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    out.push(round([(1 - t) ** 2 * a[0] + 2 * (1 - t) * t * c[0] + t * t * b[0], (1 - t) ** 2 * a[1] + 2 * (1 - t) * t * c[1] + t * t * b[1]]));
+  }
+  return out;
+}
+
+/** A road drawn: kept where it is, and the streets round it planned to meet it. */
+export function addStreet(skel: Skeleton, pts: Pt[]): Skeleton {
+  const s = normalize(skel);
+  if (pts.length < 2) return s;
+  return { ...s, streets: [...(s.streets ?? []), { pts: pts.map(round), kind: 'street' }] };
+}
+
+/** The drawn road `i` laid again (its handle moved), or taken away (null). */
+export function setStreet(skel: Skeleton, i: number, pts: Pt[] | null): Skeleton {
+  const s = normalize(skel);
+  const list = [...(s.streets ?? [])];
+  if (i < 0 || i >= list.length) return s;
+  if (pts) list[i] = { ...list[i], pts: pts.map(round) };
+  else list.splice(i, 1);
+  const out: Skeleton = { ...s, streets: list };
+  if (!list.length) delete out.streets;
+  return out;
+}
+
+/** The editor's word on the building at `at`, if any. */
+export function buildingAt(skel: Skeleton, at: Pt): BuildingOverride | null {
+  return normalize(skel).buildings?.find((b) => dist(b.at, at) <= BUILDING_MATCH) ?? null;
+}
+
+/** A building edited: what's set merged over what was (an edit that says nothing any more is dropped). */
+export function setBuilding(skel: Skeleton, at: Pt, patch: Partial<Omit<BuildingOverride, 'at'>>): Skeleton {
+  const s = normalize(skel);
+  const was = buildingAt(s, at);
+  const next: BuildingOverride = { ...(was ?? {}), ...patch, at: was?.at ?? round(at) };
+  for (const k of Object.keys(next) as (keyof BuildingOverride)[]) if (next[k] === undefined || next[k] === false || next[k] === '') delete next[k];
+  if (typeof next.name === 'string') next.name = next.name.trim().slice(0, 40) || undefined;
+  if (next.name === undefined) delete next.name;
+  const rest = (s.buildings ?? []).filter((b) => dist(b.at, at) > BUILDING_MATCH);
+  const says = next.removed || next.kind || next.trade || next.name || next.favorite;
+  const list = says ? [...rest, next] : rest;
+  const out: Skeleton = { ...s, buildings: list };
+  if (!list.length) delete out.buildings;
+  return out;
 }
