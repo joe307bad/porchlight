@@ -318,8 +318,30 @@ namespace Porchlight.Explore
             public bool on;
         }
 
-        /// <summary>Furnish a room: things against the walls, a few pieces in the middle, clear of the door and each other.</summary>
-        public static RoomPlan FurnishRoom(Room room, Func<string, FurnitureSize> size, Rng rng)
+        /// <summary>
+        /// What a shop of each display (Storefronts.DisplayOf) stands in its window, facing the street, and keeps
+        /// inside along its walls, in the order it tries them (Tools~/storefronts/displays.py made them).
+        /// </summary>
+        /// <summary>How deep a shop's window is kept for what's in it (local units, from the front wall's inside).</summary>
+        const double WINDOW_DEPTH = 0.5;
+
+        public static readonly Dictionary<Display, (string[] window, string[] inside)> DISPLAYS = new Dictionary<Display, (string[], string[])>
+        {
+            [Display.Clothes] = (new[] { "displayMannequin", "displayClothesRack", "displayMannequin" }, new[] { "displayClothesRack", "displayMannequin", "displayClothesRack" }),
+            [Display.Food] = (new[] { "displayCakeTable", "displayBreadShelf", "displayProduceCrates" }, new[] { "displayBreadShelf", "displayProduceCrates", "displayGoodsShelf" }),
+            [Display.Electronics] = (new[] { "displayTvWall", "displayGadgetTable" }, new[] { "displayGadgetTable", "displayTvWall", "displayGadgetTable" }),
+            [Display.Art] = (new[] { "displayEasel", "displayPlinth", "displayEasel" }, new[] { "displayPlinth", "displayEasel", "displayPlinth" }),
+            [Display.Books] = (new[] { "displayBookTable", "displayBookTable" }, new[] { "displayBookTable" }),
+            [Display.Restaurant] = (new[] { "displayMenuBoard", "displayCafeTable" }, new[] { "displayCafeTable", "displayCafeTable" }),
+            [Display.General] = (new[] { "displayGoodsShelf", "displayProduceCrates" }, new[] { "displayGoodsShelf", "displayGoodsShelf" }),
+        };
+
+        /// <summary>
+        /// Furnish a room: things against the walls, a few pieces in the middle, clear of the door and each other. A
+        /// shop with a `display` dresses its window (things facing the street, just inside the glass) and its floor
+        /// for what it sells.
+        /// </summary>
+        public static RoomPlan FurnishRoom(Room room, Func<string, FurnitureSize> size, Rng rng, Display? display = null)
         {
             var fr = Frame(room);
             double W = fr.width;
@@ -437,9 +459,38 @@ namespace Porchlight.Explore
                     Put(Pick("radio", "computerScreen", "laptop", "kitchenCoffeeMachine"), start + bar.w / 2, counterV - 0.02, Face.Front, new PutOpts { lift = bar.h, on = true });
                     var kp = fr.ToMap(start + (n * bar.w) / 2, counterV + bar.d / 2 + 0.16);
                     keeper = new KeeperSpot { x = kp.x, y = kp.y, rot = fr.RotFor(0, -1) };
-                    AlongWall("back", Many(8, Shelf), 0.02);
-                    AlongWall("left", new[] { Pick("bookcaseOpen", "bookcaseClosedWide", "kitchenFridgeLarge"), "cardboardBoxClosed", Shelf() }, 0.05);
-                    AlongWall("right", new[] { Shelf(), Pick("cardboardBoxOpen", "pottedPlant", "plantSmall2"), Shelf() }, 0.05);
+                    if (display is Display shown && DISPLAYS.TryGetValue(shown, out var dressed))
+                    {
+                        // The window: just inside the glass, facing out, spread along the front either side of the door.
+                        var window = dressed.window;
+                        int at = 0;
+                        foreach (double share in new[] { 0.2, 0.8, 0.5, 0.35, 0.65 })
+                        {
+                            if (at >= window.Length) break;
+                            var s = size(window[at]);
+                            if (Put(window[at], inner.u0 + (inner.u1 - inner.u0) * share, inner.v0 + s.d / 2 + 0.03, Face.Front)) at++;
+                        }
+                        // Inside: what it sells along the side walls behind the window (clear of it), shelves (a
+                        // bookshop's bookcases) behind the counter.
+                        double behind = Math.Min(0.5, (WINDOW_DEPTH + 0.1) / Math.Max(0.1, inner.v1 - inner.v0));
+                        AlongWall("left", dressed.inside, behind);
+                        AlongWall("right", dressed.inside.Reverse().ToArray(), behind);
+                        AlongWall("back", shown == Display.Books ? Many(8, Shelf) : Many(8, () => Pick("bookcaseOpen", "bookcaseOpenLow", "displayGoodsShelf")), 0.02);
+                        // A restaurant's tables between the window and the counter.
+                        if (shown == Display.Restaurant)
+                        {
+                            var t = size("displayCafeTable");
+                            for (double v = inner.v0 + 0.55 + t.d / 2; v + t.d / 2 < counterV - bar.d / 2 - 0.2; v += t.d + 0.3)
+                                for (double u = inner.u0 + 0.15 + t.w / 2; u + t.w / 2 < inner.u1 - 0.15; u += t.w + 0.25)
+                                    Put("displayCafeTable", u, v, Face.Front);
+                        }
+                    }
+                    else
+                    {
+                        AlongWall("back", Many(8, Shelf), 0.02);
+                        AlongWall("left", new[] { Pick("bookcaseOpen", "bookcaseClosedWide", "kitchenFridgeLarge"), "cardboardBoxClosed", Shelf() }, 0.05);
+                        AlongWall("right", new[] { Shelf(), Pick("cardboardBoxOpen", "pottedPlant", "plantSmall2"), Shelf() }, 0.05);
+                    }
                     Put(Plant(), inner.u0 + 0.15, inner.v0 + 0.15, Face.Front);
                     Put(Pick("stoolBar", "stoolBarSquare"), start + bar.w * 0.5, counterV - bar.d / 2 - 0.15, Face.Back);
                     break;

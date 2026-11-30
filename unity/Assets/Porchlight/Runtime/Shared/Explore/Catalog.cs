@@ -260,6 +260,10 @@ namespace Porchlight.Explore
             "cardboardBoxClosed", "cardboardBoxOpen", "bench", "benchCushion", "benchCushionLow", "stoolBar", "stoolBarSquare",
             "trashcan", "radio", "speaker", "coatRackStanding", "cabinetTelevision", "cabinetTelevisionDoors",
             "televisionModern", "televisionVintage", "bear",
+            // What shops show in their windows and keep inside, by display (Tools~/storefronts/displays.py).
+            "displayMannequin", "displayClothesRack", "displayBreadShelf", "displayCakeTable", "displayProduceCrates",
+            "displayTvWall", "displayGadgetTable", "displayEasel", "displayPlinth", "displayBookTable",
+            "displayCafeTable", "displayMenuBoard", "displayGoodsShelf",
         };
 
         public static readonly string[] FURNISHINGS = FURNITURE.Select(n => $"furniture/{n}").ToArray();

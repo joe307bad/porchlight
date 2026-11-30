@@ -81,6 +81,7 @@ dotnet run --project "unity/Tools~/Checks" -c Release -- lamps server/towns     
 dotnet run --project "unity/Tools~/Checks" -- sky                                    # no stars by day
 dotnet run --project "unity/Tools~/Checks" -- storefronts server/towns               # every shop a name, display and sign of its own; each town's signs coherent
 dotnet run --project "unity/Tools~/Checks" -- buildingedits server/towns             # an editor's buildings taken away, changed, named, favourites rematched; slips asked for
+dotnet run --project "unity/Tools~/Checks" -- displays                             # shop windows and floors dressed for what each sells; the models' real sizes
 dotnet run --project "unity/Tools~/Checks" -- camera                                 # running, the close camera comes round behind you: the side arrows turn you
 dotnet run --project "unity/Tools~/Checks" -c Release -- arrival server/towns          # driving into a town hands over its street life made ahead: the same cars, signals and stalls on a fresh traffic, caught up a few ms a frame
 dotnet run --project "unity/Tools~/Checks" -- county server/test/county-vectors.json   # the county lays out, drives end to end, and the server's copy agrees

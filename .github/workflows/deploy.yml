@@ -158,6 +158,9 @@ jobs:
       # changed, named, favourites kept through a regeneration; slip roads laid or the town says why not.
       - name: Game — an editor's buildings and slip roads
         run: dotnet run --project "unity/Tools~/Checks" -c Release -- buildingedits server/towns
+      # Shops' windows and floors dressed for what they sell (Interiors.DISPLAYS, Tools~/storefronts/displays.py).
+      - name: Game — every shop's window dressed for what it sells, facing the street
+        run: dotnet run --project "unity/Tools~/Checks" -c Release -- displays
       # The town's calendar (docs/town-calendar.md): holidays, school terms, rosters, the school run, market day.
       - name: Game — weekends and holidays, 180 school days, children taken to school, the Saturday market
         run: dotnet run --project "unity/Tools~/Checks" -c Release -- calendar server/towns

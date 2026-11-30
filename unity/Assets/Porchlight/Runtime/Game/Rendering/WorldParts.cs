@@ -313,6 +313,14 @@ namespace Porchlight.Rendering
             return Math.Min(most, Math.Max(0.75, wanted / natural));
         }
 
+        /// <summary>What a shop's room shows (its Storefront's display: its window and floor dressed for it), or null.</summary>
+        Display? DisplayIn(Room room)
+        {
+            if (room.style != HouseStyle.Shop || room.buildingId < 0 || room.buildingId >= model.buildings.Count) return null;
+            var kind = model.buildings[room.buildingId].kind;
+            return kind == BuildingKind.Shop ? ShopOf(room.buildingId, kind)?.display : null;
+        }
+
         IEnumerable<int> Furnish(Rng rng, int perPart)
         {
             FurnitureSize Size(string name)
@@ -354,7 +362,7 @@ namespace Porchlight.Rendering
             for (int k = 0; k < rooms.Count; k++)
             {
                 var room = rooms[k];
-                var plan = Interiors.FurnishRoom(room, Size, rng);
+                var plan = Interiors.FurnishRoom(room, Size, rng, DisplayIn(room));
                 plans.Add(plan);
                 solid.AddRange(Interiors.RoomWalls(room));
                 foreach (var f in plan.furniture) if (!f.flat && f.lift == 0) solid.Add(f.box);

@@ -185,6 +185,31 @@ into a dynamic TextMeshPro font the first time a sign wants it (`Rendering/SignB
 board, its edge and its bulbs are a fan of the lit sign mesh. `Checks storefronts` covers all of
 this.
 
+### Shop windows and floors
+
+A shop's ground-floor room (`Interiors.FurnishRoom`, given the shop's `Storefront.display`) is dressed
+for what it sells. Props facing the street stand just inside the glass, spread along the front either
+side of the door. What the shop sells lines the side walls behind the window, and shelves stand behind
+the counter. A restaurant also gets café tables between the window and the counter.
+
+| Display | In the window | Inside |
+| --- | --- | --- |
+| Clothes | mannequins, a clothes rack | racks, mannequins |
+| Food | a cake under glass, a bread shelf, produce crates | bread, crates, a goods shelf |
+| Electronics | a wall of screens, a gadget table | gadget tables, screens |
+| Art | easels, a sculpture on a plinth | plinths, easels |
+| Books | book tables | a book table; bookcases behind the counter |
+| Restaurant | an A-frame menu board, a café table | café tables |
+| General | a goods shelf, produce crates | goods shelves |
+
+The 13 models (`Models/furniture/display*.glb`) come from `unity/Tools~/storefronts/displays.py`. Run it with
+`blender --background --python unity/Tools~/storefronts/displays.py` to make them again. They are sized
+like the furniture kit's pieces, face +z, and use flat colours with no textures. A shop with no display
+(a supermarket, a petrol station) is furnished as before. `Checks displays` furnishes shop rooms of every
+size and facing for every display, using each model's real size read from its `.glb`. It checks that the
+window is dressed and faces the street, that the goods stand inside, that a restaurant has its tables,
+and that nothing overlaps or leaves the room.
+
 ### Flags (`Rendering/Flags.cs`)
 
 A flag is a 10×6 grid of quads on both faces, painted through the palette in
