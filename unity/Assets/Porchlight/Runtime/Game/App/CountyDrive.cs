@@ -1186,6 +1186,25 @@ namespace Porchlight.App
             view.SyncParked(cars, me);
         }
 
+        public void SyncPicnics(List<PicnicSpot> picnics)
+        {
+            var o = Shift;
+            for (int i = 0; i < picnics.Count; i++)
+            {
+                var p = picnics[i];
+                p.x += o.x;
+                p.y += o.y;
+                picnics[i] = p;
+            }
+            view.SyncPicnics(picnics);
+        }
+
+        public void SetOwnAct(string act) => view.SetOwnAct(act);
+
+        public void Asked(string from, string name, string kind) => view.Asked(from, name, kind);
+
+        public void Answered(string by, string name, string kind, bool yes) => view.Answered(by, name, kind, yes);
+
         public ParkedState OwnCar()
         {
             var c = view.OwnCar();

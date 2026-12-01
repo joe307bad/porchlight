@@ -25,6 +25,7 @@
 //   dotnet run --project "unity/Tools~/Checks" -- where             # the line under your name says where you are now (WhereCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- calendar [dir]    # weekends, holidays, 180 school days, the school run, market day (CalendarCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- company [dir]     # townsfolk stopped and led about by a player: held where they're said to be, then back to their day (CompanyCheck.cs)
+//   dotnet run --project "unity/Tools~/Checks" -- together           # hugs, high fives and picnics: the act string, a picnic's seats, where two stand (TogetherCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- parks [dir]       # the parks' benches, tables, bins and playgrounds inside their parks, clear of roads, sidewalks, buildings, trees and each other (ParksCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- parking [dir]     # every car parked at the kerb stands on a straight, clear of junctions' corners and cul-de-sacs' bulbs (ParkingCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- bridges [dir] [count] # the bridges' walls and parapets stop short of every street they meet (BridgeCheck.cs)
@@ -95,6 +96,7 @@ static class Program
         if (args.Length > 0 && args[0] == "where") return WhereCheck.Run();
         if (args.Length > 0 && args[0] == "turns") return TurnsCheck.Run();
         if (args.Length > 0 && args[0] == "steering") return SteeringCheck.Run();
+        if (args.Length > 0 && args[0] == "together") return TogetherCheck.Run();
         if (args.Length > 0 && args[0] == "sleigh") return SleighCheck.Run();
         if (args.Length > 0 && args[0] == "streets") return StreetsReport.Run(args.Length > 1 ? args[1] : null);
         if (args.Length > 2 && args[0] == "junctions") return JunctionPicture.Run(args[1], args[2], args.Length > 3 ? args[3] : "all", args.Length > 4 ? int.Parse(args[4]) : 12);

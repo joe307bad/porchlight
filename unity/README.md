@@ -76,6 +76,7 @@ dotnet run --project "unity/Tools~/Checks" -c Release -- traffic-day server/town
 dotnet run --project "unity/Tools~/Checks" -c Release -- life server/towns            # the town's life rule by rule (docs/town-life.md §12)
 dotnet run --project "unity/Tools~/Checks" -c Release -- calendar server/towns        # weekends, holidays, 180 school days, the school run, market day (docs/town-calendar.md)
 dotnet run --project "unity/Tools~/Checks" -c Release -- company server/towns         # townsfolk stopped and led about by a player: held where they're said to be, then back to their day (docs/npc-company.md)
+dotnet run --project "unity/Tools~/Checks" -- together                                # hugs, high fives and picnics: the act string, a picnic's seats, where two stand (docs/interactions.md)
 dotnet run --project "unity/Tools~/Checks" -c Release -- walks server/towns           # nobody wanders: walks are part of people's days, on foot, there and home again
 dotnet run --project "unity/Tools~/Checks" -c Release -- lamps server/towns           # parked cars flagged parked (their lamps off), over the wire too
 dotnet run --project "unity/Tools~/Checks" -- sky                                    # no stars by day
