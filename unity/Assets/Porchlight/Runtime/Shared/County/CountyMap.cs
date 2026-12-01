@@ -26,7 +26,7 @@ namespace Porchlight.County
     /// <summary>Where a town can be: Porchlight, the three public cities, and the account's own three slots.</summary>
     public enum Place { Porchlight = 0, East = 1, South = 2, West = 3, Mine1 = 4, Mine2 = 5, Mine3 = 6 }
 
-    public enum SpaceKind { Town, Junction, Vacant, Highway }
+    public enum SpaceKind { Town, Junction, Vacant, Highway, Station }
 
     /// <summary>A town of the county: where it goes and what it is.</summary>
     public sealed class PlacedTown
@@ -61,6 +61,8 @@ namespace Porchlight.County
         /// <summary>Highway: which, and the stretch of it (arc length, tiles) this space holds.</summary>
         public int highway = -1;
         public double s0, s1;
+        /// <summary>Station: which of the County Loop's (Rail.RailLine.stations), its town's key in townKey.</summary>
+        public int station = -1;
 
         public bool Contains(double x, double y) => x >= x0 && y >= y0 && x <= x0 + width && y <= y0 + height;
         public Vec2 ToLocal(Vec2 world) => new Vec2(world.x - x0, world.y - y0);
@@ -134,6 +136,8 @@ namespace Porchlight.County
         public Space junction;
         /// <summary>The north room's name for this account ("north:" and its id).</summary>
         public string northRoom = NORTH;
+        /// <summary>The County Loop, once laid out and its stations added as spaces (CountyRail.AddSpaces); null till then.</summary>
+        public Porchlight.Rail.RailLine rail;
 
         /// <summary>The corner of each place's slot (world tiles).</summary>
         public static (int x, int y) SlotOrigin(Place p)
@@ -490,7 +494,7 @@ namespace Porchlight.County
         public const double HANDOVER = 3;
 
         /// <summary>The room a space belongs to (its own town's, or the north room).</summary>
-        public string RoomOf(Space s) => s.kind == SpaceKind.Town ? s.townKey : northRoom;
+        public string RoomOf(Space s) => s.kind == SpaceKind.Town || s.kind == SpaceKind.Station ? s.townKey : northRoom;
 
         /// <summary>
         /// The room whose ground this is: a town's own, the north room's (the junction
@@ -580,6 +584,7 @@ namespace Porchlight.County
                 case SpaceKind.Town: return string.IsNullOrEmpty(s.name) ? null : "in " + s.name;
                 case SpaceKind.Highway: return s.highway >= 0 && s.highway < highways.Count ? $"on the {highways[s.highway].name} road" : "on the road";
                 case SpaceKind.Junction: return "at the North junction";
+                case SpaceKind.Station: return string.IsNullOrEmpty(s.name) ? "at the station" : "at " + s.name;
                 default: return "on an empty plot up north";
             }
         }

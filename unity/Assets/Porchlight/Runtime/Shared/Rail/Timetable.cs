@@ -1,0 +1,302 @@
+// Where the two trains are at any moment: a pure function of the clock (real
+// time, the same county-wide: Life/TownClock), so every game, the server's sim
+// and Manage agree with nothing sent. Each train goes round the loop, one each
+// way, stopping DWELL seconds at every station; between stations it speeds up
+// at ACCEL, keeps under CRUISE and under what each bend allows (LATERAL), and
+// slows at BRAKE to stop at the next platform's middle. Both stand at the first
+// station (Porchlight) at the start of every lap of theirs.
+
+using System;
+using System.Collections.Generic;
+using Porchlight.Core;
+
+namespace Porchlight.Rail
+{
+    /// <summary>A train at a moment: where, how fast, and whether it's standing at a platform with its doors open.</summary>
+    public struct TrainState
+    {
+        public int train;
+        /// <summary>+1 the clockwise train (along s), -1 the other.</summary>
+        public int dir;
+        /// <summary>The train's middle along the line (tiles).</summary>
+        public double s;
+        /// <summary>Tiles a second.</summary>
+        public double speed;
+        /// <summary>The station it's standing at, or -1 while it's moving.</summary>
+        public int standing;
+        public bool doorsOpen;
+        /// <summary>The next station it stops at (the one it's standing at, while it stands), and the seconds till it gets there (0 standing).</summary>
+        public int next;
+        public double toNext;
+        /// <summary>While standing: seconds till it leaves; while moving: till its doors next open.</summary>
+        public double untilDoors;
+    }
+
+    public sealed class Timetable
+    {
+        public const int TRAINS = 2;
+        /// <summary>Tiles a second (96 m/s: well above a boosted car's 17.7), and tiles a second² either way.</summary>
+        public const double CRUISE = 24, ACCEL = 1.4, BRAKE = 1.6;
+        /// <summary>How hard it takes a bend (tiles/s²): a bend of radius r is taken at √(LATERAL · r) at most.</summary>
+        public const double LATERAL = 7;
+        /// <summary>Seconds at each station, and when in that the doors open and close.</summary>
+        public const double DWELL = 22, DOORS_OPEN = 1.5, DOORS_CLOSE = DWELL - 3.5;
+        public static readonly string[] NAMES = { "Sunrise", "Evening Star" };
+        const double STEP = 0.5;
+
+        sealed class Run
+        {
+            public int from, to;
+            /// <summary>Where it starts (s) and how far (along the train's way).</summary>
+            public double s0, dist;
+            /// <summary>Time and distance along it, every STEP tiles.</summary>
+            public readonly List<double> t = new List<double>(), d = new List<double>();
+            public double Time => t[t.Count - 1];
+        }
+
+        public readonly RailLine line;
+        readonly List<Run>[] runs = new List<Run>[TRAINS];
+        /// <summary>Each train's lap (seconds).</summary>
+        public readonly double[] lap = new double[TRAINS];
+
+        public static int DirOf(int train) => train == 0 ? 1 : -1;
+
+        public Timetable(RailLine line)
+        {
+            this.line = line;
+            int n = line.stations.Count;
+            for (int k = 0; k < TRAINS; k++)
+            {
+                int dir = DirOf(k);
+                runs[k] = new List<Run>();
+                if (n == 0) continue;
+                // Stations in the order this train calls at them, from the first.
+                var order = new List<int>();
+                for (int i = 0; i < n; i++) order.Add(dir > 0 ? i : (n - i) % n);
+                for (int i = 0; i < n; i++)
+                {
+                    var a = line.stations[order[i]];
+                    var b = line.stations[order[(i + 1) % n]];
+                    double dist = line.Ahead(a.s, b.s, dir);
+                    if (n == 1) dist = line.length;
+                    runs[k].Add(Profile(a.id, b.id, a.s, dist, dir));
+                }
+                double total = 0;
+                foreach (var r in runs[k]) total += r.Time + DWELL;
+                lap[k] = total;
+            }
+        }
+
+        /// <summary>A run from one platform to the next: as fast as the line and the train allow, stopping dead at the end.</summary>
+        Run Profile(int from, int to, double s0, double dist, int dir)
+        {
+            var r = new Run { from = from, to = to, s0 = s0, dist = dist };
+            int m = Math.Max(1, (int)Math.Ceiling(dist / STEP));
+            var limit = new double[m + 1];
+            for (int i = 0; i <= m; i++)
+            {
+                double s = s0 + dir * dist * i / m;
+                double bend = line.BendAt(s);
+                limit[i] = bend > 1e-6 ? Math.Min(CRUISE, Math.Sqrt(LATERAL / bend)) : CRUISE;
+            }
+            limit[0] = 0;
+            limit[m] = 0;
+            double h = dist / m;
+            // Forward: no faster than speeding up from the stop allows; back: than slowing for what's ahead.
+            for (int i = 1; i <= m; i++) limit[i] = Math.Min(limit[i], Math.Sqrt(limit[i - 1] * limit[i - 1] + 2 * ACCEL * h));
+            for (int i = m - 1; i >= 0; i--) limit[i] = Math.Min(limit[i], Math.Sqrt(limit[i + 1] * limit[i + 1] + 2 * BRAKE * h));
+            double t = 0;
+            r.t.Add(0);
+            r.d.Add(0);
+            for (int i = 1; i <= m; i++)
+            {
+                double v = (limit[i - 1] + limit[i]) / 2;
+                t += h / Math.Max(0.05, v);
+                r.t.Add(t);
+                r.d.Add(dist * i / m);
+            }
+            return r;
+        }
+
+        /// <summary>Seconds into train `k`'s lap at this moment (ms since 1970).</summary>
+        public double Phase(int k, long moment) => lap[k] > 0 ? Numbers.Mod(moment / 1000.0, lap[k]) : 0;
+
+        /// <summary>Train `k` at this moment (ms since 1970).</summary>
+        public TrainState State(int k, long moment) => StateAt(k, Phase(k, moment));
+
+        /// <summary>Train `k` this many seconds into its lap.</summary>
+        public TrainState StateAt(int k, double phase)
+        {
+            int dir = DirOf(k);
+            var o = new TrainState { train = k, dir = dir, standing = -1, next = -1 };
+            var list = runs[k];
+            if (list.Count == 0) return o;
+            double t = phase;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var r = list[i];
+                if (t < DWELL)
+                {
+                    o.s = line.Wrap(r.s0);
+                    o.standing = r.from;
+                    o.next = r.from;
+                    o.doorsOpen = t >= DOORS_OPEN && t < DOORS_CLOSE;
+                    o.untilDoors = DWELL - t;
+                    return o;
+                }
+                t -= DWELL;
+                if (t < r.Time)
+                {
+                    int lo = 0, hi = r.t.Count - 1;
+                    while (hi - lo > 1)
+                    {
+                        int mid = (lo + hi) / 2;
+                        if (r.t[mid] <= t) lo = mid; else hi = mid;
+                    }
+                    double f = (t - r.t[lo]) / Math.Max(1e-9, r.t[hi] - r.t[lo]);
+                    double d = r.d[lo] + (r.d[hi] - r.d[lo]) * f;
+                    o.s = line.Wrap(r.s0 + dir * d);
+                    o.speed = (r.d[hi] - r.d[lo]) / Math.Max(1e-9, r.t[hi] - r.t[lo]);
+                    o.next = r.to;
+                    o.toNext = r.Time - t;
+                    o.untilDoors = o.toNext + DOORS_OPEN;
+                    return o;
+                }
+                t -= r.Time;
+            }
+            // Only rounding brings it here: back at the first station.
+            o.s = line.Wrap(list[0].s0);
+            o.standing = list[0].from;
+            o.next = list[0].from;
+            return o;
+        }
+
+        /// <summary>
+        /// The next time (ms since 1970, at or after `moment`) train `k` stands at station `st` with its doors
+        /// open, and when it leaves (ms). For the departures board and for people catching it.
+        /// </summary>
+        public (long arrives, long leaves) NextAt(int k, int st, long moment)
+        {
+            var list = runs[k];
+            if (list.Count == 0 || lap[k] <= 0) return (long.MaxValue, long.MaxValue);
+            double phase = Phase(k, moment);
+            double lapStart = moment / 1000.0 - phase;
+            double t = 0;
+            for (int pass = 0; pass < 2; pass++)
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var r = list[i];
+                    double open = lapStart + pass * lap[k] + t + DOORS_OPEN, close = lapStart + pass * lap[k] + t + DOORS_CLOSE;
+                    if (r.from == st && close * 1000 > moment) return ((long)Math.Round(open * 1000), (long)Math.Round(close * 1000));
+                    t += DWELL + r.Time;
+                    if (i == list.Count - 1) t = 0;
+                }
+            return (long.MaxValue, long.MaxValue);
+        }
+
+        /// <summary>Seconds a ride takes from station `a` to station `b` on train `k`, from its doors shutting at `a` to opening at `b` (counting the stops between).</summary>
+        public double RideTime(int k, int a, int b)
+        {
+            var list = runs[k];
+            int start = list.FindIndex(r => r.from == a);
+            if (start < 0 || a == b) return 0;
+            double t = DWELL - DOORS_CLOSE;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var r = list[(start + i) % list.Count];
+                t += r.Time;
+                if (r.to == b) return t + DOORS_OPEN;
+                t += DWELL;
+            }
+            return double.PositiveInfinity;
+        }
+
+        /// <summary>The quicker train from `a` to `b`, and its ride (seconds).</summary>
+        public (int train, double ride) Quicker(int a, int b)
+        {
+            int best = 0;
+            double bestT = double.PositiveInfinity;
+            for (int k = 0; k < TRAINS; k++)
+            {
+                double t = RideTime(k, a, b);
+                if (t < bestT)
+                {
+                    bestT = t;
+                    best = k;
+                }
+            }
+            return (best, bestT);
+        }
+
+        /// <summary>Each train's lap as (seconds, s) every second or so: what the server and Manage read (server/towns/rail.json).</summary>
+        public Dictionary<string, object> ToJson()
+        {
+            var trains = new List<object>();
+            for (int k = 0; k < TRAINS; k++)
+            {
+                var samples = new List<object>();
+                for (double t = 0; t < lap[k]; t += 1)
+                {
+                    var st = StateAt(k, t);
+                    samples.Add(Numbers.Round(st.s * 100) / 100);
+                }
+                trains.Add(new Dictionary<string, object> { ["name"] = NAMES[k], ["dir"] = (double)DirOf(k), ["lap"] = Numbers.Round(lap[k] * 1000) / 1000, ["s"] = samples });
+            }
+            return new Dictionary<string, object> { ["dwell"] = DWELL, ["trains"] = trains };
+        }
+    }
+
+    /// <summary>A train's body in the world: each carriage along the curve of its track.</summary>
+    public static class Train
+    {
+        /// <summary>Which track a train runs on: the one on its right (+1 the clockwise train's own; -1 the other's).</summary>
+        public static int Side(int dir) => dir;
+
+        /// <summary>Carriage `c`'s middle (world), the way its front faces (unit), and its height (tiles), for a train at `st`.</summary>
+        public static (Vec2 at, Vec2 facing, double height) CarPose(RailLine line, TrainState st, int c)
+        {
+            double mid = Carriage.CarStart(c) + Carriage.LENGTH / 2;
+            double s = st.s + st.dir * (mid - Carriage.MID_U);
+            var p = line.TrackAt(s, Side(st.dir));
+            var a = line.Along(s);
+            return (p, new Vec2(a.x * st.dir, a.y * st.dir), line.Height(s));
+        }
+
+        /// <summary>A point in the train's terms (u along it from its back, v across from its left) in the world, and its height.</summary>
+        public static (Vec2 at, double height) ToWorld(RailLine line, TrainState st, double u, double v)
+        {
+            int c = Carriage.CarAt(u);
+            var (at, f, h) = CarPose(line, st, c);
+            double du = u - (Carriage.CarStart(c) + Carriage.LENGTH / 2), dv = v - Carriage.MID_V;
+            // Right of the way the carriage faces, with y south: (-f.y, f.x).
+            return (new Vec2(at.x + f.x * du - f.y * dv, at.y + f.y * du + f.x * dv), h);
+        }
+
+        /// <summary>A world point in the train's terms (the carriage nearest it): for stepping aboard a standing train.</summary>
+        public static Vec2 ToLocal(RailLine line, TrainState st, Vec2 world)
+        {
+            double bestD = double.PositiveInfinity;
+            var best = new Vec2(Carriage.MID_U, Carriage.MID_V);
+            for (int c = 0; c < Carriage.CARS; c++)
+            {
+                var (at, f, _) = CarPose(line, st, c);
+                double dx = world.x - at.x, dy = world.y - at.y;
+                double du = dx * f.x + dy * f.y, dv = -dx * f.y + dy * f.x;
+                double d = Math.Abs(du) - Carriage.LENGTH / 2;
+                if (d < bestD)
+                {
+                    bestD = d;
+                    best = new Vec2(Carriage.CarStart(c) + Carriage.LENGTH / 2 + du, Carriage.MID_V + dv);
+                }
+            }
+            return best;
+        }
+
+        /// <summary>The way the train faces at u (radians, a walker's heading in the world's terms: 0 along +y).</summary>
+        public static double Heading(RailLine line, TrainState st, double u)
+        {
+            var (_, f, _) = CarPose(line, st, Carriage.CarAt(u));
+            return DetMath.Atan2(f.x, f.y);
+        }
+    }
+}
