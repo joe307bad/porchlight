@@ -317,6 +317,37 @@ static class RailCheck
         foreach (var seed in RailCommute.STATION_SIDES.Keys)
             if (!line.stations.Any(st => Program.ParseKey(st.townKey).seed == seed)) Fail($"RailCommute has a station for {seed}, which the line doesn't");
 
+        // The boards: every station's says both trains, soonest first, never further off than a lap; every carriage's
+        // lists every stop once, in the order the train calls, the next one first and as long off as the train says.
+        {
+            long boardsFrom = 1_800_000_000_000;
+            int boardBad = 0;
+            for (int i = 0; i < 600 && boardBad < 5; i++)
+            {
+                long now = boardsFrom + i * 997;
+                foreach (var st in line.stations)
+                {
+                    var d = RailBoards.Departures(line, tt, st.id, now);
+                    if (d.Count != Timetable.TRAINS || d.Any(r => r.seconds < 0 || r.seconds > tt.lap.Max() + 1) || d.Zip(d.Skip(1), (a, b) => a.seconds <= b.seconds).Any(ok => !ok))
+                    { boardBad++; Fail($"{st.name}'s board at {now}: {string.Join(" | ", d.Select(r => $"{r.name} {r.detail} {r.when}"))}"); }
+                }
+                for (int k = 0; k < Timetable.TRAINS; k++)
+                {
+                    var ts = tt.State(k, now);
+                    var a = RailBoards.StopsAhead(line, tt, k, now);
+                    bool order = a.Zip(a.Skip(1), (x, y) => x.seconds <= y.seconds).All(ok => ok);
+                    string first = ts.standing >= 0 ? line.stations[ts.standing].name : line.stations[ts.next].name;
+                    // Its next stop's doors open DOORS_OPEN after it stops there: toNext's the run to it.
+                    bool soon = ts.standing >= 0 || Math.Abs(a[0].seconds - (ts.toNext + Timetable.DOORS_OPEN)) < 1.5;
+                    if (a.Count != line.stations.Count || a.Select(r => r.name).Distinct().Count() != a.Count || !order || a[0].name != first || !soon)
+                    { boardBad++; Fail($"the {Timetable.NAMES[k]}'s board at {now} (next {first} in {ts.toNext:0.0} s): {string.Join(" | ", a.Select(r => $"{r.name} {r.when}"))}"); }
+                }
+            }
+            var sample = RailBoards.Departures(line, tt, 0, boardsFrom);
+            Console.WriteLine($"  boards: {line.stations[0].name}: {string.Join(" · ", sample.Select(r => $"{r.name} {r.detail} {r.when}"))}");
+            Console.WriteLine($"          the {Timetable.NAMES[0]}: {string.Join(" · ", RailBoards.StopsAhead(line, tt, 0, boardsFrom).Select(r => $"{r.name} {r.when}"))}");
+        }
+
         // Commuters by train: with the station by its gate, some of a town's out-of-town workers go on foot out
         // through that gate (never by car), and are gone (off on the train) through the working day.
         if (Environment.GetEnvironmentVariable("RAIL_LIFE") != "0")

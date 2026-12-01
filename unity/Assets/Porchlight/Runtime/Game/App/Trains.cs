@@ -8,6 +8,11 @@
 // at the county's corner as seen from the space you're in, so it's all placed in
 // world tiles and moves with the county as you go from space to space.
 //
+// The digital boards (what they say: Shared/Rail/RailBoards): a gantry over
+// each end of every platform, both faces saying where you are, the time, and
+// when each train's next in and where it's going on to; and over each gangway
+// aboard, the stops ahead and how long to each.
+//
 // Nothing about the trains is sent: every client works them out from the clock.
 // A rider's moves say they're aboard ("train:k:u:v") so the room lets them go
 // faster than a car, held to the line instead (server/src/rail.ts).
@@ -19,7 +24,9 @@ using Porchlight.County;
 using Porchlight.Explore;
 using Porchlight.Rail;
 using Porchlight.Rendering;
+using TMPro;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Space = Porchlight.County.Space;
 
 namespace Porchlight.App
@@ -37,6 +44,11 @@ namespace Porchlight.App
 
         const int BALLAST_C = 0x8a8178, SLEEPER_C = 0x5e4630, RAIL_C = 0x4c4f55, EMBANK_C = 0x7d8f55, DECK_C = 0x9a948a, PIER_C = 0xa49e94;
         const int PLATFORM_C = 0xc4bdaf, EDGE_C = 0xe8c547, BOARDS_C = 0x8b6b45, CANOPY_C = 0x40525e, POST_C = 0x55595e;
+        /// <summary>The boards: their housing and screen, and the lettering's amber.</summary>
+        const int HOUSING_C = 0x2b3036, SCREEN_C = 0x0c0e10;
+        static readonly Color LED = new Color(1f, 0.74f, 0.25f);
+        /// <summary>How often a board near you says the time again (s), and one further off (than BOARD_NEAR tiles).</summary>
+        const double BOARD_EVERY = 0.5, BOARD_FAR_EVERY = 10, BOARD_NEAR = 160;
         const int BODY_C = 0xe9e1cf, UNDER_C = 0x2f3236, GLASS_C = 0x5d7487, GLASS_GLOW = 0xffe4a3, FLOOR_C = 0x8c7f70, SEAT_C = 0x6b3b3b, ROOF_C = 0xb7b2a8, DOOR_C = 0xd8d0bd;
         static readonly int[] STRIPE = { 0xc8553d, 0x3d5ac8 };
 
@@ -59,6 +71,17 @@ namespace Porchlight.App
         /// <summary>The station fence last handed the view: for which station, and which doors were open.</summary>
         int fenceStation = -2;
         string fenceKey;
+
+        /// <summary>A board's faces (the lettering on each), what they say now, and when it was last said.</summary>
+        sealed class Board
+        {
+            public readonly List<TextMeshPro> faces = new List<TextMeshPro>();
+            public string text;
+            public double age = double.MaxValue;
+        }
+
+        readonly List<(RailStation st, Vec2 at, Board board)> stationBoards = new List<(RailStation, Vec2, Board)>();
+        readonly List<Board>[] carBoards = { new List<Board>(), new List<Board>() };
 
         sealed class Car
         {
@@ -141,6 +164,109 @@ namespace Porchlight.App
                 }
             }
             Station(now);
+            Boards(now, dt);
+        }
+
+        // The boards -----------------------------------------------------------------------------------------
+
+        /// <summary>Every board said again if it's due: often near you, now and then further off (they're only lettering).</summary>
+        void Boards(long now, double dt)
+        {
+            Vec2? you = null;
+            var active = county.Active;
+            if (active != null && view.PlayerPosition != null) you = active.ToWorld(view.PlayerPosition.Value);
+            bool Due(Board b, Vec2 at)
+            {
+                b.age += dt;
+                double every = you == null || Geo.Dist(you.Value, at) < BOARD_NEAR ? BOARD_EVERY : BOARD_FAR_EVERY;
+                if (b.age < every) return false;
+                b.age = 0;
+                return true;
+            }
+            string time = Porchlight.Life.TownClock.Format(now);
+            foreach (var (st, at, b) in stationBoards)
+                if (Due(b, at)) Say(b, StationText(st, now, time));
+            for (int k = 0; k < Timetable.TRAINS; k++)
+            {
+                if (carBoards[k].Count == 0) continue;
+                var at = Train.CarPose(line, timetable.State(k, now), 1).at;
+                // All its carriages' boards say the same: worked out once.
+                string text = null;
+                foreach (var b in carBoards[k])
+                    if (Due(b, at)) Say(b, text ??= TrainText(k, now));
+            }
+        }
+
+        static void Say(Board b, string text)
+        {
+            if (text == b.text) return;
+            b.text = text;
+            foreach (var f in b.faces) f.text = text;
+        }
+
+        string StationText(RailStation st, long now, string time)
+        {
+            var lines = new List<string> { $"<b>{st.name.ToUpperInvariant()}</b><pos=74%>{time}" };
+            foreach (var r in RailBoards.Departures(line, timetable, st.id, now))
+                lines.Add($"{r.name}<pos=36%>{r.detail}<pos=80%>{r.when}");
+            return string.Join("\n", lines);
+        }
+
+        string TrainText(int k, long now)
+        {
+            var lines = new List<string> { $"<b>{Timetable.NAMES[k]}</b> · stops" };
+            foreach (var r in RailBoards.StopsAhead(line, timetable, k, now))
+                lines.Add($"{r.name}<pos=72%>{r.when}");
+            return string.Join("\n", lines);
+        }
+
+        /// <summary>
+        /// A board under `parent`: in its own terms, `width` across along x, a thin housing standing from `h0` to `h1`,
+        /// a screen and lettering on both faces (±y); on two legs from the ground if `legs`.
+        /// </summary>
+        Board MakeBoard(string name, Transform parent, Vector3 at, float yaw, double width, double h0, double h1, bool legs)
+        {
+            var b = new MeshBuilder(palette);
+            double hw = width / 2, ht = 0.035;
+            b.Box(-hw, -ht, hw, ht, h0, h1, HOUSING_C);
+            double m = 0.03;
+            foreach (int face in new[] { -1, 1 })
+            {
+                double y = face * (ht + 0.002);
+                b.Quad(new V3(-hw + m, h0 + m, y), new V3(hw - m, h0 + m, y), new V3(hw - m, h1 - m, y), new V3(-hw + m, h1 - m, y), SCREEN_C, new V3(0, 0, face));
+            }
+            if (legs)
+                foreach (int side in new[] { -1, 1 })
+                {
+                    double x = side * (hw - 0.06);
+                    b.Box(x - 0.035, -0.035, x + 0.035, 0.035, 0.0, h0, POST_C);
+                }
+            var go = b.Build(name, parent, true);
+            go.transform.localPosition = at;
+            go.transform.localRotation = Quaternion.Euler(0, yaw, 0);
+            var board = new Board();
+            foreach (int face in new[] { -1, 1 })
+            {
+                var t = new GameObject("lettering");
+                t.transform.SetParent(go.transform, false);
+                t.transform.localPosition = Coords.Map(0, face * (ht + 0.004), (h0 + h1) / 2);
+                // TextMeshPro reads from its -z side: that side out along this face.
+                t.transform.localRotation = Quaternion.LookRotation(-(Coords.Map(0, face) - Coords.Map(0, 0)), Vector3.up);
+                var tmp = t.AddComponent<TextMeshPro>();
+                if (view.Library != null && view.Library.font != null) tmp.font = view.Library.font;
+                tmp.color = LED;
+                tmp.richText = true;
+                tmp.alignment = TextAlignmentOptions.MidlineLeft;
+                tmp.enableAutoSizing = true;
+                tmp.fontSizeMin = 0.02f;
+                tmp.fontSizeMax = 2f;
+                tmp.textWrappingMode = TextWrappingModes.NoWrap;
+                tmp.overflowMode = TextOverflowModes.Truncate;
+                tmp.rectTransform.sizeDelta = new Vector2((float)(width - 4 * m), (float)(h1 - h0 - 2.5 * m));
+                t.GetComponent<MeshRenderer>().shadowCastingMode = ShadowCastingMode.Off;
+                board.faces.Add(tmp);
+            }
+            return board;
         }
 
         /// <summary>At a station: its platform's fences for the view, and through an open door aboard.</summary>
@@ -381,6 +507,16 @@ namespace Porchlight.App
             Slab(-5.5, 5.5, -w * 0.7, w * 0.7, 0.8, CANOPY_C);
             Slab(-5.5, 5.5, -w * 0.7, w * 0.7, 0.84, CANOPY_C);
             b.Build($"{st.name} platform", root.transform, true);
+            // A departures board on a gantry over each end, across the platform, read from either way along it.
+            Vec2 a0 = RailRide.By(st, 0, 0), a1 = RailRide.By(st, 0, 1);
+            var across = new Vec2(a1.x - a0.x, a1.y - a0.y);
+            float yaw = (float)(Math.Atan2(across.y, across.x) * 180 / Math.PI);
+            foreach (double t in new[] { -7.5, 7.5 })
+            {
+                var at = RailRide.By(st, t, 0);
+                var board = MakeBoard($"{st.name} departures", root.transform, Coords.Map(at.x, at.y, 0.04), yaw, 2 * w - 0.3, 0.62, 1.02, true);
+                stationBoards.Add((st, at, board));
+            }
         }
 
         Car BuildCar(int k, int c)
@@ -439,6 +575,9 @@ namespace Porchlight.App
                 body.Box(-hl + a, hw - 0.3, -hl + bb, hw - t, FLOOR, FLOOR + 0.12, SEAT_C);
             }
             car.body = body.Build($"{Timetable.NAMES[k]} carriage {c + 1}", root.transform, true);
+            // Over each gangway (or the cab's window at the train's ends), inside, the stops ahead.
+            foreach (int end in new[] { -1, 1 })
+                carBoards[k].Add(MakeBoard("stops", car.body.transform, Coords.Map(end * (hl - t - 0.04), 0, 0), 90, Carriage.WIDTH - 0.3, LINTEL - 0.02, EAVES - 0.01, false));
             var roof = new MeshBuilder(palette);
             roof.Box(-hl, -hw, hl, hw, EAVES, ROOF, ROOF_C);
             car.roof = roof.Build("roof", car.body.transform, true);
