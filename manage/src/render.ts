@@ -992,15 +992,17 @@ export class MapRenderer {
     this.drawCongestion(ctx, px);
     this.drawStops(ctx, view, px);
     this.drawSignals(ctx, view, px);
+    this.drawTrains(ctx, px);
     this.drawFocus(ctx, px);
     if (this.layers.players) this.drawPlayers(ctx, view, px);
-    this.drawTrains(ctx, px);
   }
 
   /** The County Loop's two trains, where the timetable has them this second (the same clock the game's is: Shared/Rail/Timetable). */
   private drawTrains(ctx: CanvasRenderingContext2D, px: number): void {
     const rail = this.map.rail;
     if (!rail || rail.trains.length === 0) return;
+    // In the county's tiles, as the line under them is (what's drawn before may have left the screen's pixels).
+    this.toCounty(ctx);
     const pts = rail.points;
     const at = this.paths.railAt;
     const pointAt = (s: number): [number, number] => {

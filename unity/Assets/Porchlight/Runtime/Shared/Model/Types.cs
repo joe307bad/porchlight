@@ -426,6 +426,12 @@ namespace Porchlight.Model
         public byte[] foreign;
         public const byte COUNTRYSIDE = 2;
 
+        /// <summary>
+        /// Tiles nothing's planted on (no tree, bush or rock): a station's ground and the highway's between it and the
+        /// road, so the way to the platform and the platform itself are always clear (County/RoadSpaces). Null: none.
+        /// </summary>
+        public bool[] bare;
+
         /// <summary>Off a road space's verge (the countryside's, not this space's): no driving or walking there.</summary>
         public bool OffVerge(double x, double y)
         {

@@ -218,6 +218,32 @@ static class RailCheck
                 if (verge == 0) Fail($"{st.name}'s station: no highway verge on its ground");
                 if (!Reached(RailRide.CrossingFoot(st))) Fail($"{st.name}'s station: can't walk from the highway to its crossing");
                 if (!Reached(RailRide.OnPlatform(st))) Fail($"{st.name}'s station: can't walk from the highway to its platform");
+                // Nothing planted on it, and a paved path from the town's edge, all on walkable ground, to the crossing.
+                if (m.bare == null || m.bare.Any(b => !b)) Fail($"{st.name}'s station: trees could be planted on its ground");
+                var path = RoadSpaces.StationPath(stationMap, sp);
+                if (path == null) Fail($"{st.name}'s station: no path to it");
+                else
+                {
+                    var town = stationMap.spaces.First(x => x.kind == SpaceKind.Town && x.place == st.town);
+                    var startW = sp.ToWorld(path[0]);
+                    double fromTown = CountyMap.DistanceTo(town, startW);
+                    int off = 0, pathTiles = 0;
+                    for (int k = 1; k < path.Count; k++)
+                        for (double u = 0; u <= 1; u += 0.05)
+                        {
+                            var pl = new Vec2(path[k - 1].x + (path[k].x - path[k - 1].x) * u, path[k - 1].y + (path[k].y - path[k - 1].y) * u);
+                            int px = (int)Math.Floor(pl.x), py = (int)Math.Floor(pl.y);
+                            pathTiles++;
+                            if (!Walk(Math.Min(m.width - 1, Math.Max(0, px)), Math.Min(m.height - 1, Math.Max(0, py)))) off++;
+                        }
+                    int paved = 0;
+                    for (int i = 0; i < m.tiles.overlay.Length; i++) if (m.tiles.overlay[i] == Overlay.PATH) paved++;
+                    if (fromTown > 1.5) Fail($"{st.name}'s station: its path starts {fromTown:0.0} tiles from the town's edge");
+                    if (off > 0) Fail($"{st.name}'s station: {off} of its path's points are off its ground");
+                    if (paved < 10) Fail($"{st.name}'s station: its path's only {paved} tiles paved");
+                    Console.WriteLine($"  {st.name}'s path: {paved} tiles paved, from {fromTown:0.0} off the town's edge to the crossing");
+                    if (Environment.GetEnvironmentVariable("RAIL_DEBUG") != null) Console.WriteLine($"    box {sp.x0},{sp.y0} {sp.width}x{sp.height} path {string.Join(" ", path.Select(q => sp.ToWorld(q).ToString()))} foot {RailRide.CrossingFoot(st)} toRoad {st.toRoad} along {st.along} hwdist {CountyMap.Nearest(stationMap.highways[st.highway], RailRide.CrossingFoot(st)).dist:0.0}");
+                }
                 foreach (int side in new[] { -1, 1 })
                 {
                     // Beside the platform its edge is fenced (the mask runs out a little way past it): further out, not walkable.
