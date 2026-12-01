@@ -157,6 +157,20 @@ namespace Porchlight.Life
             var jobs = new Queue<int>(jobOf);
 
             Place PlaceOf(int place) => place < 0 ? Place.Gate(-1 - place) : Place.Building(place);
+            // The station's gate (the border nearest that side's middle), if the County Loop has one by this town.
+            int stationGate = -1;
+            int stationSide = options.stationSide == -2 ? Porchlight.Rail.RailCommute.SideOf(model.seed) : options.stationSide;
+            if (stationSide >= 0 && stationSide <= 3 && gates > 0)
+            {
+                var g = Porchlight.Model.Compass.GateEdge((Porchlight.Model.Side)stationSide, model.width, model.height);
+                double best = double.PositiveInfinity;
+                foreach (var bd in net.borders)
+                {
+                    double d = Geo.Dist(bd.at, g);
+                    if (d < best) { best = d; stationGate = bd.id; }
+                }
+                if (best > RAIL_GATE_REACH) stationGate = -1;
+            }
             // (Each household's cars, up to CARS_A_HOME a home: the workers' first, then the rest who want one.)
             bool CarFor(int b, bool wants)
             {
@@ -178,7 +192,11 @@ namespace Porchlight.Life
                         if (m.worker && employedIdx.Contains(w++) && jobs.Count > 0 && jobs.Peek() != int.MinValue)
                         {
                             var work = PlaceOf(jobs.Dequeue());
-                            p = AddPerson(rng, PersonKind.Worker, home, work, work.border || CarFor(b, rng.Chance(WORKER_CARS)));
+                            // Out of town: some by train, on foot to the station's gate (their own draw, so the rest are as before).
+                            bool train = work.border && stationGate >= 0 && new Rng($"{seed}::rail::{w}").Chance(RAIL_SHARE);
+                            if (train) work = Place.Gate(stationGate);
+                            p = AddPerson(rng, PersonKind.Worker, home, work, work.border ? !train : CarFor(b, rng.Chance(WORKER_CARS)));
+                            p.byTrain = train;
                         }
                         else
                         {
@@ -816,6 +834,11 @@ namespace Porchlight.Life
         }
 
         /// <summary>Would they take their car from `from` to `to`?</summary>
+        /// <summary>Of those working out of town, the share who go by train when the County Loop has a station by the town.</summary>
+        const double RAIL_SHARE = 0.4;
+        /// <summary>A border further than this (tiles) from the middle of the station's side isn't its gate (that side has none).</summary>
+        const double RAIL_GATE_REACH = 24;
+
         bool WouldDrive(Person p, Car c, Place from, Place to)
         {
             if (from.border || to.border) return true;
@@ -839,7 +862,9 @@ namespace Porchlight.Life
             var trip = new Trip { id = (int)stats.started, from = from, to = to, purpose = why, started = Now };
             var c = p.car >= 0 ? cars[p.car] : null;
             trip.why.gate = from.border || to.border;
-            if ((from.border || to.border) && c == null)
+            // By train: on foot to the station's gate (and from it), never a car or the bus.
+            bool rail = p.byTrain && (from.border || to.border);
+            if ((from.border || to.border) && c == null && !rail)
             {
                 // Through a gate needs a car: anyone without one has one waiting there.
                 GiveCar(p, from);
@@ -852,14 +877,14 @@ namespace Porchlight.Life
             trip.why.carHere = c != null && !c.offMap && c.parkedBy == from.id;
             // A walk is on foot, whatever's in the drive.
             bool stroll = why == Purpose.Walk;
-            if (c != null && !stroll && WouldDrive(p, c, from, to))
+            if (c != null && !stroll && !rail && WouldDrive(p, c, from, to))
             {
                 trip.mode = Mode.Drive;
                 if (!from.border) trip.legs.Add(new Leg { kind = LegKind.Walk, from = origin });
                 trip.legs.Add(new Leg { kind = LegKind.Drive, dest = to });
                 if (!to.border) trip.legs.Add(new Leg { kind = LegKind.Walk, to = Door(to) });
             }
-            else if (!stroll && BusBetter(p, origin, Door(to), out int board, out int alight, ref trip.why))
+            else if (!stroll && !rail && BusBetter(p, origin, Door(to), out int board, out int alight, ref trip.why))
             {
                 trip.mode = Mode.Bus;
                 trip.legs.Add(new Leg { kind = LegKind.Walk, from = origin, to = busStops[board].at });

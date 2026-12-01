@@ -29,6 +29,17 @@ export interface CountyMap {
   }[];
   spaces: { kind: string; x0: number; y0: number; width: number; height: number }[];
   highways: number[][];
+  /**
+   * The County Loop (the game's Shared/Rail): its line's middle, flat [x0, y0, x1, y1, ...] round a closed loop; its stations
+   * (the platform's middle and the station's ground [x0, y0, width, height]); each train's place along the line (tiles from its
+   * start) each second of its lap, from the clock's seconds since the epoch modulo the lap. Null (or missing) if there's none.
+   */
+  rail?: {
+    length: number;
+    points: number[];
+    stations: { name: string; town: string; at: [number, number]; box: [number, number, number, number] }[];
+    trains: { name: string; dir: number; lap: number; s: number[] }[];
+  } | null;
 }
 
 /** Who's signed in: `admin` if their address is in the server's ADMIN_EMAILS (../admin.tsx). */

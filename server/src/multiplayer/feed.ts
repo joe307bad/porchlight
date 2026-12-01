@@ -62,6 +62,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { County, mineSlot, NORTH, type Space } from '../county.ts';
+import { railLine } from '../rail.ts';
 import { foreignOrigin, readSession, type GameDeps } from './accounts.ts';
 import { openRooms, type CityRoom } from './CityRoom.ts';
 import { starterTowns } from './persistence.ts';
@@ -123,6 +124,17 @@ export interface CountyMapJson {
   spaces: { kind: string; x0: number; y0: number; width: number; height: number }[];
   /** Each highway's centreline: x0, y0, x1, y1, ... */
   highways: number[][];
+  /**
+   * The County Loop (towns/rail.json, the same in every county): its line's middle, x0, y0, x1, y1, ... (a closed loop);
+   * its stations; and each train's place along it (tiles from the line's start) each second of its lap, the clock's
+   * seconds since the epoch modulo the lap. Null if there's none.
+   */
+  rail: {
+    length: number;
+    points: number[];
+    stations: { name: string; town: string; at: [number, number]; box: [number, number, number, number] }[];
+    trains: { name: string; dir: number; lap: number; s: number[] }[];
+  } | null;
 }
 
 /** A town's map as Manage draws it: its streets and, if known, what its buildings are for. */
@@ -194,7 +206,24 @@ export function countyMapJson(county: County, names: Map<string, string>, made: 
       }),
     spaces: county.spaces.filter((s) => s.kind === 'junction' || s.kind === 'vacant').map((s) => ({ kind: s.kind, ...box(s) })),
     highways: county.highways.map((h) => h.points.flatMap((p) => [round1(p.x), round1(p.y)])),
+    rail: railJson(),
   };
+}
+
+/** The County Loop as the traffic view draws it (kept once made: it's the same for every county). */
+let railMade: CountyMapJson['rail'] | undefined;
+function railJson(): CountyMapJson['rail'] {
+  if (railMade !== undefined) return railMade;
+  const line = railLine();
+  if (!line) return (railMade = null);
+  const tt = line.info.timetable as { trains?: { name: string; dir: number; lap: number; s: number[] }[] } | undefined;
+  railMade = {
+    length: line.info.length,
+    points: line.info.points.flatMap(([x, y]) => [round1(x), round1(y)]),
+    stations: line.info.stations.map((st) => ({ name: st.name, town: st.town, at: st.at, box: st.box })),
+    trains: tt?.trains ?? [],
+  };
+  return railMade;
 }
 
 /** A town (or the north room): its rooms here (a busy town can have two), and the simulation's run of it. */

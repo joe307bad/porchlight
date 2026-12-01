@@ -308,6 +308,45 @@ static class RailCheck
             if (RailRide.ParseTag("train:1:9.12:0.75") is not (1, var tagged) || Math.Abs(tagged.x - 9.12) > 1e-9) Fail("a ride tag doesn't read back");
         }
 
+        // The gates the stations are by, as every town's life has them (RailCommute, by seed), are the line's.
+        foreach (var st in line.stations)
+        {
+            string seed = Program.ParseKey(st.townKey).seed;
+            if (RailCommute.SideOf(seed) != (int)st.gate) Fail($"RailCommute has {st.name}'s station by side {RailCommute.SideOf(seed)}; it's by its {st.gate} gate ({(int)st.gate}): update RailCommute.STATION_SIDES");
+        }
+        foreach (var seed in RailCommute.STATION_SIDES.Keys)
+            if (!line.stations.Any(st => Program.ParseKey(st.townKey).seed == seed)) Fail($"RailCommute has a station for {seed}, which the line doesn't");
+
+        // Commuters by train: with the station by its gate, some of a town's out-of-town workers go on foot out
+        // through that gate (never by car), and are gone (off on the train) through the working day.
+        if (Environment.GetEnvironmentVariable("RAIL_LIFE") != "0")
+        {
+            var st = line.stations.Find(x => x.town == Place.Porchlight);
+            var (seed, settings) = Program.ParseKey(st.townKey);
+            var model = Porchlight.Gen.Generator.Generate(seed, settings);
+            var layout = Porchlight.Explore.Layout.Build(model);
+            var zoning = Porchlight.Explore.Zoning.Plan(model, layout);
+            var life = new Porchlight.Life.TownLife(model, layout, zoning);
+            var plain = new Porchlight.Life.TownLife(model, layout, zoning, new Porchlight.Life.LifeOptions { stationSide = -1 });
+            long morning = TrafficDay.Morning;
+            life.Start(morning);
+            plain.Start(morning);
+            var riders = life.people.Where(p => p.byTrain).ToList();
+            int outOfTown = plain.people.Count(p => p.kind == Porchlight.Life.PersonKind.Worker && p.work.border);
+            Console.WriteLine($"  Porchlight: {riders.Count} of its {outOfTown} out-of-town workers go by train, out by its {st.gate} gate");
+            if (life.people.Count != plain.people.Count) Fail("a town with a station has a different number of people");
+            if (riders.Count == 0 || riders.Count > outOfTown * 0.7) Fail($"{riders.Count} by train of {outOfTown} working out of town");
+            if (riders.Any(p => p.hasCar)) Fail("someone going by train has a car");
+            int gate = riders.Count > 0 ? riders[0].work.id : -1;
+            if (riders.Any(p => !p.work.border || p.work.id != gate)) Fail("not everyone going by train goes out the same gate");
+            life.RunUntil(morning + 4 * Porchlight.Life.TownClock.HOUR);
+            int gone = riders.Count(p => p.at.border && p.at.id == gate && p.where == Porchlight.Life.Where.OffMap);
+            int drove = riders.Count(p => p.car >= 0);
+            Console.WriteLine($"  by mid-morning: {gone} of them gone by train, {drove} given a car");
+            if (gone < riders.Count / 3) Fail($"only {gone} of {riders.Count} going by train have left by mid-morning");
+            if (drove > 0) Fail($"{drove} going by train were given a car");
+        }
+
         if (outFile != null)
         {
             System.IO.File.WriteAllText(outFile, Json.Serialize(line.ToJson(tt)) + "\n");

@@ -55,6 +55,13 @@ namespace Porchlight.Life
         public int carSlots = -1, peopleSlots = -1;
         /// <summary>How long before the start to begin, so trips under way at the start are on the road.</summary>
         public long warmup = 20 * TownClock.MINUTE;
+        /// <summary>
+        /// The County Loop's station is out by this gate (a Side: 0 north, 1 east, 2 south, 3 west; -1 none): a share of the
+        /// town's people who work out of town go by train, on foot out through that gate to it and back (People.cs). -2 (as
+        /// it starts): the gate the town's own station is by, if it's on the line (Rail.RailCommute, by its seed), so the sim,
+        /// every game and the checks all have the same people.
+        /// </summary>
+        public int stationSide = -2;
     }
 
     /// <summary>Where something's drawn: hidden, or at (x, y) facing `heading` (cars (cos h, sin h); people (sin h, cos h)).</summary>

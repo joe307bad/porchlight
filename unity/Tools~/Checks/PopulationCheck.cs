@@ -74,7 +74,8 @@ static class PopulationCheck
             // small). They're never further than jobs dealt at random.
             Expect(inTown.Count == 0 || model <= random * 1.02, $"{name}: the gravity model's commutes are no longer than random ones ({model:0} against {random:0} tiles)");
             // Doubly constrained: those working out of town go out by the gates nearest them, more than by chance.
-            var outs = workers.Where(p => !p.home.border && p.work.border).ToList();
+            // (Those going by train go out by the station's gate whichever is nearest: RailCommute.)
+            var outs = workers.Where(p => !p.home.border && p.work.border && !p.byTrain).ToList();
             if (outs.Count > 0 && life.net.borders.Count > 1)
             {
                 double ToGate(Person p, int g) => Geo.Dist(life.Door(p.home), life.net.borders[g].at);
