@@ -664,6 +664,7 @@ namespace Porchlight.App
                 return (st.seed, st.@params);
             })
             { OnSpace = DroveInto, Heading = TripNextTown, Log = m => Debug.Log("smoke drive: " + m) };
+            WireTrains();
             overlay?.SetCounty(plan, county.Terrain, WhereInCounty, TripWay, null);
             double t0 = platform.Now();
             while (platform.Now() < t0 + 4000) await Task.Yield();
@@ -2503,6 +2504,7 @@ namespace Porchlight.App
                     return (st.seed, st.@params);
                 })
                 { Net = net, Frame = netFrame, OnSpace = DroveInto, Heading = TripNextTown, Log = m => Debug.Log("county: " + m) };
+                WireTrains();
                 county.EnterRoom();
                 ShowWhere();
                 // Joining someone out at the junction: out to them now.
@@ -3329,6 +3331,16 @@ namespace Porchlight.App
                     var look = iso.ChangeLook(looks[i]);
                     if (look != null) net?.LookChanged(look);
                 }, "look");
+        }
+
+        /// <summary>A mission's say over the trains' doors (open or shut to you), or null: open once "train" is unlocked (All aboard).</summary>
+        bool? trainDoors;
+
+        /// <summary>The county's trains: their doors open to you by the unlock, or as a mission says.</summary>
+        void WireTrains()
+        {
+            if (county?.Trains == null) return;
+            county.Trains.DoorsFor = _ => trainDoors ?? Unlocks.Contains("train");
         }
 
         /// <summary>Dev mode's unlocks: blank each time, and gone with the page.</summary>

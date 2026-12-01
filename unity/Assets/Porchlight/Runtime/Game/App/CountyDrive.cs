@@ -181,6 +181,12 @@ namespace Porchlight.App
             this.view = view;
             this.map = map;
             this.parseKey = parseKey;
+            // The County Loop: laid out from the county's public towns (the same for everyone), its stations spaces of it.
+            if (map.rail == null)
+            {
+                try { CountyRail.AddSpaces(map, CountyRail.Build(map)); }
+                catch (Exception e) { Debug.LogWarning("county: no railway: " + e.Message); }
+            }
             active = start;
             var here = built[start.id] = new Built { space = start, model = view.world.model, world = view.world, ready = true };
             if (start.kind == SpaceKind.Town && start.townKey != null)
@@ -224,6 +230,11 @@ namespace Porchlight.App
             countryside = Countryside();
             Hills(countryside.transform);
             Place(countryside.transform, 0, 0);
+            if (map.rail != null)
+            {
+                try { Trains = new Trains(view, this, countryside.transform); }
+                catch (Exception e) { Debug.LogException(e); }
+            }
             view.Countryside = (x, y) => OpenCountry(active.ToWorld(new Vec2(x, y)));
             view.Rise = (x, y) =>
             {
@@ -242,6 +253,8 @@ namespace Porchlight.App
 
         /// <summary>The hills between the towns.</summary>
         public readonly CountyTerrain Terrain;
+        /// <summary>The County Loop's track and trains, and riding them (null if it couldn't be laid out).</summary>
+        public readonly Trains Trains;
 
         /// <summary>
         /// The way across a space ahead along its own streets, from `a` to `b` (world tiles: a trip's way
@@ -262,6 +275,7 @@ namespace Porchlight.App
         /// <summary>Back out of the county (to a town loaded afresh): every space but the one on screen goes.</summary>
         public void Dispose()
         {
+            Trains?.Dispose();
             foreach (var b in built.Values)
                 if (b.world != null && b.world != view.world) b.world.Dispose();
             built.Clear();
@@ -328,6 +342,7 @@ namespace Porchlight.App
             Retire();
             Freshen();
             if (!waiting && wanted != null) Switch(wanted);
+            Trains?.Update(Time.deltaTime);
             Rooms(active.ToWorld(view.PlayerPosition ?? local.Value));
         }
 
@@ -908,7 +923,8 @@ namespace Porchlight.App
             {
                 x0 = Math.Min(x0, s.x0); y0 = Math.Min(y0, s.y0);
                 x1 = Math.Max(x1, s.x0 + s.width); y1 = Math.Max(y1, s.y0 + s.height);
-                if (s.kind != SpaceKind.Highway) holes.Add(s);
+                // Its towns, junction and plots draw all their own ground; a highway or a station leaves its edges to it.
+                if (s.kind != SpaceKind.Highway && s.kind != SpaceKind.Station) holes.Add(s);
             }
             x0 -= MARGIN; y0 -= MARGIN; x1 += MARGIN; y1 += MARGIN;
             // Cut the county into a grid along every hole's edges; every cell no hole covers is ground.

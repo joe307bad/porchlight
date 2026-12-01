@@ -485,7 +485,7 @@ namespace Porchlight.App
             player = null;
             playerAvatar = null;
             world = new TownWorld(model, library, stepwise: true, inCounty: InCounty);
-            remotes = new RemotePlayers(world.root.transform, library);
+            remotes = new RemotePlayers(world.root.transform, library) { OnTrain = tag => RemoteOnTrain?.Invoke(tag) };
             yield return "layout";
             foreach (var part in world.Build()) yield return part;
             snap = true;
@@ -741,12 +741,12 @@ namespace Porchlight.App
             sky.Shift(-scene);
 
             world = next;
-            remotes = new RemotePlayers(world.root.transform, library);
+            remotes = new RemotePlayers(world.root.transform, library) { OnTrain = tag => RemoteOnTrain?.Invoke(tag) };
             Ways(ways);
             // On foot somewhere this space won't have you (a stretch of highway overlaps a town's edge, but
             // each space knows only its own trees, walls and water): out to the nearest spot it will, or
             // every step from there is refused and you can't move.
-            if (player != null && keep == null && riding == null && !player.IsAuto && open.Length > 0 && !Player.Standable(player.x, player.y, open, world.model, world.solids, walkPaved))
+            if (player != null && keep == null && riding == null && !OnTrain && !player.IsAuto && open.Length > 0 && !Player.Standable(player.x, player.y, open, world.model, world.solids, walkPaved))
             {
                 var to = StandableNear(new Vec2(player.x, player.y));
                 player.x = to.x;
@@ -843,6 +843,33 @@ namespace Porchlight.App
 
         /// <summary>Fences you can't walk through on foot (a mission's race course), or null.</summary>
         public Barrier Fences;
+        /// <summary>A station's platform fences (RailRide.PlatformFence, in the space's terms) while you're at one, or null.</summary>
+        public Barrier Platform;
+        /// <summary>
+        /// Aboard a train (Trains): it walks you, in its own terms, and says where that puts you. Given the way you push (this
+        /// space's terms, its length how hard) and the frame's time; true if it moved you (you're aboard), false to walk as ever.
+        /// </summary>
+        public Func<Vec2?, double, bool> OnFoot;
+        /// <summary>What a move says you're riding while you're aboard a train ("train:k:u:v"), else empty or null.</summary>
+        public Func<string> TrainTag;
+        /// <summary>Aboard a train: no car, no fast travel, and nowhere's put right under you as the spaces go by.</summary>
+        public bool OnTrain;
+        /// <summary>Someone else aboard a train (their ride tag): where this client's trains have them, in this space's terms, or null.</summary>
+        public Func<string, (Vec2 at, double heading, double floor)?> RemoteOnTrain;
+        /// <summary>What to say at a station or aboard a train (a mission's prompt comes first), or null.</summary>
+        public Func<string> TrainPrompt;
+
+        /// <summary>You, put where something else says (aboard a train): this space's terms, the way you face, how fast you're going, how high you stand.</summary>
+        public void PlaceYou(Vec2 at, double heading, double speed, double floor)
+        {
+            var p = player;
+            if (p == null) return;
+            p.x = at.x;
+            p.y = at.y;
+            p.heading = heading;
+            p.speed = speed;
+            p.floor = floor;
+        }
 
         /// <summary>
         /// A race course you're running, or null: while there is one, no car on the move (in traffic,
@@ -965,7 +992,8 @@ namespace Porchlight.App
         /// <summary>Straight to just beside this spot (someone you've joined). `quiet`: the server isn't asked (you're moving rooms, and the new one's told where you are).</summary>
         public void JumpBeside(Vec2 them, bool quiet = false)
         {
-            if (player == null || world == null) return;
+            // Aboard a train there's no getting off till the next stop.
+            if (player == null || world == null || OnTrain) return;
             const double GAP = 0.4;
             foreach (var (dx, dy) in new[] { (GAP, 0.0), (-GAP, 0.0), (0.0, GAP), (0.0, -GAP) })
             {
@@ -1031,6 +1059,8 @@ namespace Porchlight.App
             // Riding with a car that's out of sight (its driver's in the next room a moment before us), we
             // say we're on foot where we roll on to: the room would only turn the ride down.
             string rideKey = riding != null && !ride.Lost ? riding : "";
+            string train = TrainTag?.Invoke();
+            if (!string.IsNullOrEmpty(train)) rideKey = train;
             return new LocalState { x = p.x, y = p.lift, z = p.y, yaw = p.heading, speed = p.speed, car = car, ride = rideKey, at = simAt };
         }
 
@@ -1620,7 +1650,7 @@ namespace Porchlight.App
         /// <summary>A car of this model right beside you (or, with no room there, in the nearest parking lane), in place of any car you had. False if there's no room near.</summary>
         public bool SpawnCar(int model)
         {
-            if (player == null || world == null || riding != null) return false;
+            if (player == null || world == null || riding != null || OnTrain) return false;
             GetOut();
             if (driving != null) return false;
             var near = new Vec2(player.x, player.y);
@@ -2085,7 +2115,7 @@ namespace Porchlight.App
         public bool ToggleCar()
         {
             bool was = InCar;
-            if (RidingAloft) return false;
+            if (RidingAloft || OnTrain) return false;
             if (riding != null) LeaveRide();
             else if (driving != null) GetOut();
             else GetIn();
@@ -2335,7 +2365,7 @@ namespace Porchlight.App
         {
             streetsOnly = on;
             open = WalkMask();
-            if (player != null && world != null && !Player.Standable(player.x, player.y, open, world.model, world.solids, walkPaved))
+            if (player != null && world != null && !OnTrain && !Player.Standable(player.x, player.y, open, world.model, world.solids, walkPaved))
                 Teleport(new Vec2(player.x, player.y));
         }
 
@@ -2763,8 +2793,10 @@ namespace Porchlight.App
                 double frame = mode == CameraMode.Close && room == null ? chaseYawNow : inputYaw;
                 var d = Orbit.ScreenToWorld(inputV, frame);
                 double k = Controls.WalkShare(Numbers.Hypot(inputV.x, inputV.y));
-                if (p != null) p.barrier = Fences;
-                p?.Update(d != null ? new Vec2(d.Value.x * k, d.Value.y * k) : (Vec2?)null, dt, world.model, open, world.solids, walkPaved);
+                if (p != null) p.barrier = Fences ?? Platform;
+                var push = d != null ? new Vec2(d.Value.x * k, d.Value.y * k) : (Vec2?)null;
+                if (p != null && OnFoot != null && OnFoot(push, dt)) { }
+                else p?.Update(push, dt, world.model, open, world.solids, walkPaved);
             }
             UpdateDoors(dt);
             UpdateRoom();
@@ -3146,7 +3178,7 @@ namespace Porchlight.App
                 else if (noticing != null) overlay.SetPrompt($"Press {jump} to ask them along");
                 else overlay.SetPrompt(null);
             }
-            string over = PromptOverride?.Invoke();
+            string over = PromptOverride?.Invoke() ?? TrainPrompt?.Invoke();
             if (over != null) overlay.SetPrompt(over);
         }
 

@@ -12,6 +12,7 @@ using Porchlight.Core;
 using Porchlight.County;
 using Porchlight.Model;
 using Porchlight.Rail;
+using Porchlight.Explore;
 
 static class RailCheck
 {
@@ -119,13 +120,13 @@ static class RailCheck
             nextStation:;
         }
         // Stations as spaces: the town's room's, and you're in it on its platform.
-        var withStations = CountyMap.Build(towns, "acct");
-        CountyRail.AddSpaces(withStations, line);
+        var stationMap = CountyMap.Build(towns, "acct");
+        CountyRail.AddSpaces(stationMap, line);
         foreach (var st in line.stations)
         {
-            var sp = withStations.spaces[st.space];
-            if (withStations.RoomOf(sp) != st.townKey) Fail($"{sp.name}'s room isn't its town's");
-            var here = withStations.SpaceAt(st.at);
+            var sp = stationMap.spaces[st.space];
+            if (stationMap.RoomOf(sp) != st.townKey) Fail($"{sp.name}'s room isn't its town's");
+            var here = stationMap.SpaceAt(st.at);
             if (here != sp) Fail($"on {st.name}'s platform you're in {here?.name ?? "nowhere"}, not its station");
         }
 
@@ -184,6 +185,128 @@ static class RailCheck
                 if (through > 0 && ride > drive) slower++;
             }
         if (slower > 0) Fail($"{slower} trips across a town are slower by train than by car");
+
+        // Station ground: built as a space, walkable from the highway's verge over the crossing to the platform, not on the tracks.
+        {
+            foreach (var sp in stationMap.spaces.Where(x => x.kind == SpaceKind.Station))
+            {
+                var st = stationMap.rail.stations[sp.station];
+                var t1 = DateTime.UtcNow;
+                var m = RoadSpaces.Build(stationMap, sp);
+                double ms = (DateTime.UtcNow - t1).TotalMilliseconds;
+                bool Walk(int x, int y) => x >= 0 && y >= 0 && x < m.width && y < m.height && m.foreign[y * m.width + x] != TownModel.COUNTRYSIDE;
+                (int, int) Tile(Vec2 w) { var l = sp.ToLocal(w); return ((int)Math.Floor(l.x), (int)Math.Floor(l.y)); }
+                // From every tile the highway draws (its verge), as far as you can walk.
+                var reached = new bool[m.width * m.height];
+                var q = new Queue<(int, int)>();
+                for (int y = 0; y < m.height; y++)
+                    for (int x = 0; x < m.width; x++)
+                        if (m.foreign[y * m.width + x] == 1) { reached[y * m.width + x] = true; q.Enqueue((x, y)); }
+                int verge = q.Count;
+                while (q.Count > 0)
+                {
+                    var (x, y) = q.Dequeue();
+                    foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                    {
+                        int nx = x + dx, ny = y + dy;
+                        if (!Walk(nx, ny) || reached[ny * m.width + nx]) continue;
+                        reached[ny * m.width + nx] = true;
+                        q.Enqueue((nx, ny));
+                    }
+                }
+                bool Reached(Vec2 w) { var (x, y) = Tile(w); return x >= 0 && y >= 0 && x < m.width && y < m.height && reached[y * m.width + x]; }
+                if (verge == 0) Fail($"{st.name}'s station: no highway verge on its ground");
+                if (!Reached(RailRide.CrossingFoot(st))) Fail($"{st.name}'s station: can't walk from the highway to its crossing");
+                if (!Reached(RailRide.OnPlatform(st))) Fail($"{st.name}'s station: can't walk from the highway to its platform");
+                foreach (int side in new[] { -1, 1 })
+                {
+                    // Beside the platform its edge is fenced (the mask runs out a little way past it): further out, not walkable.
+                    var by = line.TrackAt(st.s + 6, side);
+                    var outward = Geo.Sub(by, line.PointAt(st.s + 6));
+                    var (tx, ty) = Tile(Geo.Add(by, Geo.Scale(outward, 0.9 / Math.Max(1e-9, Numbers.Hypot(outward.x, outward.y)))));
+                    if (Walk(tx, ty)) Fail($"{st.name}'s station: its track ({side}) is walkable beside the platform");
+                    (tx, ty) = Tile(line.TrackAt(st.s + RailLine.PLATFORM, side));
+                    if (Walk(tx, ty)) Fail($"{st.name}'s station: its track ({side}) is walkable past the platform");
+                }
+                // And over from the road in the highway's own grid: from its road to a tile 2 inside the station's ground.
+                foreach (var hs in stationMap.spaces.Where(x => x.kind == SpaceKind.Highway && x.highway == st.highway))
+                {
+                    if (hs.x0 > sp.x0 + sp.width || sp.x0 > hs.x0 + hs.width || hs.y0 > sp.y0 + sp.height || sp.y0 > hs.y0 + hs.height) continue;
+                    var hm = RoadSpaces.Build(stationMap, hs);
+                    bool HWalk(int x, int y) => x >= 0 && y >= 0 && x < hm.width && y < hm.height && hm.foreign[y * hm.width + x] != TownModel.COUNTRYSIDE;
+                    var seen = new bool[hm.width * hm.height];
+                    var hq = new Queue<(int, int)>();
+                    var road = hs.ToLocal(stationMap.highways[st.highway].points.OrderBy(pt => Geo.Dist(pt, st.gateAt)).Skip(12).First());
+                    int rx = (int)road.x, ry = (int)road.y;
+                    if (HWalk(rx, ry)) { seen[ry * hm.width + rx] = true; hq.Enqueue((rx, ry)); }
+                    bool into = false;
+                    while (hq.Count > 0 && !into)
+                    {
+                        var (x, y) = hq.Dequeue();
+                        var w = hs.ToWorld(new Vec2(x + 0.5, y + 0.5));
+                        if (w.x > sp.x0 + 2 && w.y > sp.y0 + 2 && w.x < sp.x0 + sp.width - 2 && w.y < sp.y0 + sp.height - 2) into = true;
+                        foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                        {
+                            int nx = x + dx, ny = y + dy;
+                            if (!HWalk(nx, ny) || seen[ny * hm.width + nx]) continue;
+                            seen[ny * hm.width + nx] = true;
+                            hq.Enqueue((nx, ny));
+                        }
+                    }
+                    if (!into) Fail($"{st.name}'s station: can't walk to it from {hs.name} ({hs.s0:0}-{hs.s1:0})");
+                }
+                Console.WriteLine($"  {st.name}'s station built in {ms:0} ms: {verge} tiles of verge; its crossing and platform walkable from them");
+            }
+        }
+
+        // A ride: on at Lanternport (station 1) through an open door, aboard to Ember Crossing, off there.
+        {
+            var ride = new RailRide(line, tt);
+            var (arrives, _) = tt.NextAt(0, 1, 0);
+            long now = arrives + (long)((Timetable.DOORS_OPEN + 2) * 1000);
+            var ts = tt.State(0, now);
+            if (ts.standing != 1 || !ts.doorsOpen) Fail($"Sunrise isn't standing at Lanternport with its doors open {(now - arrives) / 1000.0} s after it gets in");
+            var st1 = line.stations[1];
+            int Segments(Func<int, bool> allowed) => ride.PlatformFence(st1, new Vec2(0, 0), now, allowed).Count;
+            int shut = Segments(_ => false), opened = Segments(_ => true);
+            Console.WriteLine($"  Lanternport's platform fence: {shut} pieces with the doors shut to you, {opened} open");
+            if (opened != shut + Carriage.CARS * Carriage.DOORS.Length) Fail("an open train's doors don't each break its platform's edge");
+            double u = Carriage.CarStart(1) + Carriage.DOORS[0];
+            var (door, _) = Train.ToWorld(line, ts, u, Carriage.LEFT - 0.05);
+            if (!RailRide.OnPlatformAt(st1, door)) Fail("a standing train's door isn't on its platform's edge");
+            if (ride.TryBoard(door, now, _ => false)) Fail("boarded through a door that isn't open to you");
+            if (!ride.TryBoard(door, now, _ => true)) Fail("couldn't board through an open door");
+            var (_, f, _) = Train.CarPose(line, ts, 1);
+            var inward = new Vec2(-f.y, f.x);
+            for (int i = 0; i < 30; i++) { ride.Step(inward, 1 / 30.0, now, true); now += 33; }
+            if (!Carriage.Inside(ride.walker.x, ride.walker.y)) Fail($"not inside after walking in ({N(ride.walker.x)},{N(ride.walker.y)})");
+            // Off it goes (doors shut first), with you pushing at its side all the way.
+            while (tt.State(0, now).standing >= 0) { ride.Step(null, 0.5, now, true); now += 500; }
+            var (next, _) = tt.NextAt(0, 2, now);
+            bool offEarly = false;
+            for (; now < next; now += 500) offEarly |= ride.Step(new Vec2(f.y, -f.x), 0.5, now, true) != null;
+            if (offEarly) Fail("got off between stations");
+            now = next + (long)((Timetable.DOORS_OPEN + 1) * 1000);
+            ts = tt.State(0, now);
+            (_, f, _) = Train.CarPose(line, ts, Carriage.CarAt(ride.walker.x));
+            var outward = new Vec2(f.y, -f.x);
+            // Back to a door (along the train), then out.
+            double toDoor = Carriage.CarStart(1) + Carriage.DOORS[0] - ride.walker.x;
+            for (int i = 0; i < 60 && Math.Abs(toDoor) > 0.05; i++)
+            {
+                ride.Step(new Vec2(f.x * Math.Sign(toDoor) * 0.3, f.y * Math.Sign(toDoor) * 0.3), 1 / 30.0, now, false);
+                toDoor = Carriage.CarStart(1) + Carriage.DOORS[0] - ride.walker.x;
+                now += 33;
+            }
+            Vec2? off = null;
+            for (int i = 0; i < 60 && off == null; i++) { off = ride.Step(outward, 1 / 30.0, now, false); now += 33; }
+            if (off != null) Fail("got off through a door that isn't open to you");
+            for (int i = 0; i < 60 && off == null; i++) { off = ride.Step(outward, 1 / 30.0, now, true); now += 33; }
+            if (off == null) Fail($"couldn't get off at Ember Crossing ({N(ride.walker.x)},{N(ride.walker.y)})");
+            else if (!RailRide.OnPlatformAt(line.stations[2], off.Value)) Fail($"got off at {N(off.Value.x)},{N(off.Value.y)}: not Ember Crossing's platform");
+            else Console.WriteLine($"  rode Sunrise from Lanternport to Ember Crossing, off at {N(off.Value.x)},{N(off.Value.y)}");
+            if (RailRide.ParseTag("train:1:9.12:0.75") is not (1, var tagged) || Math.Abs(tagged.x - 9.12) > 1e-9) Fail("a ride tag doesn't read back");
+        }
 
         if (outFile != null)
         {

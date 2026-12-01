@@ -1,5 +1,6 @@
 // The hills between the towns. The county is flat where anything is (every
-// town, the junction, your plots, and either side of every highway), and rises
+// town, the junction, your plots, either side of every highway, and the
+// railway with its stations), and rises
 // into rolling hills away from them, so the roads wind along valleys. Nothing
 // drives, walks or lands on the hills: they're the countryside's to draw, and
 // a plane's to clear. Heights are kept on a grid (world tiles) and read back
@@ -8,6 +9,7 @@
 using System;
 using System.Collections.Generic;
 using Porchlight.Core;
+using Porchlight.Rail;
 
 namespace Porchlight.County
 {
@@ -86,21 +88,22 @@ namespace Porchlight.County
                     }
             }
             int r = (int)Math.Ceiling(reach / CELL) + 1;
-            foreach (var hw in map.highways)
+            void Near(Vec2 p)
             {
-                for (double s = 0; s <= hw.length; s += CELL / 2)
-                {
-                    var p = CountyMap.PointAt(hw, s);
-                    int ci = (int)Math.Round((p.x - gx) / CELL), cj = (int)Math.Round((p.y - gy) / CELL);
-                    for (int j = Math.Max(0, cj - r); j <= Math.Min(ny - 1, cj + r); j++)
-                        for (int i = Math.Max(0, ci - r); i <= Math.Min(nx - 1, ci + r); i++)
-                        {
-                            float d = (float)Numbers.Hypot(gx + i * CELL - p.x, gy + j * CELL - p.y);
-                            int k = j * nx + i;
-                            if (d < near[k]) near[k] = d;
-                        }
-                }
+                int ci = (int)Math.Round((p.x - gx) / CELL), cj = (int)Math.Round((p.y - gy) / CELL);
+                for (int j = Math.Max(0, cj - r); j <= Math.Min(ny - 1, cj + r); j++)
+                    for (int i = Math.Max(0, ci - r); i <= Math.Min(nx - 1, ci + r); i++)
+                    {
+                        float d = (float)Numbers.Hypot(gx + i * CELL - p.x, gy + j * CELL - p.y);
+                        int k = j * nx + i;
+                        if (d < near[k]) near[k] = d;
+                    }
             }
+            foreach (var hw in map.highways)
+                for (double s = 0; s <= hw.length; s += CELL / 2) Near(CountyMap.PointAt(hw, s));
+            // The railway too (its stations are spaces, so flat already): flat either side of it, as a highway is.
+            if (map.rail != null)
+                for (double s = 0; s < map.rail.length; s += CELL / 2) Near(map.rail.PointAt(s));
 
             // Rolling hills (two sizes of them), faded up from the flat.
             var noise = new SimplexNoise2D(new Rng("county:hills").Next);
