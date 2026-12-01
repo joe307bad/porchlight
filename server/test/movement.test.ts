@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ARRIVE_GRACE_SECONDS, MAX_SPEED, RateLimit, Strikes, creditAfter, judgeMove, newTrack, parseMove, seqNewer } from '../src/multiplayer/movement.ts';
+import { ARRIVE_GRACE_SECONDS, MAX_HEIGHT, MAX_SPEED, RateLimit, Strikes, creditAfter, judgeMove, newTrack, parseMove, seqNewer } from '../src/multiplayer/movement.ts';
 import type { MoveMessage } from '../src/multiplayer/protocol.ts';
 
 const bounds = { width: 128, height: 128 };
@@ -95,9 +95,10 @@ test('stale moves (old seq, old epoch) and out-of-town ones', () => {
   assert.equal(judgeMove(t, move({ seq: 5, epoch: 2 }), 50, bounds), 'stale');
   assert.equal(judgeMove(t, move({ seq: 6, epoch: 1 }), 50, bounds), 'stale');
   assert.equal(judgeMove(t, move({ seq: 6, epoch: 2, x: -1 }), 50, bounds), 'out-of-bounds');
-  assert.equal(judgeMove(t, move({ seq: 6, epoch: 2, y: 50 }), 50, bounds), 'out-of-bounds');
-  // A plane at its ceiling is in the town.
-  assert.equal(judgeMove(t, move({ seq: 6, epoch: 2, y: 20 }), 50, bounds), 'ok');
+  // A plane at its ceiling, over a 30-floor tower (about 29 tiles), is in the town; above the server's ceiling it isn't.
+  assert.equal(judgeMove(t, move({ seq: 6, epoch: 2, y: 42 }), 50, bounds), 'ok');
+  assert.equal(judgeMove(t, move({ seq: 6, epoch: 2, y: 30 }), 50, bounds), 'ok');
+  assert.equal(judgeMove(t, move({ seq: 6, epoch: 2, y: MAX_HEIGHT + 1 }), 50, bounds), 'out-of-bounds');
 });
 
 test('rate limit drops, then kicks when it keeps up', () => {

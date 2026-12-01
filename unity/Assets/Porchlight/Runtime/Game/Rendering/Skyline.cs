@@ -134,18 +134,34 @@ namespace Porchlight.Rendering
 
         /// <summary>
         /// A block of flats' balconies, so it reads as homes and not offices: one to each bay of its front on every
-        /// floor above the ground, a slab and its rail in one, out over the street.
+        /// floor above the ground, a slab and its rail in one, out over the street. Set against the model's own face
+        /// (OnModel: a stretched model needn't fill its lot's box), the face that looks onto the street, and only on
+        /// the brick blocks: a tower model's setbacks and glass would leave them floating, and it reads as a tower.
         /// </summary>
         void AddBalconies(Placed p, MeshBuilder mb)
         {
             int floors = p.house.floors;
-            if (floors < 3 || p.len < BALCONY_BAY) return;
+            if (floors < 3 || Array.IndexOf(Catalog.TOWERS, p.model.name) >= 0) return;
+            // The model's face nearest the street (v 0 or 1 of its box), and its width along the street.
+            var (f0, _) = OnModel(p, 0.5, 0, 0);
+            var (f1, _) = OnModel(p, 0.5, 1, 0);
+            var mid = OnModel(p, 0.5, 0.5, 0).at;
+            var fwd = p.Out;
+            double d0 = (f0.x - mid.x) * fwd.x + (f0.y - mid.y) * fwd.y, d1 = (f1.x - mid.x) * fwd.x + (f1.y - mid.y) * fwd.y;
+            double v = d1 > d0 ? 1 : 0;
+            double face = Math.Max(d0, d1);
+            if (face <= 0.05) return;
+            var (l, _) = OnModel(p, 0, v, 0);
+            var (r, _) = OnModel(p, 1, v, 0);
+            double span = Math.Sqrt((r.x - l.x) * (r.x - l.x) + (r.y - l.y) * (r.y - l.y)) - 0.3;
+            if (span < BALCONY_BAY) return;
             double bottom = HeightOf(p.shell.transform, 0f), top = HeightOf(p.shell.transform, (float)p.model.size.y);
             double storey = (top - bottom) / (floors + 0.4);
-            double front = p.depth / 2 - Porchlight.Gen.BuildingsStage.DRAWN_INSET;
-            double span = p.len - 0.3;
             int bays = Math.Max(1, (int)Math.Floor(span / BALCONY_BAY));
             double step = span / bays;
+            // Along the face from its middle (the face's own direction, so a turned model's still right).
+            var along = new Vec2((r.x - l.x) / (span + 0.3), (r.y - l.y) / (span + 0.3));
+            var at = new Vec2(mid.x + fwd.x * face, mid.y + fwd.y * face);
             int colour = BALCONY_COLOURS[(int)(Layout.Hash(p.house.buildingId, 91) * BALCONY_COLOURS.Length)];
             for (int f = 1; f < floors; f++)
             {
@@ -154,8 +170,9 @@ namespace Porchlight.Rendering
                 for (int b = 0; b < bays; b++)
                 {
                     double lat = -span / 2 + (b + 0.5) * step;
-                    var a = p.Point(lat - BALCONY_WIDE / 2, front);
-                    var c = p.Point(lat + BALCONY_WIDE / 2, front + BALCONY_DEEP);
+                    double cx = at.x + along.x * lat, cy = at.y + along.y * lat;
+                    var a = new Vec2(cx - along.x * BALCONY_WIDE / 2, cy - along.y * BALCONY_WIDE / 2);
+                    var c = new Vec2(cx + along.x * BALCONY_WIDE / 2 + fwd.x * BALCONY_DEEP, cy + along.y * BALCONY_WIDE / 2 + fwd.y * BALCONY_DEEP);
                     mb.Box(Math.Min(a.x, c.x), Math.Min(a.y, c.y), Math.Max(a.x, c.x), Math.Max(a.y, c.y), h, h + BALCONY_HIGH, colour);
                 }
             }

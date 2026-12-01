@@ -30,8 +30,11 @@ const MAX_GAP = 3;
  * this much driving (seconds, at the top speed) is let off the first move after.
  */
 export const ARRIVE_GRACE_SECONDS = 4;
-/** How high off the ground anything gets (tiles): a jump is about 0.2, a plane climbs to 20. */
-const MAX_HEIGHT = 24;
+/**
+ * How high off the ground anything gets (tiles): a jump is about 0.2, a plane climbs to 42 (Driving.CRUISE_HEIGHT),
+ * over the tallest towers (40 floors, about 38 tiles: docs/downtowns.md), and rides up over a roof it flies into.
+ */
+export const MAX_HEIGHT = 48;
 
 export interface Bounds {
   /** The town's rectangle (from x0, z0: 0 but for the north room, measured from the county's corner). */

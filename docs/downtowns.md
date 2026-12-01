@@ -141,9 +141,16 @@ departed from the draft it says so.
 - **The look** (Unity, `Rendering/`): an apartment of nine floors or more is
   drawn from the tower models, a lower one from the taller brick blocks
   (`Catalog.KindModels`), with its own floor colour and no shop sign.
-  `Skyline.AddBalconies` puts a balcony on each bay of the front, on every
-  floor above the ground: one box each, in one mesh for the town, so homes
-  read apart from offices without much to draw. Mixed-use towers and lobby
+  `Skyline.AddBalconies` puts a balcony on each bay of a brick block's
+  front, on every floor above the ground: one box each, in one mesh for the
+  town, set against the model's own street face (a stretched model needn't
+  fill its lot), so homes read apart from offices without much to draw. Tower
+  models get none: their setbacks left them floating.
+- **Planes** cruise at 42 tiles (`Driving.CRUISE_HEIGHT`, was 20), over the
+  tallest tower `towerFloors` allows (40 floors, about 38 tiles), and the
+  server allows 48 (`movement.ts` `MAX_HEIGHT`, was 24). A plane rides up
+  over a roof it meets, so over a 30-floor tower it passed 24 and the server
+  kicked it for being out of bounds. Mixed-use towers and lobby
   doors are left for later.
 
 ### Phase 3: zoning counts the flats
