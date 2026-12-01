@@ -6,6 +6,30 @@ This is research, not a commitment. Numbers from the code give the file and line
 
 ---
 
+## 0. What's built
+
+The plan below is the research this started from. What's in the game now, and where it went another way:
+
+**The line** (`Shared/County/CountyRail.cs`, `Shared/Rail/RailLine.cs`). Laid out from the public towns and the highways between them, nothing else, and cached by their keys (about 0.3 s). On a 2-tile grid it marks the ground inside the ring of public towns that's at least 9 tiles off every town and 24 off every ring highway, traces round its edge, and draws that tight like a band (a few hundred rounds of smoothing that may not go back into the kept-out ground, round each town's corners at 24 tiles at least). A station straight is spliced in beside one ring-highway gate of each town (both sides of each gate tried, spread out as far apart as they'll go), and its ends are blended into the band with a Hermite curve, so the platform's dead straight and the tightest bend is about 7 tiles. It comes out at 2,230 tiles (8.9 km) with two bridges over Porchlight – South, and passes 8 to 20 tiles off each town. Porchlight's station is first, so both trains start their laps there. `Checks rail` holds it to all of this: clearances, bends, gaps, level and straight platforms, station ground that's its own town's room, the same line with any private towns, the timetable, and the train beating the car across a town. It writes `server/towns/rail.json` for the server and Manage.
+
+**The trains** (`Shared/Rail/Timetable.cs`). Two, *Sunrise* clockwise and *Evening Star* anticlockwise, each a pure function of the clock: a speed profile along the line (cruise 24 tiles/s, held under 7 tiles/s² of lateral acceleration on bends, 1.4 up and 1.6 down), 22 s at each station with the doors open from 1.5 s to 18.5 s. A lap is about 286 s, so a train each way every 4.8 minutes. Lanternport to Juniper Falls is 115.6 s on the Evening Star, against 124.7 s driving at top speed (through Porchlight). Trips to the next town round are slower than the car: the line's for going across the county.
+
+**Stations** (`RoadSpaces.Station`, `Shared/Rail/RailRide.cs`). Each is a space of the county (`SpaceKind.Station`, its town's room). From the highway's verge (the highway's ground is open grass over to it where the road winds away) you walk onto a forecourt, over a boarded crossing across the near track at the platform's town end, and onto the island platform between the tracks. The tracks and the far side are the countryside's, and the platform's edges are fenced (a `Barrier`) with a gap only at a standing train's open doors. `CountyTerrain` keeps the land flat along the line, and stations leave the countryside's ground under them.
+
+**Riding** (`RailRide`, `Game/App/Trains.cs`). Walk through an open door and you're aboard. From then on you walk in the train's own frame (`Carriage`: three cars, walls, benches, gangways, a door each side twice a car), and each frame the train's place on the line says where that puts you, at the carriage floor's height (up over the bridges too). Out through an open door at a station, once the station's space is built and the view has moved into it, and you're on the platform. Aboard, there's no car, no jumping beside a friend and no fast travel. Your own train's roof is off, so you can see yourself. The prompt says the next stop and when, or which trains are due at the platform and where they're going.
+
+**Multiplayer.** Not a rail room (the plan's §4.7). Riders stay in the territory rooms as they go (the line's countryside belongs to the nearest town's room, as for a car), and send their world position with `ride: "train:<k>:<u>:<v>"`. The room (`server/src/rail.ts`) lets such a move past the speed check if it's within 8 tiles of the line. Others' clients put a rider aboard their own copy of the train by that tag, not where the network's late position would put them. Nothing about the trains is sent: every client works them out from its own clock.
+
+**All aboard** (`server/missions/all-aboard.ink`). Shorter than the plan: it shows you the way to your town's station (`guide_station`), opens the doors to you (`train_doors`), waits for `@boarded` and `@alighted`, and unlocks `train`. Until then the doors don't open for you at any station (they open for everyone else on screen). `# travels: yes` keeps the county going round you while it's played. The conductor, the lost ticket and the carriage search aren't built.
+
+**Commuters** (`People.cs`, `Shared/Rail/RailCommute.cs`). Not the plan's two-town commute table. Of a public town's people working out of town, two in five go by train: on foot out through the gate its station's by (never by car or bus), gone through the working day, home on foot in the evening. In Porchlight that's 133 of 332. It's their own draw, so everyone else's day is as it was. Every runner of a town's life has to agree on who they are before any county's laid out, so the gate each public town's station is by is kept by the town's seed in `RailCommute`, and `Checks rail` fails if it stops matching the line. A person's focus in Manage says they go by train.
+
+**Manage.** The county map draws the line, each station's ground and platform, and both trains moving by the timetable (the county feed carries `rail.json`).
+
+**Not built yet:** directions by train (§4.10); commuters arriving in the town they work in, and townsfolk seated aboard; coming back aboard (or on the next platform) after a disconnect; the Trains section in Manage and train entries in a person's day; level-crossing-free piers as `Solids` in the highway's space (the bridges are drawn, the piers aren't solid).
+
+---
+
 ## 1. The short version
 
 - **One line, a loop, two trains.** The *County Loop* runs round the inside of the public half wheel, through Porchlight, Lanternport, Ember Crossing and Juniper Falls, keeping just outside each town's edge. It is double track. One train runs clockwise and one anticlockwise, so no trip is more than half the loop, and each station gets a train each way about every 4 minutes **(estimate)**.
