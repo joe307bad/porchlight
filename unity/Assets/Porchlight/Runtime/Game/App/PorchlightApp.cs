@@ -3356,8 +3356,21 @@ namespace Porchlight.App
         {
             var trains = county?.Trains;
             if (trains == null) return null;
-            var st = trains.line.stations.Find(x => x.townKey == TownKey);
-            if (st == null) return null;
+            var stations = trains.line.stations;
+            // By the town's place in the county, not its key: a town's key changes with its revision (&rev=), the line's
+            // stations keep the one it was laid out from. The town you're in, or (out of town) the space you're in's.
+            var active = county.Active;
+            var town = county.map.spaces.Find(sp => sp.kind == SpaceKind.Town && sp.townKey == TownKey);
+            Place? place = town?.place ?? (active != null && (active.kind == SpaceKind.Town || active.kind == SpaceKind.Station) ? active.place : (Place?)null);
+            var st = place != null ? stations.Find(x => x.town == place.Value) : null;
+            // A town off the line (a private one): the nearest station to you, so the way's always somewhere.
+            if (st == null)
+            {
+                var you = iso?.PlayerPosition;
+                if (active == null || you == null || stations.Count == 0) return null;
+                var w = active.ToWorld(you.Value);
+                st = stations.OrderBy(x => Geo.Dist(x.at, w)).First();
+            }
             var foot = Porchlight.Rail.RailRide.CrossingFoot(st);
             return (() => county?.Active is { } here ? here.ToLocal(foot) : (Vec2?)null, st.name + " station");
         }

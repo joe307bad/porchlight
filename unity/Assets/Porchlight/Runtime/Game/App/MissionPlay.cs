@@ -303,11 +303,20 @@ namespace Porchlight.App
 
         public void TrainDoors(bool open) => OnTrainDoors?.Invoke(open);
 
+        /// <summary>guide_station's label, while the way there waits for the railway (the county not built yet): tried again each frame.</summary>
+        string stationPending;
+
         public string GuideStation(string label)
         {
-            var st = Station?.Invoke() ?? throw new Exception("guide_station: this town has no station");
-            view.Guide(st.at, string.IsNullOrEmpty(label) ? st.name : label);
-            return st.name;
+            var st = Station?.Invoke();
+            if (st == null)
+            {
+                stationPending = label ?? "";
+                return "the station";
+            }
+            stationPending = null;
+            view.Guide(st.Value.at, string.IsNullOrEmpty(label) ? st.Value.name : label);
+            return st.Value.name;
         }
 
         public string TrainName()
@@ -1287,6 +1296,7 @@ namespace Porchlight.App
 
         public void Guide(string role, string to, string label)
         {
+            stationPending = null;
             if (string.IsNullOrEmpty(role))
             {
                 view.Guide(null, null);
@@ -2340,6 +2350,7 @@ namespace Porchlight.App
         public void Update(double dt)
         {
             dt = Math.Min(dt, 0.1);
+            if (stationPending != null) GuideStation(stationPending);
             // The conversation, from the pad (ExploreView leaves it the pad while it's on).
             var pad = input.Pad;
             if (script.Line != null && pad.Pressed(Button.A)) script.Advance();
