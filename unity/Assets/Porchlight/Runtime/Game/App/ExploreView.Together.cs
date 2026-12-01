@@ -52,6 +52,12 @@ namespace Porchlight.App
         double offlineUntil;
         /// <summary>What you're doing now, as shown, and for how long (s).</summary>
         Act act = Act.None;
+        /// <summary>Stepping back after a hug or high five: which way (away from them), how far yet (tiles), and the townsperson stepping back too (-1: none).</summary>
+        Vec2 backAway;
+        double backLeft;
+        int backRecord = -1;
+        /// <summary>How far each steps back after a hug or high five (tiles), and how quickly (share of what's left a second).</summary>
+        const double STEP_BACK = 0.1, BACK_RATE = 6;
         string actString = "";
         double actFor;
         /// <summary>How far sat down you are (0 stood, 1 sat), and how high the bench was.</summary>
@@ -158,10 +164,13 @@ namespace Porchlight.App
             string s = now.ToString();
             if (s != actString)
             {
+                var was = act;
                 actString = s;
                 act = now;
                 actFor = 0;
                 if (act.kind == ActKind.Sit || act.IsGesture) asking = null;
+                backLeft = 0;
+                if (was.IsGesture && act.kind == ActKind.None) StepBackFrom(was);
             }
             else actFor += dt;
             inbox.RemoveAll(a => time - a.at > Protocol.ASK_MS / 1000 || !Near(a.key, Together.REACH * 3));
@@ -221,7 +230,47 @@ namespace Porchlight.App
                 Still(p);
                 return true;
             }
-            return false;
+            return HoldStepBack(p, push, dt);
+        }
+
+        /// <summary>A hug or high five just over: you (and a townsperson you had it with) step back a little from each other.</summary>
+        void StepBackFrom(Act was)
+        {
+            var p = player;
+            var with = PartnerOf(was);
+            if (p == null || with == null) return;
+            double dx = p.x - with.Value.x, dy = p.y - with.Value.y, d = Numbers.Hypot(dx, dy);
+            backAway = d > 1e-6 ? new Vec2(dx / d, dy / d) : new Vec2(-Math.Sin(p.heading), -Math.Cos(p.heading));
+            backLeft = STEP_BACK;
+            backRecord = was.record;
+        }
+
+        /// <summary>Stepping back after a hug or high five (eased off, still facing them). False once done, or walked off.</summary>
+        bool HoldStepBack(Player p, Vec2 push, double dt)
+        {
+            if (backLeft <= 0) return false;
+            if (push.x != 0 || push.y != 0)
+            {
+                backLeft = 0;
+                return false;
+            }
+            double step = Math.Min(backLeft, Math.Max(STEP_BACK * 0.15, backLeft) * BACK_RATE * dt);
+            backLeft -= step;
+            double nx = p.x + backAway.x * step, ny = p.y + backAway.y * step;
+            if (Player.Standable(nx, ny, open, world.model, world.solids, walkPaved))
+            {
+                p.x = nx;
+                p.y = ny;
+            }
+            else backLeft = 0;
+            if (backRecord >= 0 && backRecord < people.Count && !people[backRecord].hidden)
+            {
+                var q = people[backRecord];
+                q.x -= backAway.x * step;
+                q.y -= backAway.y * step;
+            }
+            Still(p);
+            return true;
         }
 
         static void Still(Player p)

@@ -36,6 +36,9 @@ namespace Porchlight.Rendering
         /// <summary>Just met hands (a high five): set for one frame, for whoever wants to show it.</summary>
         public bool clapped;
 
+        /// <summary>While posed: the layers each part had before it went on the companion layer (null: not moved).</summary>
+        System.Collections.Generic.List<(GameObject go, int layer)> layered;
+
         Transform root, hips, head, torso, armL, foreL, handL, armR, foreR, handR, shoulderL, shoulderR;
         float weight, since;
 
@@ -75,8 +78,10 @@ namespace Porchlight.Rendering
             if (weight <= 0)
             {
                 since = 0;
+                Layer(false);
                 return;
             }
+            Layer(true);
             float before = since;
             since += dt;
             float w = weight * weight * (3 - 2 * weight);
@@ -163,6 +168,32 @@ namespace Porchlight.Rendering
             var cocked = (up * 0.9f - forward * 0.35f).normalized;
             Aim(fore, hand, Vector3.Slerp(cocked, reach, swing), k);
         }
+
+        /// <summary>
+        /// Posed with someone, on the companion layer (Avatar.COMPANION_LAYER): pressed up against you, they'd otherwise
+        /// hide you, and your x-ray would paint them orange. You keep yours (the player's layer: seen through walls).
+        /// </summary>
+        void Layer(bool on)
+        {
+            if (on == (layered != null)) return;
+            if (on)
+            {
+                int companion = LayerMask.NameToLayer(Avatar.COMPANION_LAYER), player = LayerMask.NameToLayer(Avatar.PLAYER_LAYER);
+                if (companion < 0 || root.gameObject.layer == player || root.gameObject.layer == companion) return;
+                layered = new System.Collections.Generic.List<(GameObject, int)>();
+                foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                {
+                    layered.Add((t.gameObject, t.gameObject.layer));
+                    t.gameObject.layer = companion;
+                }
+                return;
+            }
+            foreach (var (go, layer) in layered)
+                if (go != null) go.layer = layer;
+            layered = null;
+        }
+
+        void OnDisable() => Layer(false);
 
         static float Smooth(float a, float b, float x)
         {
