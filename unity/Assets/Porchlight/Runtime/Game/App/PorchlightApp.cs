@@ -2083,7 +2083,8 @@ namespace Porchlight.App
                 iso.Update();
                 if (county != null)
                 {
-                    county.Paused = mission != null || missionStarting != null;
+                    // A mission holds you in the space you're in, unless it takes you out of town (on the train).
+                    county.Paused = mission != null && !mission.script.Travels || missionStarting != null;
                     county.Update();
                     overlay?.SetLoading(county.Waiting);
                 }
@@ -3341,6 +3342,24 @@ namespace Porchlight.App
         {
             if (county?.Trains == null) return;
             county.Trains.DoorsFor = _ => trainDoors ?? Unlocks.Contains("train");
+            county.Trains.Alighted = (k, st) =>
+            {
+                if (mission != null) mission.alightings++;
+            };
+        }
+
+        /// <summary>The train you're aboard (-1: none).</summary>
+        int TrainAboard() => county?.Trains != null && county.Trains.Aboard ? county.Trains.ride.train : -1;
+
+        /// <summary>This town's station, for a mission's guide_station: the foot of its crossing, in the terms of the space you're in as you go.</summary>
+        (Func<Vec2?> at, string name)? StationHere()
+        {
+            var trains = county?.Trains;
+            if (trains == null) return null;
+            var st = trains.line.stations.Find(x => x.townKey == TownKey);
+            if (st == null) return null;
+            var foot = Porchlight.Rail.RailRide.CrossingFoot(st);
+            return (() => county?.Active is { } here ? here.ToLocal(foot) : (Vec2?)null, st.name + " station");
         }
 
         /// <summary>Dev mode's unlocks: blank each time, and gone with the page.</summary>
@@ -3563,7 +3582,11 @@ namespace Porchlight.App
                     string town = TownKey;
                     try
                     {
-                        mission = new MissionPlay(id, info.title, story, iso, ModelLibrary.Instance, input, times) { OnUnlock = Unlock, OnRecord = seconds => KeepTime(town, id, seconds) };
+                        mission = new MissionPlay(id, info.title, story, iso, ModelLibrary.Instance, input, times)
+                        {
+                            OnUnlock = Unlock, OnRecord = seconds => KeepTime(town, id, seconds),
+                            OnTrainDoors = open => trainDoors = open, Station = StationHere, TrainAboard = TrainAboard,
+                        };
                     }
                     catch (Exception e)
                     {

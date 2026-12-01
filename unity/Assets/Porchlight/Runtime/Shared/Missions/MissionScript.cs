@@ -104,7 +104,7 @@ namespace Porchlight.Missions
         /// in, from every side; called off, they go back to wait.
         /// </summary>
         void Standby(string role, int count, string car, string look);
-        /// <summary>Something the player keeps for finishing (Catalog.UNLOCKS: "animals", "firefighter", "sprint", "feast", "christmas").</summary>
+        /// <summary>Something the player keeps for finishing (Catalog.UNLOCKS: "animals", "firefighter", "sprint", "feast", "christmas", "train").</summary>
         void Unlock(string what);
         /// <summary>Your own car becomes a `car` (a model), and you're at its wheel; "" gives you back the one you had.</summary>
         void YourCar(string car);
@@ -161,7 +161,13 @@ namespace Porchlight.Missions
         /// to it and press Enter or A, and `gift` (a model) goes under it.
         /// </summary>
         void Tree(string role, string gift);
-        /// <summary>Is this wait met yet? talk, parked, idle, inside, outside, caught, doused, out, finished, ring, landed, chimney or gift for a role; countdown or aboard.</summary>
+        /// <summary>The County Loop's doors open for you (true), shut to you (false), as the mission says, till it's over.</summary>
+        void TrainDoors(bool open);
+        /// <summary>Shows you the way out of town to its station (called `label`): returns the station's name.</summary>
+        string GuideStation(string label);
+        /// <summary>The train you're aboard ("": none).</summary>
+        string TrainName();
+        /// <summary>Is this wait met yet? talk, parked, idle, inside, outside, caught, doused, out, finished, ring, landed, chimney or gift for a role; countdown, aboard, boarded or alighted.</summary>
         bool Met(string wait, string role);
         /// <summary>Who plays the role, for their lines (null: no such role).</summary>
         string NameOf(string role);
@@ -187,10 +193,10 @@ namespace Porchlight.Missions
     {
         /// <summary>
         /// The waits the town knows (@talk, @parked, @idle, @inside, @outside, @caught, @doused, @out, @finished,
-        /// @ring, @landed, @chimney and @gift a role, @countdown, @aboard, @wait seconds).
+        /// @ring, @landed, @chimney and @gift a role, @countdown, @aboard, @boarded, @alighted, @wait seconds).
         /// </summary>
         public static readonly string[] WAITS = { "talk", "parked", "idle", "inside", "outside", "caught", "doused", "out", "finished",
-            "ring", "landed", "chimney", "gift", "countdown", "aboard", "wait" };
+            "ring", "landed", "chimney", "gift", "countdown", "aboard", "boarded", "alighted", "wait" };
 
         readonly Story story;
         readonly IMissionWorld world;
@@ -208,6 +214,9 @@ namespace Porchlight.Missions
         public IReadOnlyList<string> Choices => line != null ? Array.Empty<string>() : (IReadOnlyList<string>)choices;
 
         /// <summary>What the story is waiting for, once the lines are read.</summary>
+        /// <summary>It takes you out of town (`# travels: yes`): the county goes on round you while it's played.</summary>
+        public bool Travels { get; private set; }
+
         public IReadOnlyList<MissionWait> Waits => line != null ? Array.Empty<MissionWait>() : (IReadOnlyList<MissionWait>)waits;
 
         /// <summary>The story has run to its end (or stopped on an error).</summary>
@@ -220,6 +229,9 @@ namespace Porchlight.Missions
         {
             this.world = world;
             story = new Story(json);
+            // `# travels: yes`: it takes you out of town (on the train), so the county isn't held still while it's played.
+            foreach (var tag in story.globalTags ?? new List<string>())
+                if (tag.Replace(" ", "").ToLowerInvariant() == "travels:yes") Travels = true;
             // A story's stand-in functions are for Inky: here, an EXTERNAL the town
             // doesn't know stops the mission (on its first line) rather than
             // quietly doing nothing.
@@ -273,6 +285,9 @@ namespace Porchlight.Missions
             Bind("land", a => { world.Land(Str(a, 0), Str(a, 1)); return null; });
             Bind("chimney", a => { world.Chimney(Str(a, 0), Str(a, 1)); return null; });
             Bind("tree", a => { world.Tree(Str(a, 0), Str(a, 1)); return null; });
+            Bind("train_doors", a => { world.TrainDoors(Num(a, 0) != 0); return null; });
+            Bind("guide_station", a => world.GuideStation(Str(a, 0)) ?? "");
+            Bind("train_name", a => world.TrainName() ?? "");
             Pump();
         }
 

@@ -27,9 +27,9 @@ const BLOCKS = [
   'dot', 'look', 'put_you', 'chase', 'countdown', 'standby', 'unlock', 'your_car', 'fire', 'turret',
   'course', 'stopwatch', 'stopwatch_time', 'record', 'town_record', 'town_record_holder',
   'bin', 'get_out', 'take_bin', 'dump', 'return_bin', 'get_in', 'load_back', 'take_from_back',
-  'your_plane', 'ring', 'land', 'chimney', 'tree',
+  'your_plane', 'ring', 'land', 'chimney', 'tree', 'guide_station', 'train_doors', 'train_name',
 ];
-const WAITS = ['talk', 'parked', 'idle', 'inside', 'outside', 'caught', 'doused', 'out', 'countdown', 'finished', 'ring', 'landed', 'chimney', 'gift', 'aboard', 'wait'];
+const WAITS = ['talk', 'parked', 'idle', 'inside', 'outside', 'caught', 'doused', 'out', 'countdown', 'finished', 'ring', 'landed', 'chimney', 'gift', 'aboard', 'boarded', 'alighted', 'wait'];
 const SETTINGS = [
   'talk_reach', 'talk_reach_car', 'park_reach', 'park_speed', 'park_angle', 'car_reach', 'walk_speed',
   'your_pace', 'chase_speed', 'chase_speed_car', 'pull_up', 'officer_speed', 'officer_reach', 'ring', 'catch_reach', 'catch_time',
@@ -62,7 +62,7 @@ function standInTown(story: InstanceType<typeof Story>) {
   const landed = new Map<string, 'roof' | 'kerb'>();
   const trees = new Map<string, boolean>();
   const sky = { plane: '', where: 'ground' as 'seat' | 'ground' | 'chimney', downAt: '', landing: '', landingAt: '' as '' | 'roof' | 'kerb', climbing: '', climbWay: '', rings, landed, trees, ringsFlown: 0, gifts: 0 };
-  const town = { cargo: 0, load: 0, delivered: 0, bins, aboard, emptied: 0, out: 0, names: new Map<string, string>(), log: [] as string[], present, marked, placed, chases, standing, burning, courses, unlocked: [] as string[], look: '', clock: false, turret: '', car: '', stopwatch: '', stopwatchRole: '', mine: 0, best: 0, holder: '', kept: [] as number[], sky };
+  const town = { cargo: 0, load: 0, delivered: 0, bins, aboard, emptied: 0, out: 0, names: new Map<string, string>(), log: [] as string[], present, marked, placed, chases, standing, burning, courses, unlocked: [] as string[], look: '', clock: false, turret: '', car: '', stopwatch: '', stopwatchRole: '', mine: 0, best: 0, holder: '', kept: [] as number[], sky, rail: { guided: '', doors: false, aboard: false, rides: 0 } };
   const oneOf = (what: string, value: string, known: string[]) => {
     if (!known.includes(value)) throw new Error(`no such ${what} '${value}' (${known.join(', ')})`);
   };
@@ -302,7 +302,7 @@ function standInTown(story: InstanceType<typeof Story>) {
     standing.add(role);
   });
   bind('unlock', (what: string) => {
-    oneOf('unlock', what, ['animals', 'firefighter', 'sprint', 'feast', 'christmas']);
+    oneOf('unlock', what, ['animals', 'firefighter', 'sprint', 'feast', 'christmas', 'train']);
     town.unlocked.push(what);
   });
   bind('your_car', (car: string) => {
@@ -327,6 +327,15 @@ function standInTown(story: InstanceType<typeof Story>) {
     }
     town.turret = role;
   });
+  // The County Loop: the way to this town's station, its doors as the story says, the train you're on.
+  bind('guide_station', (label: string) => {
+    town.rail.guided = label || 'Porchlight station';
+    return 'Porchlight station';
+  });
+  bind('train_doors', (open: boolean | number) => {
+    town.rail.doors = !!open;
+  });
+  bind('train_name', () => (town.rail.aboard ? 'Sunrise' : ''));
   bind('countdown', (seconds: number, _label: string, when: string, role: string) => {
     town.clock = seconds > 0;
     if (seconds <= 0) return;
@@ -681,6 +690,47 @@ test('the marathon runs the course once, keeps the time, and says how it went', 
   // Slower than both.
   lines = await runMarathon(700, 650, 'Ada');
   assert.ok(lines.includes('Your best here is still 11:40.00.'), lines.join('\n'));
+});
+
+test('all aboard shows you the way to the station, opens the doors to you, and unlocks the train once you ride to the next stop', async () => {
+  const mission = await new MissionStore(DEFAULT_MISSIONS_DIR).get('all-aboard');
+  assert.ok(mission?.story);
+  assert.equal(mission.unlocks, 'train');
+  const story = new Story(mission.story);
+  story.allowExternalFunctionFallbacks = false;
+  assert.ok((story.globalTags ?? []).some((t: string) => t.replace(/\s/g, '') === 'travels:yes'), 'it takes you out of town (# travels: yes)');
+  const town = standInTown(story);
+  const waits: string[] = [];
+  const lines: string[] = [];
+  for (let guard = 0; guard < 100 && (story.canContinue || story.currentChoices.length > 0); guard++) {
+    while (story.canContinue) lines.push(story.Continue()!.trim());
+    if (story.currentChoices.length === 0) break;
+    const pick = story.currentChoices[0] as { text: string; index: number };
+    const wait = pick.text.slice(1).split(' ')[0];
+    switch (wait) {
+      case 'boarded':
+        assert.ok(town.rail.guided, '@boarded before the way to the station was shown');
+        assert.ok(town.rail.doors, "@boarded with the doors shut to you");
+        assert.ok(!town.rail.aboard, '@boarded while aboard already');
+        town.rail.aboard = true;
+        break;
+      case 'alighted':
+        assert.ok(town.rail.aboard, '@alighted while not aboard');
+        assert.ok(town.rail.doors, '@alighted with the doors shut to you');
+        town.rail.aboard = false;
+        town.rail.rides++;
+        break;
+      default:
+        assert.fail(`@${wait} isn't one this mission waits on`);
+    }
+    waits.push(`@${wait}`);
+    story.ChooseChoiceIndex(pick.index);
+  }
+  assert.equal(story.canContinue, false);
+  assert.deepEqual(waits, ['@boarded', '@alighted']);
+  assert.equal(town.rail.rides, 1);
+  assert.deepEqual(town.unlocked, ['train']);
+  assert.ok(lines.includes("You're aboard the Sunrise. Mind the doors."), lines.join('\n'));
 });
 
 test('a broken mission is listed with its errors, and not served', async () => {

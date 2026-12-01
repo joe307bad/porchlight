@@ -288,6 +288,33 @@ namespace Porchlight.App
         DriveGrid grid;
         /// <summary>The story's unlock (Catalog.UNLOCKS): the app keeps it.</summary>
         public Action<string> OnUnlock;
+
+        // The County Loop (set by the app, which has the county's trains) -----------------------------------
+
+        /// <summary>The trains' doors open (true) or shut (false) to you as the mission says; null once it's over (back to the unlock).</summary>
+        public Action<bool?> OnTrainDoors;
+        /// <summary>This town's station: where its way in starts (this space's terms, as it moves with you) and its name; null if there's none.</summary>
+        public Func<(Func<Vec2?> at, string name)?> Station;
+        /// <summary>The train you're aboard (-1: none).</summary>
+        public Func<int> TrainAboard;
+        /// <summary>How many times you've got off a train (the app counts): @alighted is met once it's more than when @boarded was.</summary>
+        public int alightings;
+        int alightedBefore = int.MaxValue;
+
+        public void TrainDoors(bool open) => OnTrainDoors?.Invoke(open);
+
+        public string GuideStation(string label)
+        {
+            var st = Station?.Invoke() ?? throw new Exception("guide_station: this town has no station");
+            view.Guide(st.at, string.IsNullOrEmpty(label) ? st.name : label);
+            return st.name;
+        }
+
+        public string TrainName()
+        {
+            int k = TrainAboard?.Invoke() ?? -1;
+            return k >= 0 && k < Porchlight.Rail.Timetable.NAMES.Length ? Porchlight.Rail.Timetable.NAMES[k] : "";
+        }
         /// <summary>A time the story keeps (record): the app sends it to the server, for this town.</summary>
         public Action<double> OnRecord;
         readonly Times times;
@@ -475,6 +502,7 @@ namespace Porchlight.App
         /// <summary>Over: everyone it put in the town, its marks and what rides on your car go, and the view is as it was.</summary>
         public void Dispose()
         {
+            OnTrainDoors?.Invoke(null);
             foreach (var p in people) DisposePerson(p);
             people.Clear();
             foreach (var r in roles.Values) ClearMark(r);
@@ -1637,6 +1665,13 @@ namespace Porchlight.App
         {
             if (wait == "countdown") return clock != null && clock.left <= 0;
             if (wait == "aboard") return view.DrivingMyCar;
+            if (wait == "boarded")
+            {
+                if ((TrainAboard?.Invoke() ?? -1) < 0) return false;
+                alightedBefore = alightings;
+                return true;
+            }
+            if (wait == "alighted") return alightings > alightedBefore;
             if (wait == "finished") return races.TryGetValue(role ?? "", out var race) && race.run.Finished;
             if (wait == "out") return fight.Out(role);
             if (wait == "doused") return fight.TakeDoused(role);

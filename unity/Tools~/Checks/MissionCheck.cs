@@ -19,7 +19,7 @@ static class MissionCheck
         static readonly string[] SETTINGS = { "talk_reach", "talk_reach_car", "park_reach", "park_speed", "park_angle", "car_reach", "walk_speed",
             "your_pace", "chase_speed", "chase_speed_car", "pull_up", "officer_speed", "officer_reach", "ring", "catch_reach", "catch_time",
             "douse_time", "water_speed", "aim_speed" };
-        static readonly string[] UNLOCKS = { "animals", "firefighter", "sprint", "feast", "christmas" };
+        static readonly string[] UNLOCKS = { "animals", "firefighter", "sprint", "feast", "christmas", "train" };
         static readonly string[] KINDS = { "", "house", "workshop", "shop", "office", "hall", "church", "zoo" };
         static readonly string[] COUNTDOWNS = { "always", "inside", "outside" };
         static readonly string[] PLACES = { "inside", "door", "kerb", "car", "bin", "back" };
@@ -434,6 +434,26 @@ static class MissionCheck
         public string TownRecordHolder() => "";
         public string NameOf(string role) => names.TryGetValue(role, out var n) ? n : null;
 
+        // The County Loop: the doors as the story says, the way to the station, aboard and off.
+        bool? trainDoors;
+        bool toStation, onTrain;
+        public int rides;
+
+        public void TrainDoors(bool open)
+        {
+            trainDoors = open;
+            log.Add($"    [the trains' doors {(open ? "open" : "shut")} to you]");
+        }
+
+        public string GuideStation(string label)
+        {
+            toStation = true;
+            log.Add($"    [the way to Porchlight station{(string.IsNullOrEmpty(label) ? "" : $" ({label})")}]");
+            return "Porchlight station";
+        }
+
+        public string TrainName() => onTrain ? "Sunrise" : "";
+
         /// <summary>
         /// Each wait is met the second time it's asked about, if it could be: someone
         /// to talk to or be idle, a spot to park in.
@@ -451,6 +471,9 @@ static class MissionCheck
             if ((wait == "inside" || wait == "outside") && !placed.Contains(role)) return false;
             if (wait == "caught" && (!chases.Contains(role) || catches > 0)) return false;
             if (wait == "countdown" && !clock) return false;
+            // On at a station (shown the way there, the doors open to you), and off at the next.
+            if (wait == "boarded" && (onTrain || trainDoors != true || !toStation)) return false;
+            if (wait == "alighted" && (!onTrain || trainDoors != true)) return false;
             if (wait == "finished" && (!courses.Contains(role) || stopwatchOn != role)) return false;
             // A fire goes out a window at a time, and only with the turret there to do it.
             if ((wait == "doused" || wait == "out") && (turret != role || !burning.TryGetValue(role, out int left) || left == 0 || (wait == "doused") != (left > 1))) return false;
@@ -484,6 +507,12 @@ static class MissionCheck
                 gifts++;
             }
             if (wait == "aboard") seated = true;
+            if (wait == "boarded") onTrain = true;
+            if (wait == "alighted")
+            {
+                onTrain = false;
+                rides++;
+            }
             if (wait == "doused" || wait == "out") burning[role] = wait == "out" ? 0 : burning[role] - 1;
             return true;
         }

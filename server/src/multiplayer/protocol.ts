@@ -97,8 +97,8 @@ export interface SpawnMessage {
   unlocks: string[];
 }
 
-/** What an account can unlock, for all its characters: `animals`, to look like one of the zoo's animals; `firefighter`, to look like the firefighter (and drive the fire engine); `sprint`, to sprint faster on foot; `feast`, Thanksgiving dinner on every house's dining table; `christmas`, a Christmas tree with presents under it in most houses. */
-export const UNLOCKS = ['animals', 'firefighter', 'sprint', 'feast', 'christmas'];
+/** What an account can unlock, for all its characters: `animals`, to look like one of the zoo's animals; `firefighter`, to look like the firefighter (and drive the fire engine); `sprint`, to sprint faster on foot; `feast`, Thanksgiving dinner on every house's dining table; `christmas`, a Christmas tree with presents under it in most houses; `train`, the County Loop's doors open for you (All aboard). */
+export const UNLOCKS = ['animals', 'firefighter', 'sprint', 'feast', 'christmas', 'train'];
 
 /** What each unlock is, for the Journal. */
 export const UNLOCK_NAMES: Record<string, string> = {
@@ -107,6 +107,7 @@ export const UNLOCK_NAMES: Record<string, string> = {
   sprint: 'Sprint faster on foot',
   feast: "Thanksgiving dinner on every house's table",
   christmas: 'A Christmas tree with presents in most houses',
+  train: "The County Loop's doors open for you at every station",
 };
 
 /** The firefighter's look, which needs `firefighter`. */
