@@ -36,6 +36,8 @@ export const BUILDING_COLORS: Record<BuildingKind, string> = {
 const TRANSECT_COLORS: Record<number, string> = { 3: '#1d2a22', 4: '#232a2a', 5: '#2b2926', 6: '#33282a' };
 const LAND = '#17201a';
 const MIN_SCALE = 1, MAX_SCALE = 80;
+/** How close in the editor opens at a spot (Manage's Edit button): a few blocks across. */
+const START_SCALE = 10;
 type Grab =
   | { kind: 'pan'; last: { x: number; y: number } }
   | { kind: 'box'; from: { x: number; y: number }; to: { x: number; y: number } }
@@ -159,10 +161,7 @@ export class EditRenderer {
       this.water = decodeWater(town);
       this.waterImage = this.makeWater(town);
     }
-    if (town && !this.fitted) {
-      this.fitted = true;
-      this.fit();
-    }
+    if (town && !this.fitted) this.firstView();
     this.redraw();
   }
 
@@ -174,6 +173,16 @@ export class EditRenderer {
   setSelection(sel: Pt[][]): void {
     this.picked = new Set(sel.map((p) => JSON.stringify(p)));
     this.redraw();
+  }
+
+  /** Where to open the view the first time a town is shown (town tiles), zoomed in; null: the whole town. */
+  startAt: Pt | null = null;
+
+  /** The first view of a town: at startAt if there's one, else all of it. */
+  private firstView(): void {
+    this.fitted = true;
+    this.fit();
+    if (this.startAt) this.goTo(this.startAt, START_SCALE);
   }
 
   /** The whole town in view. */
@@ -223,10 +232,7 @@ export class EditRenderer {
     this.height = r.height;
     this.canvas.width = Math.max(1, Math.round(r.width * this.dpr));
     this.canvas.height = Math.max(1, Math.round(r.height * this.dpr));
-    if (this.town && !this.fitted) {
-      this.fitted = true;
-      this.fit();
-    }
+    if (this.town && !this.fitted) this.firstView();
     this.redraw();
   }
 

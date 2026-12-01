@@ -37,7 +37,7 @@ function savedLayers(): EditLayers {
   }
 }
 
-export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () => void }) {
+export function EditScreen({ townKey, at, onBack }: { townKey: string; at?: [number, number]; onBack: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [renderer, setRenderer] = useState<EditRenderer | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -176,6 +176,7 @@ export function EditScreen({ townKey, onBack }: { townKey: string; onBack: () =>
 
   useEffect(() => {
     const r = new EditRenderer(canvas.current!);
+    r.startAt = at ?? null;
     setRenderer(r);
     // The mock's for trying it out and for headless tests, which find things on the map through it.
     if (api.isMock()) (window as unknown as { editRenderer: EditRenderer }).editRenderer = r;

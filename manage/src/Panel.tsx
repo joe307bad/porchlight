@@ -11,14 +11,14 @@
 // own: only the sidebar does. What the map shows (its layers, the kinds of car
 // and person) is in the ⓘ, with the key. Read from the World four times a second.
 
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { briefOn, congestionOf } from './api.ts';
 import type { CountyMap, Me } from './api.ts';
 import type { FeedStatus } from './feed.ts';
 import { ALL_WAY, LAMPS, PERSON, SPEEDS, STOP_SIGN, type Layers } from './render.ts';
 import { REACH, doing, type PlayerView } from './world.ts';
 import { PARK, ZONES } from './zoning.ts';
-import { editableTowns, openEditor } from './edit/api.ts';
+import { editableTowns, openEditor, townOnly } from './edit/api.ts';
 import { AdminOnly } from './admin.tsx';
 import { ENTITY_KINDS, buildingFacts, buildingTitle, dayLines, describeInside, hoursText, heldText, holdBars, streetBetween, streetName, streetText, untilText, type BuildingLife, type Named, type CongestedStreet, type Congestion, type EntityFocus, type FocusTarget, type TownLife, marketText } from './life.ts';
 import { CALENDAR, CONGESTION, PAGE, TABS, crumbLabel, population, tabEntities, type Crumb, type Memory, type TownMemory } from './crumbs.ts';
@@ -734,69 +734,53 @@ function FocusView({
         {f.doing}
       </p>
       {note && <p className="small bad line">{note}</p>}
-      <ol className="queue">
-        {next.map((item, i) => (
-          <li key={i} className="line" title={item.what}>
-            <span className="when">{untilText(item, f.clock)}</span>
-            <span className="what">{item.what}</span>
-          </li>
-        ))}
-        {next.length === 0 && <li className="sub line">Nothing next</li>}
-      </ol>
+      {/* A person's next steps are their day's, listed below in order: only a car's own (its turns, its stops) here. */}
+      {f.kind === 'car' && (
+        <ol className="queue">
+          {next.map((item, i) => (
+            <li key={i} className="line" title={item.what}>
+              <span className="when">{untilText(item, f.clock)}</span>
+              <span className="what">{item.what}</span>
+            </li>
+          ))}
+          {next.length === 0 && <li className="sub line">Nothing next</li>}
+        </ol>
+      )}
       <DayList f={f} onBuilding={(b) => onBuilding(f.town, b)} />
     </section>
   );
 }
 
 /**
- * A person's day (a car's: its owner's): what they've done, the times a player stopped them, and what's to come.
- * Opens out to the whole of it ("N earlier", "N more planned"); each place in it opens that building.
+ * A person's whole day (a car's: its owner's), in order: where it began, what they've done, the times a player
+ * stopped them, what's under way and to come, then tomorrow's plan. Each place in it opens that building.
  */
 function DayList({ f, onBuilding }: { f: EntityFocus; onBuilding: (building: number) => void }) {
-  const [all, setAll] = useState(false);
-  const day = dayLines(f.day, all);
-  if (day.lines.length === 0) return null;
+  const lines = dayLines(f.day);
+  if (lines.length === 0) return null;
   return (
     <>
-      <h3 className="day-head">
-        {f.kind === 'person' ? 'Their day' : "Its driver's day"}
-        {all && (
-          <button className="link small" onClick={() => setAll(false)}>
-            less
-          </button>
-        )}
-      </h3>
+      <h3 className="day-head">{f.kind === 'person' ? 'Their day' : "Its driver's day"}</h3>
       <ol className="queue day" aria-label="Their day">
-        {day.earlier > 0 && (
-          <li className="sub line">
-            <button className="link" onClick={() => setAll(true)}>
-              {day.earlier} earlier
-            </button>
-          </li>
-        )}
-        {day.lines.map((l, i) => (
-          <li key={i} className={`line ${l.status}`} title={l.note ? `${l.text} · ${l.note}` : l.text}>
-            <span className="when">{l.when}</span>
-            <span className="mark">{l.mark}</span>
-            <span className="what">
-              {l.building !== null ? (
-                <button className="link place" onClick={() => onBuilding(l.building!)} title="Open this building">
-                  {l.text}
-                </button>
-              ) : (
-                l.text
-              )}
-              {l.note && <span className="note"> · {l.note}</span>}
-            </span>
-          </li>
+        {lines.map((l, i) => (
+          <Fragment key={i}>
+            {(i === 0 || lines[i - 1].day !== l.day) && <li className="day-group">{l.day}</li>}
+            <li className={`line ${l.status}`} title={l.note ? `${l.text} · ${l.note}` : l.text}>
+              <span className="when">{l.when}</span>
+              <span className="mark">{l.mark}</span>
+              <span className="what">
+                {l.building !== null ? (
+                  <button className="link place" onClick={() => onBuilding(l.building!)} title="Open this building">
+                    {l.text}
+                  </button>
+                ) : (
+                  l.text
+                )}
+                {l.note && <span className="note"> · {l.note}</span>}
+              </span>
+            </li>
+          </Fragment>
         ))}
-        {day.later > 0 && (
-          <li className="sub line">
-            <button className="link" onClick={() => setAll(true)}>
-              {day.later} more planned
-            </button>
-          </li>
-        )}
       </ol>
     </>
   );
@@ -820,9 +804,6 @@ function Status({ status }: { status: FeedStatus }) {
       return <p className="status bad line">Signed out</p>;
   }
 }
-
-/** The town's key without its revision: the same town whichever revision the map or the editor list has. */
-const townOnly = (key: string) => key.replace(/(^|&)rev=\d+/, '').replace(/^&/, '');
 
 /** "Edit streets", for a town this account may edit (GET /mp/edit/towns says). */
 function EditStreets({ townKey }: { townKey: string }) {

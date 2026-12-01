@@ -111,15 +111,19 @@ try {
   check(h2s.join(' | ') === 'Players' && (await panel.textContent()).includes("Nobody's playing right now."), `then the players: nobody, with no feed (${h2s.join(' | ')})`);
   check((await crumbs()) === 'County', 'and nothing else: no layers or kinds');
 
-  // Into Lanternport: a heading a section, as the game's sidebar has them, its congestion open.
+  // Into Lanternport: a heading a section, as the game's sidebar has them, all shut till one's opened.
   const heads = () => page.locator('.sb-section-head').allTextContents().then((t) => t.map((x) => x.replace('›', '').trim()).join(' | '));
   const expanded = () => page.locator('.sb-section-head[aria-expanded="true"]').allTextContents().then((t) => t.map((x) => x.replace('›', '').trim()));
   const head = (name) => page.locator('.sb-section-head', { hasText: new RegExp(`^${name}`) });
   await page.locator('[aria-label="Towns"]').getByRole('button', { name: /^Lanternport/ }).click();
-  await page.locator('[aria-label="Most congested streets"] li').first().waitFor();
+  await head('Congestion').waitFor();
+  await head('Cars').filter({ hasText: '203' }).waitFor();
   check((await crumbs()) === 'County › Lanternport', 'a town is a crumb on');
   check((await heads()) === 'Congestion | Cars203 | Vans1 | People2', `a heading for its congestion, then each sort out now, with how many (${await heads()})`);
-  check((await expanded()).join() === 'Congestion', 'its congestion open');
+  check((await expanded()).length === 0 && (await page.locator('.congestion').count()) === 0, 'every section shut, the congestion too');
+  await head('Congestion').click();
+  await page.locator('[aria-label="Most congested streets"] li').first().waitFor();
+  check((await expanded()).join() === 'Congestion', 'its congestion opened');
   const worst = await page.locator('[aria-label="Most congested streets"] li').first().textContent();
   const between = await page.locator('[aria-label="Most congested streets"] li .between').first().textContent();
   check(worst.startsWith('1. High Street') && between === 'Elm Street to Oak Avenue', `its most congested road by name, the streets at its ends under it (${worst})`);
@@ -153,6 +157,8 @@ try {
   check(f.inside && f.panelStill, `scrolled to its end: the headings still where they were (${JSON.stringify(f)})`);
   await head('Cars').click();
   check((await expanded()).length === 0 && (await heads()) === 'Congestion | Cars203 | Vans1 | People2', 'clicked again: closed, the headings all there');
+  await head('Congestion').click();
+  await page.locator('.congestion').waitFor();
 
   // A building hovered on the map: its number, as its crumb has it.
   const map = await page.locator('canvas.map').boundingBox();
@@ -185,13 +191,11 @@ try {
   await page.waitForFunction(() => document.querySelector('.entity .doing')?.textContent?.includes('Delivering'));
   check((await crumbs()) === 'County › Lanternport › Car 22' && (await page.getByRole('button', { name: 'Follow' }).getAttribute('aria-pressed')) === 'true', 'back to the van: followed');
 
-  // Their day: cut to round now, opened out to all of it; a place in it opens that building, a crumb on from them.
+  // Their day: all of it, nothing trimmed; a place in it opens that building, a crumb on from them.
   await page.getByRole('button', { name: 'Its driver' }).click();
   await page.waitForFunction(() => document.querySelector('.entity .doing')?.textContent?.includes('Driving the van'));
-  const dayRows = () => page.locator('[aria-label="Their day"] li').count();
-  check((await dayRows()) === 1 + 5 + 1 + 4 + 1, `their day cut to the hours round now, with how many more each way (${await dayRows()})`);
-  await page.getByRole('button', { name: '2 earlier' }).click();
-  check((await dayRows()) === 14, `"2 earlier" clicked: the whole day (${await dayRows()})`);
+  const dayRows = () => page.locator('[aria-label="Their day"] li:not(.day-group)').count();
+  check((await dayRows()) === 14, `their whole day, nothing trimmed (${await dayRows()})`);
   await page.getByRole('button', { name: "Work: Brekke's Bakery" }).click();
   await page.locator('.building h2', { hasText: "Brekke's Bakery" }).waitFor();
   check(asked.includes('building seed=a 3'), 'the place clicked: that building asked for');
@@ -232,8 +236,8 @@ try {
   check((await expanded()).join() === 'Congestion', 'into it again: still as left');
   await page.locator('.crumbs').getByRole('button', { name: 'County' }).click();
   await page.locator('[aria-label="Towns"]').getByRole('button', { name: /^Porchlight/ }).click();
-  await page.locator('.congestion').waitFor();
-  check((await expanded()).join() === 'Congestion' && (await crumbs()) === 'County › Porchlight', 'another town: its own, its congestion open');
+  await head('Congestion').waitFor();
+  check((await expanded()).length === 0 && (await crumbs()) === 'County › Porchlight', 'another town: its own, all shut');
 } catch (err) {
   console.error('FAIL', err);
   failed = true;

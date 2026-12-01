@@ -3,7 +3,7 @@
 // animation frame from the World (render.ts); React only draws the panel, a
 // few times a second, from the same World.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { briefOn, buildingLife, county, focusOn, signalsOf, inDesktopApp, me, signInUrl, townLife, type CountyMap, type Me } from './api.ts';
 import { buildingTitle, isFocus, type BuildingLife, type CongestedStreet, type EntityFocus, type FocusAnswer, type FocusTarget, type TownLife } from './life.ts';
 import { Feed, type FeedStatus } from './feed.ts';
@@ -15,7 +15,8 @@ import { DEFAULT_LAYERS, MapRenderer, type Hover, type Layers } from './render.t
 import { World } from './world.ts';
 import { EditScreen } from './edit/EditScreen.tsx';
 import { AdminContext } from './admin.tsx';
-import { isMock, openEditor } from './edit/api.ts';
+import { editableTowns, isMock, openEditor, townOnly } from './edit/api.ts';
+import type { EditableTown } from './edit/types.ts';
 
 type Phase = { state: 'loading' } | { state: 'signedOut' } | { state: 'error'; why: string } | { state: 'ready'; who: Me; map: CountyMap };
 
@@ -52,10 +53,16 @@ function savedHidden(): Set<string> {
   }
 }
 
-/** The town whose streets are being edited (`#edit=<key>`), or null for the county map. */
+/** The town whose streets are being edited (`#edit=<key>`, `&at=x,y`: opened at that spot), or null for the county map. */
 function editRoute(): string | null {
-  const m = /^#edit=(.+)$/.exec(location.hash);
+  const m = /^#edit=([^&]+)/.exec(location.hash);
   return m ? decodeURIComponent(m[1]) : null;
+}
+
+/** Where the street editor opens (`&at=x,y` in its town's tiles), or undefined: the whole town. */
+function editAt(): [number, number] | undefined {
+  const m = /&at=(-?[\d.]+),(-?[\d.]+)/.exec(location.hash);
+  return m ? [Number(m[1]), Number(m[2])] : undefined;
 }
 
 export function App() {
@@ -68,7 +75,7 @@ export function App() {
   // `?mock=1`: the street editor on a made-up town, with no server at all.
   if (isMock())
     return route ? (
-      <EditScreen townKey={route} onBack={() => openEditor(null)} />
+      <EditScreen townKey={route} at={editAt()} onBack={() => openEditor(null)} />
     ) : (
       <Card title="Manage Porchlight (mock)">
         <p>No server here: the street editor on a made-up town.</p>
@@ -123,7 +130,7 @@ function Signed({ route }: { route: string | null }) {
     );
   return (
     <AdminContext.Provider value={admin}>
-      {route ? <EditScreen townKey={route} onBack={() => openEditor(null)} /> : <Live who={phase.who} map={phase.map} onSignedOut={signedOut} />}
+      {route ? <EditScreen townKey={route} at={editAt()} onBack={() => openEditor(null)} /> : <Live who={phase.who} map={phase.map} onSignedOut={signedOut} />}
     </AdminContext.Provider>
   );
 }
@@ -160,6 +167,32 @@ function Live({ who, map, onSignedOut }: { who: Me; map: CountyMap; onSignedOut:
   const canvas = useRef<HTMLCanvasElement>(null);
   const world = useMemo(() => new World(), []);
   const [renderer, setRenderer] = useState<MapRenderer | null>(null);
+  const admin = useContext(AdminContext);
+  /** The towns this account may edit the streets of (admins only), for the map's Edit button. */
+  const [editable, setEditable] = useState<EditableTown[]>([]);
+  useEffect(() => {
+    if (!admin) return;
+    let live = true;
+    void editableTowns().then((ts) => live && setEditable(ts.filter((t) => t.editable)));
+    return () => {
+      live = false;
+    };
+  }, [admin]);
+  /** Why Edit did nothing (no town in view), shown by the button for a moment. */
+  const [editNote, setEditNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!editNote) return;
+    const t = setTimeout(() => setEditNote(null), 3000);
+    return () => clearTimeout(t);
+  }, [editNote]);
+  /** The street editor on the town in the middle of the map, zoomed in on the spot looked at. */
+  const editHere = () => {
+    const at = renderer?.lookingAt();
+    if (!at) return setEditNote('Move the map over a town to edit its streets');
+    const t = editable.find((x) => townOnly(x.key) === townOnly(at.key));
+    if (!t) return setEditNote(`${map.towns.find((x) => x.key === at.key)?.name ?? 'That town'} can't be edited`);
+    openEditor(t.key, at);
+  };
   const [status, setStatus] = useState<FeedStatus>({ state: 'connecting' });
   const [layers, setLayers] = useState<Layers>(savedLayers);
   /** The right-click menu's spot, while it's open. */
@@ -492,6 +525,12 @@ function Live({ who, map, onSignedOut }: { who: Me; map: CountyMap; onSignedOut:
           <button className="btn" onClick={() => goCrumb(0)} title="The whole county">
             Whole county
           </button>
+          {admin && (
+            <button className="btn" onClick={editHere} title="Edit the streets of the town in the middle of the map, zoomed in where you're looking">
+              Edit
+            </button>
+          )}
+          {editNote && <p className="map-note">{editNote}</p>}
         </div>
       </div>
       <Panel

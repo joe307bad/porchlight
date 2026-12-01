@@ -288,6 +288,28 @@ export class MapRenderer {
     return this.map.towns.filter((t) => t.x0 < x1 && t.x0 + t.width > x0 && t.y0 < y1 && t.y0 + t.height > y0).map((t) => t.key);
   }
 
+  /**
+   * The town the view is centred on, and the spot at the centre in its own tiles (for the street editor's
+   * Edit button): the town under the centre, else the nearest one on screen; null if none is.
+   */
+  lookingAt(): { key: string; x: number; y: number } | null {
+    const { cx, cy, scale } = this.cam;
+    if (!this.width) return null;
+    const hw = this.width / 2 / scale, hh = this.height / 2 / scale;
+    let best: { key: string; x: number; y: number } | null = null;
+    let bestD = Infinity;
+    for (const t of this.map.towns) {
+      if (t.x0 >= cx + hw || t.x0 + t.width <= cx - hw || t.y0 >= cy + hh || t.y0 + t.height <= cy - hh) continue;
+      const x = clamp(cx, t.x0, t.x0 + t.width), y = clamp(cy, t.y0, t.y0 + t.height);
+      const d = Math.hypot(x - cx, y - cy);
+      if (d < bestD) {
+        bestD = d;
+        best = { key: t.key, x: x - t.x0, y: y - t.y0 };
+      }
+    }
+    return best;
+  }
+
   fitAll(): void {
     const b = this.paths.bounds;
     if (!Number.isFinite(b.x0)) return;

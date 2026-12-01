@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AMBER_MS, DAY_AHEAD, DAY_PAST, dayLines, dayMark, focusPoint, isFocus, lampColor, mark, untilText, type EntityFocus, type FocusRoom } from '../src/life.ts';
+import { AMBER_MS, dayLines, dayMark, focusPoint, isFocus, lampColor, mark, untilText, type EntityFocus, type FocusRoom } from '../src/life.ts';
 
 const focus = (o: Partial<EntityFocus>): EntityFocus => ({
   town: 'seed=x',
@@ -64,8 +64,8 @@ test("a queue's steps say when: now, in seconds or minutes, or later in the day 
   assert.equal(untilText({ at: clock - 500, time: '08:14:59', what: 'Junction 3', now: false }, clock), 'now');
 });
 
-test("a day's trips are marked made, failed, under way, next and later", () => {
-  assert.deepEqual((['done', 'failed', 'met', 'now', 'next', 'later'] as const).map(dayMark), ['✓', '✗', '◆', '▶', '→', '·']);
+test("a day's trips are marked where it began, made, failed, under way, next and later", () => {
+  assert.deepEqual((['start', 'done', 'failed', 'met', 'now', 'next', 'later'] as const).map(dayMark), ['⌂', '✓', '✗', '◆', '▶', '→', '·']);
 });
 
 test('a click that finds an empty slot is no focus', () => {
@@ -95,22 +95,25 @@ test("a retimed light's lamps take turns on its own greens: a long main-road gre
   assert.equal(lampColor(light, 1, -5_000, 30_000), 'green');
 });
 
-test("a person's day lists what they've done (a player's stopping them among it), what's under way, and what's to come, trimmed either side", () => {
-  const e = (status: 'done' | 'failed' | 'met' | 'now' | 'next' | 'later', what: string, extra: object = {}) => ({ at: 0, time: '9:00 AM', tomorrow: false, what, mode: null, status, note: null, ...extra });
+test("a person's whole day is listed, nothing left out: where it began, what they've done (a player's stopping them among it), what's under way, and what's to come today and tomorrow", () => {
+  const e = (status: 'start' | 'done' | 'failed' | 'met' | 'now' | 'next' | 'later', what: string, extra: object = {}) => ({ at: 0, time: '9:00 AM', tomorrow: false, what, mode: null, status, note: null, ...extra });
   const entries = [
-    ...Array.from({ length: DAY_PAST + 2 }, (_, i) => e('done', `trip ${i}`, { mode: 'by car' })),
+    e('start', 'At home: building 148', { time: '12:00 AM', note: 'the day begins' }),
+    ...Array.from({ length: 9 }, (_, i) => e('done', `trip ${i}`, { mode: 'by car' })),
     e('met', 'Stopped to chat with a player 2 min, then followed them 5 min', { note: 'while going to work; let go at 9:10 AM' }),
     e('now', 'Going to work: building 4'),
-    ...Array.from({ length: DAY_AHEAD + 1 }, (_, i) => e(i === 0 ? 'next' : 'later', `plan ${i}`, { tomorrow: i === DAY_AHEAD })),
+    ...Array.from({ length: 6 }, (_, i) => e(i === 0 ? 'next' : 'later', `plan ${i}`, { tomorrow: i >= 3 })),
   ];
-  const d = dayLines({ who: '', rule: '', decides: '', entries });
-  assert.equal(d.earlier, 3);
-  assert.equal(d.later, 1);
-  assert.equal(d.lines.length, DAY_PAST + 1 + DAY_AHEAD);
-  const met = d.lines.find((l) => l.status === 'met')!;
+  const lines = dayLines({ who: '', rule: '', decides: '', entries });
+  assert.equal(lines.length, entries.length, 'every entry');
+  assert.equal(lines[0].mark, '⌂');
+  assert.equal(lines[0].when, '12:00 AM', 'the day from its start');
+  assert.equal(lines[1].text, 'trip 0, by car', 'the first trip of the day');
+  const met = lines.find((l) => l.status === 'met')!;
   assert.equal(met.mark, '◆');
   assert.equal(met.note, 'while going to work; let go at 9:10 AM');
-  assert.equal(d.lines[0].text, 'trip 3, by car');
-  assert.equal(d.lines[d.lines.length - 1].when, '9:00 AM');
-  assert.deepEqual(dayLines(undefined), { lines: [], earlier: 0, later: 0 });
+  assert.equal(lines[0].day, 'Today');
+  assert.equal(lines[lines.length - 1].day, 'Tomorrow', "tomorrow's under Tomorrow, last");
+  assert.equal(lines[lines.length - 1].when, '9:00 AM', 'its time alone');
+  assert.deepEqual(dayLines(undefined), []);
 });
