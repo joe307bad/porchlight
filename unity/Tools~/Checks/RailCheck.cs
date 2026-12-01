@@ -3,7 +3,7 @@
 // platform, the same line whatever towns of your own you have, each station's
 // ground its town's room's, and two trains that keep to their timetable and
 // beat a car across the county. Writes what the server and Manage read
-// (server/towns/rail.json) when given a path: `rail [server/towns/rail.json]`.
+// (server/towns/rail/county-loop.json) when given a path: `rail [server/towns/rail/county-loop.json]`.
 
 using System;
 using System.Collections.Generic;

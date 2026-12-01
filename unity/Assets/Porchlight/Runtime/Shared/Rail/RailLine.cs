@@ -188,7 +188,7 @@ namespace Porchlight.Rail
             }
         }
 
-        // To and from JSON (server/towns/rail.json: what the server and Manage read) ---------------------
+        // To and from JSON (server/towns/rail/county-loop.json: what the server and Manage read) ---------------------
 
         public Dictionary<string, object> ToJson(Timetable timetable)
         {

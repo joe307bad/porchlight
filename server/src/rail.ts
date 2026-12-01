@@ -1,5 +1,5 @@
 // The County Loop, as the game lays it out (unity/.../Shared/County/CountyRail.cs)
-// and `Checks rail` writes it (towns/rail.json): a railway round the inside of
+// and `Checks rail` writes it (towns/rail/county-loop.json): a railway round the inside of
 // the public towns, the same in every county (it's laid out from the public
 // towns alone). The server uses it for one thing: a rider aboard a train goes
 // faster than any car, so a move that says it's aboard (ride "train:<k>:<u>:<v>")
@@ -87,11 +87,11 @@ export class RailLine {
 
 let loaded: RailLine | null | undefined;
 
-/** The line, from towns/rail.json (null, and said once, if it isn't there or won't read). */
+/** The line, from towns/rail/county-loop.json (null, and said once, if it isn't there or won't read). */
 export function railLine(): RailLine | null {
   if (loaded !== undefined) return loaded;
   try {
-    loaded = new RailLine(JSON.parse(readFileSync(new URL('../towns/rail.json', import.meta.url), 'utf8')) as RailInfo);
+    loaded = new RailLine(JSON.parse(readFileSync(new URL('../towns/rail/county-loop.json', import.meta.url), 'utf8')) as RailInfo);
   } catch (err) {
     console.error('rail: no line:', (err as Error).message);
     loaded = null;

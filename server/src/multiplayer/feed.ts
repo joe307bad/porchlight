@@ -125,7 +125,7 @@ export interface CountyMapJson {
   /** Each highway's centreline: x0, y0, x1, y1, ... */
   highways: number[][];
   /**
-   * The County Loop (towns/rail.json, the same in every county): its line's middle, x0, y0, x1, y1, ... (a closed loop);
+   * The County Loop (towns/rail/county-loop.json, the same in every county): its line's middle, x0, y0, x1, y1, ... (a closed loop);
    * its stations; and each train's place along it (tiles from the line's start) each second of its lap, the clock's
    * seconds since the epoch modulo the lap. Null if there's none.
    */

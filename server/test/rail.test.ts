@@ -1,4 +1,4 @@
-// The County Loop as the server reads it (src/rail.ts, from towns/rail.json written by `Checks rail`):
+// The County Loop as the server reads it (src/rail.ts, from towns/rail/county-loop.json written by `Checks rail`):
 // train riders are held to being on the line, and only well-formed rides count as aboard.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';

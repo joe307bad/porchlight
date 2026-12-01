@@ -228,7 +228,7 @@ namespace Porchlight.Rail
             return (best, bestT);
         }
 
-        /// <summary>Each train's lap as (seconds, s) every second or so: what the server and Manage read (server/towns/rail.json).</summary>
+        /// <summary>Each train's lap as (seconds, s) every second or so: what the server and Manage read (server/towns/rail/county-loop.json).</summary>
         public Dictionary<string, object> ToJson()
         {
             var trains = new List<object>();
