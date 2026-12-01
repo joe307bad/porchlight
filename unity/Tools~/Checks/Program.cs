@@ -91,6 +91,7 @@ static class Program
         if (args.Length > 0 && args[0] == "calendar") return CalendarCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "names") return NamesCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "ways") return WayCheck.Run();
+        if (args.Length > 0 && args[0] == "routes") return RouteCheck.Run(args.Length > 1 ? args[1] : "server/towns", args.Length > 2 ? int.Parse(args[2]) : 300);
         if (args.Length > 0 && args[0] == "where") return WhereCheck.Run();
         if (args.Length > 0 && args[0] == "turns") return TurnsCheck.Run();
         if (args.Length > 0 && args[0] == "steering") return SteeringCheck.Run();

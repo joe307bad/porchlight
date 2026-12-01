@@ -1,7 +1,8 @@
 // The way from one spot to another along the streets: onto the nearest
-// street, along streets (the shortest way over the road graph), and at the
-// last off the street to the spot itself. Used to show the way to another
-// player. Pure.
+// street, along streets (the main roads and straight on, rather than the
+// shortest zigzag: see Between), and at the last off the street to the spot
+// itself. Used for the game's directions (guiding you, finding someone, a
+// trip) and by chasing cars. Pure.
 
 using System;
 using System.Collections.Generic;
@@ -29,6 +30,8 @@ namespace Porchlight.Explore
         {
             public readonly List<Road> roads = new List<Road>();
             public readonly Dictionary<int, List<int>> byNode = new Dictionary<int, List<int>>();
+            /// <summary>Which way you're heading as you drive into each road's ends (road * 2 + 0 its start, + 1 its end); leaving by that end is the opposite.</summary>
+            public readonly List<Vec2> arrive = new List<Vec2>();
 
             public Net(IReadOnlyList<RoadStroke> strokes)
             {
@@ -36,7 +39,10 @@ namespace Porchlight.Explore
                 {
                     var at = new List<double> { 0 };
                     for (int k = 1; k < r.points.Count; k++) at.Add(at[k - 1] + Geo.Dist(r.points[k], r.points[k - 1]));
-                    roads.Add(new Road { stroke = r, at = at });
+                    var road = new Road { stroke = r, at = at };
+                    roads.Add(road);
+                    arrive.Add(Along(road, 0.3, -1));
+                    arrive.Add(Along(road, road.Length - 0.3, 1));
                 }
                 for (int i = 0; i < roads.Count; i++)
                 {
@@ -54,8 +60,12 @@ namespace Porchlight.Explore
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<RoadStroke>, Net> nets =
             new System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<RoadStroke>, Net>();
 
-        /// <summary>The way from `from` to `to` over these roads (footpaths left out); null if there are no streets.</summary>
-        public static StreetRoute Between(IReadOnlyList<RoadStroke> strokes, Vec2 from, Vec2 to)
+        /// <summary>
+        /// The way from `from` to `to` over these roads (footpaths left out); null if there are no streets.
+        /// It's the way a local would give: along the main roads and straight on where it can, rather than
+        /// the very shortest zigzag block by block (`shortest`: that one instead, for comparing).
+        /// </summary>
+        public static StreetRoute Between(IReadOnlyList<RoadStroke> strokes, Vec2 from, Vec2 to, bool shortest = false)
         {
             var net = nets.GetValue(strokes, s => new Net(s));
             var roads = net.roads;
@@ -86,73 +96,12 @@ namespace Porchlight.Explore
             if (ra == rb) legs.Add((ra, sa, sb));
             else
             {
-                var byNode = net.byNode;
-                var cost = new Dictionary<int, double>();
-                var via = new Dictionary<int, int>();
-                var heap = new MinHeap();
-                var ids = new List<int>();
-                var idOf = new Dictionary<int, int>();
-                int Id(int node)
-                {
-                    if (!idOf.TryGetValue(node, out int k))
-                    {
-                        ids.Add(node);
-                        idOf[node] = k = ids.Count - 1;
-                    }
-                    return k;
-                }
-                void Reach(int node, double c, int road)
-                {
-                    if (cost.TryGetValue(node, out var was) && was <= c) return;
-                    cost[node] = c;
-                    via[node] = road;
-                    heap.Push(Id(node), c);
-                }
-                var a = roads[ra];
-                Reach(a.stroke.from, sa, -1);
-                Reach(a.stroke.to, a.Length - sa, -1);
-                var b = roads[rb];
-                double bestTotal = double.PositiveInfinity;
-                int end = -1;
-                var done = new HashSet<int>();
-                while (heap.Size > 0)
-                {
-                    int node = ids[heap.Pop()];
-                    if (!done.Add(node)) continue;
-                    double c = cost[node];
-                    if (c >= bestTotal) break;
-                    if (node == b.stroke.from && c + sb < bestTotal)
-                    {
-                        bestTotal = c + sb;
-                        end = node;
-                    }
-                    if (node == b.stroke.to && c + b.Length - sb < bestTotal)
-                    {
-                        bestTotal = c + b.Length - sb;
-                        end = node;
-                    }
-                    if (!byNode.TryGetValue(node, out var ways)) continue;
-                    foreach (int i in ways)
-                    {
-                        var r = roads[i].stroke;
-                        int other = r.from == node ? r.to : r.from;
-                        Reach(other, c + roads[i].Length, i);
-                    }
-                }
-                if (end < 0) legs.Add((ra, sa, sa)); // Not joined up: as far as the street you're on.
+                var middle = Search(net, ra, sa, rb, sb, shortest, out int startNode, out int end);
+                if (middle == null) legs.Add((ra, sa, sa)); // Not joined up: as far as the street you're on.
                 else
                 {
-                    var middle = new List<(int, double, double)>();
-                    for (int node = end; via[node] >= 0;)
-                    {
-                        int i = via[node];
-                        var r = roads[i].stroke;
-                        bool forward = r.to == node;
-                        middle.Add((i, forward ? 0 : roads[i].Length, forward ? roads[i].Length : 0));
-                        node = forward ? r.from : r.to;
-                    }
-                    middle.Reverse();
-                    int startNode = middle.Count > 0 ? (middle[0].Item2 == 0 ? roads[middle[0].Item1].stroke.from : roads[middle[0].Item1].stroke.to) : end;
+                    var a = roads[ra];
+                    var b = roads[rb];
                     legs.Add((ra, sa, startNode == a.stroke.to ? a.Length : 0));
                     legs.AddRange(middle);
                     legs.Add((rb, end == b.stroke.from ? 0 : b.Length, sb));
@@ -178,6 +127,99 @@ namespace Porchlight.Explore
             }
             o.points.Add(to);
             return o;
+        }
+
+        /// <summary>
+        /// Turning costs up to this many tiles of driving (a U-turn; a right angle half that), so of ways about
+        /// as long, the one with the fewest turns wins: straight on past the side streets, not block by block.
+        /// </summary>
+        const double TURN_COST = 10;
+        /// <summary>A tile along an arterial (the main roads through town) counts as this much of one on a local street.</summary>
+        const double ARTERIAL = 0.7;
+        /// <summary>And along a collector (the streets gathering the neighbourhoods onto them).</summary>
+        const double COLLECTOR = 0.85;
+
+        static double Weight(RoadStroke r, bool shortest) =>
+            shortest ? 1 : r.cls == RoadClass.Arterial ? ARTERIAL : r.cls == RoadClass.Collector ? COLLECTOR : 1;
+
+        /// <summary>What turning from heading a to heading b costs (unit vectors).</summary>
+        static double Turn(Vec2 a, Vec2 b, bool shortest) => shortest ? 0 : (1 - (a.x * b.x + a.y * b.y)) / 2 * TURN_COST;
+
+        /// <summary>
+        /// Dijkstra over (road, the end you've driven to) from s along road ra to sb along road rb, so each
+        /// turn at a junction can cost what it takes. The roads driven end to end between the two, in order
+        /// (null if they don't join up), with the junction you leave ra by and the one you come onto rb at.
+        /// </summary>
+        static List<(int, double, double)> Search(Net net, int ra, double sa, int rb, double sb, bool shortest, out int startNode, out int endNode)
+        {
+            var roads = net.roads;
+            int n = roads.Count * 2;
+            int finish = n; // n + 0: onto rb at its start; n + 1: at its end.
+            var cost = new double[n + 2];
+            var prev = new int[n + 2];
+            for (int k = 0; k < n + 2; k++)
+            {
+                cost[k] = double.PositiveInfinity;
+                prev[k] = -1;
+            }
+            var heap = new MinHeap();
+            void Reach(int state, double c, int from)
+            {
+                if (cost[state] <= c) return;
+                cost[state] = c;
+                prev[state] = from;
+                heap.Push(state, c);
+            }
+            Vec2 Leave(int road, int end) => new Vec2(-net.arrive[road * 2 + end].x, -net.arrive[road * 2 + end].y);
+            int Node(int state) => state >= n ? (state == n ? roads[rb].stroke.from : roads[rb].stroke.to) : (state & 1) == 0 ? roads[state >> 1].stroke.from : roads[state >> 1].stroke.to;
+            double wa = Weight(roads[ra].stroke, shortest), wb = Weight(roads[rb].stroke, shortest);
+            Reach(ra * 2, sa * wa, -1);
+            Reach(ra * 2 + 1, (roads[ra].Length - sa) * wa, -1);
+            var b = roads[rb].stroke;
+            int found = -1;
+            var done = new bool[n + 2];
+            while (heap.Size > 0)
+            {
+                int state = heap.Pop();
+                if (done[state]) continue;
+                done[state] = true;
+                if (state >= n)
+                {
+                    found = state;
+                    break;
+                }
+                int road = state >> 1;
+                int node = Node(state);
+                double c = cost[state];
+                var arriving = net.arrive[state];
+                if (road != rb)
+                {
+                    if (node == b.from) Reach(finish, c + Turn(arriving, Leave(rb, 0), shortest) + sb * wb, state);
+                    if (node == b.to) Reach(finish + 1, c + Turn(arriving, Leave(rb, 1), shortest) + (roads[rb].Length - sb) * wb, state);
+                }
+                if (!net.byNode.TryGetValue(node, out var ways)) continue;
+                foreach (int j in ways)
+                {
+                    if (j == road && ways.Count > 1) continue; // Only turn round at a dead end.
+                    var q = roads[j];
+                    int leaveEnd = q.stroke.from == node ? 0 : 1;
+                    Reach(j * 2 + (1 - leaveEnd), c + q.Length * Weight(q.stroke, shortest) + Turn(arriving, Leave(j, leaveEnd), shortest), state);
+                }
+            }
+            startNode = endNode = -1;
+            if (found < 0) return null;
+            endNode = Node(found);
+            var middle = new List<(int, double, double)>();
+            int st = prev[found];
+            for (; prev[st] >= 0; st = prev[st])
+            {
+                int j = st >> 1;
+                bool forward = (st & 1) == 1;
+                middle.Add((j, forward ? 0 : roads[j].Length, forward ? roads[j].Length : 0));
+            }
+            startNode = Node(st);
+            middle.Reverse();
+            return middle;
         }
 
         static Vec2 PointAt(Road r, double s)
