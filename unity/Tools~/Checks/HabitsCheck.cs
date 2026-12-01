@@ -21,7 +21,11 @@ static class HabitsCheck
     public static int Run(string dir, string town, int days)
     {
         string key = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, town + ".json"))).RootElement.GetProperty("key").GetString();
-        var life = TrafficDay.Make(key, TrafficDay.Options());
+        // Drivers' habits, so without the train: those who'd go by it are the most habitual drivers of all (out of town by the
+        // same gate every working day), and taking them off the road isn't what's measured here.
+        var options = TrafficDay.Options();
+        options.stationSide = -1;
+        var life = TrafficDay.Make(key, options);
         long start = TownClock.At(TownClock.DayOf(new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds()), 0);
         life.Start(start);
         var s = life.stats;
