@@ -1,6 +1,6 @@
 # Skateboards and bikes
 
-A research and design doc for a mission that unlocks skateboards and bikes. You walk into the town's skate shop, take a loaner board or bike out on a lesson and an errand, and come back to keep it. After that, a **Ride** box beside the Character and Car boxes lets you choose any board or bike, the way the car box lets you choose a car.
+A research and design doc for a mission that unlocks skateboards and bikes. You walk into the town's skate shop, take a loaner board or bike out on a lesson and an errand, and come back to keep it. After that, a **Ride** box beside the Character and Car boxes lets you choose any board or bike, the way the car box lets you choose a car. The skate park on the edge of town opens to you too, with its ramps and dirt track.
 
 What was asked for:
 
@@ -9,6 +9,7 @@ What was asked for:
 3. Jumping on a skateboard does a kickflip.
 4. The people push a skateboard and pedal a bike.
 5. Once the mission's done, you choose your board or bike like a car. The mission starts with walking into a skate shop.
+6. Once the mission's done, a skate park on the outskirts of town opens to you, with a dirt track and ramps (see [The skate park](#the-skate-park)).
 
 Nothing here is built yet. Each section says what exists today (with the files), what's proposed, and what it touches. [Phasing](#phasing) splits the work into PRs, and [Open questions](#open-questions) lists what's still to decide.
 
@@ -212,6 +213,15 @@ The beats:
 
    The hint is "Choose a board or a bike any time: the Ride box by the minimap".
 
+7. **The skate park.** The owner sends you out to it:
+
+   ```
+   owner: Now you've got wheels, the park out on {park_street}'s yours. Dirt track, ramps, the lot.
+   ~ guide("park", "gate", "the skate park")
+   ```
+
+   `place("park", "skatepark", …)` picks the town's park, and a new `"gate"` target for `guide` leads to its gate. The gate swings open for you as you ride up. The mission ends when you're inside (`@inside park`).
+
 ### New building blocks and waits
 
 These need a build. Each one goes into `IMissionWorld`, `MissionScript`, `MissionPlay`, `Tools~/Checks/MissionCheck.cs`, `server/test/missions.test.ts` and the README.
@@ -220,11 +230,90 @@ These need a build. Each one goes into `IMissionWorld`, `MissionScript`, `Missio
 | --- | --- |
 | `your_ride(model)` | You're on a `model` board or bike, at the door if you're inside. When the mission's over (or with `your_ride("")`) it goes back to the ride you had, or none. |
 | `place(role, "shop:<trade>", …)` | `place` learns a trade suffix |
+| `place(role, "skatepark", …)`, `guide(role, "gate", label)` | The town's skate park as a role, like `"zoo"`, and its gate as a place to be guided to |
 | `course(role, …)` | The course gets a mode: `"foot"` (today) or `"wheels"`. `@finished` then needs you to be riding. |
 | `@riding` | You're on your board or bike |
 | `@trick role` | You've landed a kickflip (board) or a bunny hop (bike). Each counts afresh. |
 | `hint("no_ride", …)` | Shown when you're not on wheels |
 | `setting("ride_pace", 1.0)`, `setting("chase_speed_ride", 9.5)` | Tuning, like `your_pace` and `chase_speed` |
+
+## The skate park
+
+Every town gets a skate park on its outskirts: a fenced yard with a concrete plaza of ramps on one side and a dirt track on the other. It's generated with the town, so it's there for everyone. Its gate only opens for you once you've unlocked `wheels`.
+
+### Where it goes: a generator stage
+
+There's a new stage, `SkateParkStage` (`Gen/SkatePark.cs`), modelled on `ZooStage`. It runs straight after the zoo, before the roads, so the streets go round it and no lot is laid on it.
+
+- **Size.** About 28 × 18 tiles: the plaza about 12 × 18 and the track about 16 × 18. A village that can't fit that gets a smaller one, about 18 × 12, with a shorter track loop and fewer ramps.
+- **Where.** Its nearest edge is 0.8 to 1.0 of the town radius out (the zoo's is 0.3 to 0.8), on dry, fairly flat ground. It stays `CLEARANCE` clear of the gates, the airport and the zoo, and out of the industrial wedge (`docs/town-shops.md`).
+- **Facing.** Its gate faces the middle of town, on a street with a path from the gate, like the zoo's.
+- **Ground.** The terrain under it is levelled to its gate's height, so the ramps' heights are measured from flat ground.
+- **Model.** `TownModel` gets a `skatePark` record: its rectangle, its gate, and each piece's kind, position and heading. This is what `place(role, "skatepark", …)` and `@inside` read, and the same seed always gives the same park.
+- **Land and people.** `Land.cs` counts it as park land. Townsfolk walk past it, but don't go in.
+
+### The plaza (ramps)
+
+The plaza is concrete, for boards (bikes ride it too). Its pieces are laid out from a short list of templates, so it always flows: a run-in, something to launch off, a landing, and room to turn.
+
+| Piece | Shape | Riding it |
+| --- | --- | --- |
+| Quarter pipe | A quarter circle, 1.2 tiles tall, with a coping lip | Ride up, stop at the top, roll back down backwards (fakie). Fast enough off the lip, you go straight up and land back in it. |
+| Half pipe | Two quarter pipes facing over a flat bottom, at the plaza's back | Back and forth. Pumping (below) keeps you going. |
+| Kicker | A short wedge, 0.4 tiles tall | Launches you: speed carries into air, and you get a free kickflip. |
+| Funbox | A flat-topped box with banks on two sides and a rail down the middle | Up a bank, across the top, off the other side |
+| Bank | A long slope, 0.6 tiles tall | Carve up and back down |
+| Grind rail | A low round rail | Jump onto it to grind along it (later: see below) |
+| Ledge | A waist-high concrete ledge | The same as the rail |
+
+### The dirt track
+
+The track is a loop of packed brown dirt with tyre ruts, for bikes (boards are slow on it). It's a BMX-style track, not a road:
+
+| Piece | Shape |
+| --- | --- |
+| Start hill | A raised platform with a gate across it, about 1 tile up, rolling down into the track |
+| Rollers | A row of small humps, about 0.25 tiles tall and 1.5 tiles apart |
+| Tabletop | A long jump with a flat top: you can roll over it or clear it |
+| Double | Two humps with a gap between: clear it in the air, or roll in and out |
+| Berms | The banked turns at each end, so you can carry speed round |
+
+It also gets its own race course with start and finish lines on it, for a follow-up time-trial mission ([Later](#later)).
+
+### Riding on ramps: a surface height
+
+Today the ground is flat under you, apart from `Actor.floor` (how high what you're stood on is: a roof, when a mission puts you there). Ramps make that height come from the park:
+
+- **Each piece has a height function.** `SkatePark.Surface(x, y)` returns the height and slope under any point in the park, worked out analytically from its pieces (the quarter pipe's arc, the bank's line, the rollers' sine). It's 0 outside the park, so nothing else changes.
+- **Slopes change your speed.** Going uphill takes speed off as `g · sin(slope)`, and downhill puts it back on. Speed into a quarter pipe carries you up it and brings you back down, and the rider's heading turns round as it does.
+- **Leaving the surface launches you.** Where the surface drops away faster than you'd fall (a kicker's lip, the far side of a hump), you leave it with your speed's upward part as `rise` and go into the jump physics that's already there. On a board that's a kickflip, and on a bike it's a bunny hop.
+- **The ride tilts.** The board or bike pitches to the slope and the rider leans with it, using the same lean the carve uses.
+- **Pumping.** On a bike, pressing back (down) on a downslope adds a little speed, so you can get round the track without pedalling. That's how real riders pump a track.
+- **Dirt.** Boards get extra drag on dirt (`DIRT_DRAG`), so the track belongs to bikes and the plaza to boards.
+- **On foot** you can walk on everything too, with the same height function. The stride just follows the slope.
+
+The server needs no change: moves already carry `z`, and the speed budget's under the cap.
+
+### The gate
+
+The park's fence and gate are like the zoo's. Its gate is drawn closed and is solid for anyone who hasn't unlocked `wheels`. A sign on it reads "Riders only: ask at the skate shop". It opens for anyone who has. This is the first piece of the town that's different for different players, so it's decided on each client from its own unlocks, the same way the `feast` unlock lays dinner on tables only for those who've earned it (`Rendering/Feast.cs`). Someone else's gate drawn open on your screen is fine, because collisions aren't checked by the server.
+
+The minimap shows the park as a grey-and-brown patch with a ramp icon once you've unlocked it. Before that, it shows as a plain fenced yard.
+
+### Models
+
+There's one more script, `unity/Tools~/skatepark/skatepark.py`, in the shape of `rides.py`. Each piece is built to the height function in the code, and the two are checked against each other: `skatepark.py` prints each piece's profile, and a check compares it with `SkatePark.Surface`.
+
+- **Plaza:** quarter pipe, half pipe, kicker, funbox, bank, grind rail, ledge, coping and edging
+- **Track:** start hill with its gate, roller, tabletop, double, berm, track edging
+- **Yard:** fence and gate, the "Riders only" sign, benches, floodlights, a water fountain
+
+### Later
+
+- **Grinds.** Jump onto a rail or ledge and slide along it, with the board turned across it. This needs a "locked to a line" state for the ride, so it's its own PR.
+- **A time-trial mission.** A dirt track race using the existing `course`, `stopwatch` and `record` blocks, with `# race: yes`. It's a mission file, so no build is needed once the track is a course.
+- **Trick scores.** A combo counter in the plaza.
+- **Townsfolk.** Townsfolk riding in the park in the afternoons, once townsfolk ride at all.
 
 ## Unlocking and choosing
 
@@ -240,6 +329,8 @@ These need a build. Each one goes into `IMissionWorld`, `MissionScript`, `Missio
 - **Missions:** `drop-in` played through in `server/test/missions.test.ts` and `dotnet run --project unity/Tools~/Checks -- mission`.
 - **A `drop-in-smoke.sh`** in the style of `turkey-smoke.sh`.
 - **Model checks:** `rides.py` fails if any contract node is missing from a model.
+- **`skatepark` check:** for every town in `server/towns`, the park fits, sits on the outskirts and is clear of the gates, the airport, the zoo and the industrial wedge. Its gate is on a street you can reach, and no road or lot crosses it.
+- **`ramps` check:** `SkatePark.Surface` matches the profiles `skatepark.py` printed, and a rider sent at each piece at cruise does what the table says (rolls back from a quarter pipe, leaves a kicker, gets round a berm).
 
 ## Phasing
 
@@ -248,6 +339,7 @@ These need a build. Each one goes into `IMissionWorld`, `MissionScript`, `Missio
 3. **Riding.** The `Player` ride mode, mounting and dismounting, `SkatePose` and `PedalPose` with the shared IK helper, and the protocol's `ANIM_SKATE`, `ANIM_BIKE` and `wheels`.
 4. **Kickflip and bunny hop.**
 5. **Shop, mission, unlock and Ride box.** `Trade.Skate` and `Display.Skate`, guaranteed placement, the new blocks and waits, `drop-in.ink`, the `wheels` unlock, `ChooseRide`, and the server check.
+6. **The skate park.** The generator stage, `skatepark.py`'s pieces, the surface height and ramp riding, the gate per player, and the mission's last beat. It can be built alongside 5, since it only needs riding (3).
 
 ## Open questions
 
@@ -258,3 +350,5 @@ These need a build. Each one goes into `IMissionWorld`, `MissionScript`, `Missio
 - **Car cruise.** Is 11 right, or should cars go higher (12 to 13) to open a wider gap over the bike?
 - **Chases.** Does getting caught in a chase knock you off your ride?
 - **Townsfolk.** Should townsfolk ride too, as ambient life? Proposed: later, its own PR.
+- **The park before the unlock.** Should players without `wheels` see a plain fenced yard (proposed), or the park with its gate shut?
+- **The street editor.** An edited town's streets could cut across the park. Should the editor treat the park like the zoo, or move it?
