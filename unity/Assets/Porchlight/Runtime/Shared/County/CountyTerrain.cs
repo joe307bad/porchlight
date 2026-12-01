@@ -102,8 +102,8 @@ namespace Porchlight.County
             foreach (var hw in map.highways)
                 for (double s = 0; s <= hw.length; s += CELL / 2) Near(CountyMap.PointAt(hw, s));
             // The railway too (its stations are spaces, so flat already): flat either side of it, as a highway is.
-            if (map.rail != null)
-                for (double s = 0; s < map.rail.length; s += CELL / 2) Near(map.rail.PointAt(s));
+            foreach (var rl in map.Rails)
+                for (double s = 0; s < rl.length; s += CELL / 2) Near(rl.PointAt(s));
 
             // Rolling hills (two sizes of them), faded up from the flat.
             var noise = new SimplexNoise2D(new Rng("county:hills").Next);

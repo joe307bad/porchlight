@@ -3,7 +3,9 @@
 // the public towns, the same in every county (it's laid out from the public
 // towns alone). The server uses it for one thing: a rider aboard a train goes
 // faster than any car, so a move that says it's aboard (ride "train:<k>:<u>:<v>")
-// skips the speed check, and is held to being on the line instead.
+// skips the speed check, and is held to being on the line instead. Trains 0 and 1
+// are the County Loop's; 2 and 3 your own line's (the Home Line, round your own
+// towns: laid out from them, so not known here), held to the private side.
 // See docs/trains.md.
 
 import { readFileSync } from 'node:fs';
@@ -27,8 +29,8 @@ export interface RailInfo {
 
 /** How far (tiles) from the line's middle a rider may be: out to a track (2.5), across a carriage (1.5), and a step off it, and the lag of a train going by. */
 export const RAIL_REACH = 8;
-/** How long a train ride string is allowed to be, and what it looks like: train, its number, and where aboard (u along, v across). */
-const RIDE = /^train:([01]):(\d{1,2}(?:\.\d{1,3})?):(\d(?:\.\d{1,3})?)$/;
+/** How long a train ride string is allowed to be, and what it looks like: train, its number (0-1 the County Loop's, 2-3 your own line's), and where aboard (u along, v across). */
+const RIDE = /^train:([0-3]):(\d{1,2}(?:\.\d{1,3})?):(\d(?:\.\d{1,3})?)$/;
 
 /** Aboard a train: which, and where in its carriages. Null for anything else (a car's driver's session, or nothing). */
 export function parseTrainRide(ride: string): { train: number; u: number; v: number } | null {
@@ -37,6 +39,9 @@ export function parseTrainRide(ride: string): { train: number; u: number; v: num
 }
 
 export const isTrainRide = (ride: string): boolean => ride.startsWith('train:');
+
+/** Is train `k` (as parseTrainRide reads it) one of your own line's, not the County Loop's? */
+export const isHomeTrain = (k: number): boolean => k >= 2;
 
 export class RailLine {
   readonly info: RailInfo;

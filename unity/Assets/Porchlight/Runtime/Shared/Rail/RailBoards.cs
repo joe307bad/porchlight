@@ -32,13 +32,13 @@ namespace Porchlight.Rail
                 string to = "to " + Onward(line, k, st).name;
                 if (ts.standing == st)
                 {
-                    rows.Add(new Row { name = Timetable.NAMES[k], detail = to, when = ts.doorsOpen ? "Boarding" : "Departing", seconds = 0 });
+                    rows.Add(new Row { name = tt.Name(k), detail = to, when = ts.doorsOpen ? "Boarding" : "Departing", seconds = 0 });
                     continue;
                 }
                 var (arrives, _) = tt.NextAt(k, st, now);
                 if (arrives == long.MaxValue) continue;
                 double s = Math.Max(0, (arrives - now) / 1000.0);
-                rows.Add(new Row { name = Timetable.NAMES[k], detail = to, when = s < 1 ? "Due" : Clock(s), seconds = s });
+                rows.Add(new Row { name = tt.Name(k), detail = to, when = s < 1 ? "Due" : Clock(s), seconds = s });
             }
             return rows.OrderBy(r => r.seconds).ThenBy(r => r.name, StringComparer.Ordinal).ToList();
         }

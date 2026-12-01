@@ -105,11 +105,11 @@ test('the county map: every town that comes with the game, the highways, and onl
   // This server runs no simulation, and the map says so (Manage then says why it has no lights or people).
   assert.equal(map.sim, false, 'no simulation here');
   assert.ok(map.highways.length >= 5 && map.highways.every((h: number[]) => h.length >= 4 && h.length % 2 === 0));
-  // The County Loop: its line, a station by every public town, and both trains' timetables.
+  // The County Loop: its line, a station by every public town and one at the North junction, and both trains' timetables.
   assert.ok(map.rail && map.rail.points.length > 100 && map.rail.points.length % 2 === 0);
-  assert.equal(map.rail.stations.length, 4);
+  assert.equal(map.rail.stations.length, 5);
   assert.deepEqual(map.rail.trains.map((t: { name: string }) => t.name), ['Sunrise', 'Evening Star']);
-  assert.ok(map.rail.trains.every((t: { lap: number; s: number[] }) => t.lap > 60 && t.s.length >= Math.floor(t.lap)));
+  assert.ok(map.rail.trains.every((t: { lap: number; offset: number; s: number[] }) => t.lap > 60 && t.s.length >= Math.floor(t.lap) && typeof t.offset === 'number'));
   const other = (await api('someone', 'GET', '/mp/traffic/county')).json;
   assert.ok(!other.towns.some((t: { name: string }) => t.name === 'Hollow'), "someone else's town isn't on your map");
 });

@@ -133,7 +133,7 @@ export interface CountyMapJson {
     length: number;
     points: number[];
     stations: { name: string; town: string; at: [number, number]; box: [number, number, number, number] }[];
-    trains: { name: string; dir: number; lap: number; s: number[] }[];
+    trains: { name: string; dir: number; lap: number; offset: number; s: number[] }[];
   } | null;
 }
 
@@ -216,7 +216,7 @@ function railJson(): CountyMapJson['rail'] {
   if (railMade !== undefined) return railMade;
   const line = railLine();
   if (!line) return (railMade = null);
-  const tt = line.info.timetable as { trains?: { name: string; dir: number; lap: number; s: number[] }[] } | undefined;
+  const tt = line.info.timetable as { trains?: { name: string; dir: number; lap: number; offset: number; s: number[] }[] } | undefined;
   railMade = {
     length: line.info.length,
     points: line.info.points.flatMap(([x, y]) => [round1(x), round1(y)]),

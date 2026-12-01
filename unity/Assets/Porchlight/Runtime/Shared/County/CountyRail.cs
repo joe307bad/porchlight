@@ -48,34 +48,194 @@ namespace Porchlight.County
 
         static readonly Dictionary<string, RailLine> cache = new Dictionary<string, RailLine>();
 
-        /// <summary>The loop for this county (the same for every county with the same public towns), or null if there's no room for one.</summary>
-        public static RailLine Build(CountyMap map)
+        /// <summary>What a line's laid out from: the ground the highways in `roads` close in, its stations' towns, and more.</summary>
+        sealed class Spec
         {
-            var key = new System.Text.StringBuilder();
-            foreach (var s in map.spaces) if (s.kind == SpaceKind.Town && !s.isPrivate) key.Append(s.townKey).Append('|').Append(s.x0).Append(',').Append(s.y0).Append(';');
-            string k = key.ToString();
+            public int index;
+            public string name;
+            /// <summary>Every box the line keeps clear of (towns, plots, the junction).</summary>
+            public List<Space> towns = new List<Space>();
+            /// <summary>Those that get a station.</summary>
+            public HashSet<int> stops = new HashSet<int>();
+            /// <summary>The highways that close the ground in (the ring) and cross it (chords).</summary>
+            public List<Highway> roads = new List<Highway>();
+            /// <summary>Stations off the ring: beside this highway, at this side of this town (the junction's, on the North road).</summary>
+            public List<(Space town, Highway hw, Side side)> extra = new List<(Space, Highway, Side)>();
+            /// <summary>
+            /// More ground for the line, outside the ring: within tongueWidth / 2 of this path, clear only of the towns and of
+            /// tongueRoads (it crosses anything else on a bridge). The County Loop's, up to the North junction.
+            /// </summary>
+            public List<Vec2> tongue;
+            public double tongueWidth;
+            /// <summary>How far out past it the line may round the corners where it meets the rest (tiles).</summary>
+            public double tongueRound = TONGUE_ROUND;
+            public List<Highway> tongueRoads = new List<Highway>();
+            /// <summary>
+            /// Which end of the junction's straight the line turns round at (the far end of its way up from the rest):
+            /// the junction's end (the County Loop's, coming up from Porchlight) or the far end (your own, coming down from the junction).
+            /// </summary>
+            public bool turnFar;
+            /// <summary>Which side of the north road the junction's station is (1 east, -1 west).</summary>
+            public int extraEast;
+            /// <summary>How much further out from the north road than CLEAR_ROAD the junction's station and the way to it are (tiles).</summary>
+            public double extraOut;
+            /// <summary>The station both trains start their laps at: this town's.</summary>
+            public int first = -1;
+            public string key;
+        }
+
+        static RailLine Cached(Spec spec, CountyMap map)
+        {
             lock (cache)
             {
-                if (cache.TryGetValue(k, out var had)) return had;
+                if (cache.TryGetValue(spec.key, out var had)) return had;
             }
             RailLine line;
-            try { line = Lay(map); }
+            try { line = Lay(map, spec); }
             catch (Exception) { line = null; }
-            lock (cache) cache[k] = line;
+            lock (cache) cache[spec.key] = line;
             return line;
         }
 
-        /// <summary>The highways between two public towns.</summary>
-        static List<Highway> TownRoads(CountyMap map)
+        /// <summary>The County Loop for this county (the same for every county: it's laid out from the public towns, Porchlight's north road and the junction alone), or null if there's no room for one.</summary>
+        public static RailLine Build(CountyMap map)
         {
-            var o = new List<Highway>();
+            var spec = new Spec { index = 0, name = "County Loop" };
+            var key = new System.Text.StringBuilder("county|");
+            foreach (var s in map.spaces)
+                if (s.kind == SpaceKind.Town && !s.isPrivate)
+                {
+                    spec.towns.Add(s);
+                    spec.stops.Add(s.id);
+                    key.Append(s.townKey).Append('|').Append(s.x0).Append(',').Append(s.y0).Append(';');
+                }
             foreach (var hw in map.highways)
             {
                 var a = map.spaces[hw.a.space];
                 var b = map.spaces[hw.b.space];
-                if (a.kind == SpaceKind.Town && b.kind == SpaceKind.Town && !a.isPrivate && !b.isPrivate) o.Add(hw);
+                if (a.kind == SpaceKind.Town && b.kind == SpaceKind.Town && !a.isPrivate && !b.isPrivate) spec.roads.Add(hw);
             }
-            return o;
+            var porchlight = spec.towns.Find(t => t.place == Place.Porchlight);
+            if (porchlight != null) spec.first = porchlight.id;
+            // Up round Porchlight and the north road to the junction, where your own line meets it.
+            var j = map.junction;
+            var north = j == null || porchlight == null ? null : map.highways.Find(hw =>
+                (hw.a.space == porchlight.id && hw.b.space == j.id) || (hw.b.space == porchlight.id && hw.a.space == j.id));
+            if (north != null)
+            {
+                spec.towns.Add(j);
+                spec.stops.Add(j.id);
+                spec.extra.Add((j, north, hw0Side(north, j.id)));
+                spec.tongueRoads.Add(north);
+                spec.tongueWidth = TONGUE;
+                spec.tongue = Tongue(porchlight, j, north);
+                spec.extraEast = -1;
+                key.Append("junction|").Append(j.x0).Append(',').Append(j.y0);
+            }
+            spec.key = key.ToString();
+            return Cached(spec, map);
+        }
+
+        static Side hw0Side(Highway hw, int space) => hw.a.space == space ? hw.a.side : hw.b.side;
+
+        /// <summary>How wide the County Loop's way up to the junction is (tiles between its two sides).</summary>
+        const double TONGUE = 28;
+        /// <summary>How far out past its way up the County Loop may round the corners where it meets the rest (tiles).</summary>
+        const double TONGUE_ROUND = 45;
+        /// <summary>
+        /// How much further from the junction than a town's the junction's straight starts (tiles): room for the half circle
+        /// round at the top of the way up (TONGUE wide), and its far end still on the junction's half of the north road.
+        /// </summary>
+        const double JUNCTION_LEAD = 6;
+        /// <summary>How much further out from the north road your own line's junction station is than the County Loop's (tiles).</summary>
+        const double HOME_OUT = 20;
+        /// <summary>How much further from its town a station just round the town's corner starts its straight (tiles).</summary>
+        const double CORNER_LEAD = 16;
+
+        /// <summary>
+        /// The County Loop's way up to the junction: from the ground inside the ring west of Porchlight, north up its west side
+        /// (over the West road), east along its north side, and up beside the north road (its west side) to the junction.
+        /// </summary>
+        static List<Vec2> Tongue(Space porchlight, Space junction, Highway north)
+        {
+            double c = CLEAR_TOWN + TONGUE / 2;
+            var gate = CountyMap.PortPoint(porchlight, Side.West);
+            var path = new List<Vec2>
+            {
+                new Vec2(porchlight.x0 - c, gate.y + CLEAR_ROAD + 40),
+                new Vec2(porchlight.x0 - c, porchlight.y0 - c),
+            };
+            // Beside the north road (its west side), from Porchlight's north side up to the junction.
+            var beside = Beside(north, -1, junction.y0 + junction.height - 2, porchlight.y0 - c);
+            beside.Sort((a, b) => b.y.CompareTo(a.y));
+            if (beside.Count > 0) path.Add(new Vec2(beside[0].x, porchlight.y0 - c));
+            path.AddRange(beside);
+            return path;
+        }
+
+        /// <summary>
+        /// Points beside the north road on one side (1 east, -1 west), a little into its clearance (that cuts the way's
+        /// edge), between these two heights.
+        /// </summary>
+        static List<Vec2> Beside(Highway north, int east, double yTop, double yBottom, double more = 0)
+        {
+            double off = CLEAR_ROAD + TONGUE / 2 - 3 + more;
+            var beside = new List<Vec2>();
+            for (int i = 0; i < north.points.Count; i += 4)
+            {
+                int i0 = Math.Max(0, i - 2), i1 = Math.Min(north.points.Count - 1, i + 2);
+                var t = Geo.Sub(north.points[i1], north.points[i0]);
+                double l = Numbers.Hypot(t.x, t.y);
+                if (l <= 1e-9) continue;
+                var n = new Vec2(-t.y / l, t.x / l);
+                if (Math.Sign(n.x) != east) n = new Vec2(-n.x, -n.y);
+                var p = Geo.Add(north.points[i], Geo.Scale(n, off));
+                if (p.y > yBottom || p.y < yTop) continue;
+                beside.Add(p);
+            }
+            return beside;
+        }
+
+        /// <summary>
+        /// Your own line, round your own towns and the junction (where it meets the County Loop), or null if there's no room
+        /// or not enough to stop at (one town of your own, at least). It's all north of the private line, yours alone.
+        /// </summary>
+        public static RailLine BuildHome(CountyMap map)
+        {
+            var spec = new Spec { index = 1, name = "Home Line" };
+            var key = new System.Text.StringBuilder("home|");
+            foreach (var s in map.spaces)
+            {
+                bool mine = (s.kind == SpaceKind.Town && s.isPrivate) || s.kind == SpaceKind.Vacant || s.kind == SpaceKind.Junction;
+                if (!mine) continue;
+                spec.towns.Add(s);
+                if (s.kind != SpaceKind.Vacant) spec.stops.Add(s.id);
+                key.Append(s.kind).Append(':').Append(s.townKey).Append('|').Append(s.x0).Append(',').Append(s.y0).Append(',').Append(s.width).Append(',').Append(s.height).Append(';');
+            }
+            foreach (var hw in map.highways) if (hw.isPrivate) spec.roads.Add(hw);
+            if (map.junction != null) spec.first = map.junction.id;
+            // Down from the junction beside the north road (its east side, across it from the County Loop's platform),
+            // turning round just short of the private line: the change is over the road.
+            var j = map.junction;
+            var porchlight = map.spaces.Find(t => t.kind == SpaceKind.Town && t.place == Place.Porchlight);
+            var north = j == null || porchlight == null ? null : map.highways.Find(hw =>
+                (hw.a.space == porchlight.id && hw.b.space == j.id) || (hw.b.space == porchlight.id && hw.a.space == j.id));
+            if (north != null)
+            {
+                spec.extra.Add((j, north, hw0Side(north, j.id)));
+                spec.tongueRoads.Add(north);
+                spec.tongueWidth = TONGUE;
+                // (Out past the junction's east side, so its way back up runs on straight up beside the junction.)
+                spec.extraOut = HOME_OUT;
+                spec.tongueRound = 80;
+                spec.tongue = Beside(north, 1, j.y0 + j.height - 2, CountyMap.PRIVATE_LINE - 2, HOME_OUT);
+                spec.tongue.Sort((a, b) => a.y.CompareTo(b.y));
+                spec.turnFar = true;
+                spec.extraEast = 1;
+            }
+            if (!spec.towns.Exists(t => t.kind == SpaceKind.Town)) return null;
+            spec.key = key.ToString();
+            return Cached(spec, map);
         }
 
         sealed class Grid2
@@ -96,12 +256,18 @@ namespace Porchlight.County
             public Vec2 gate, d, n;
             /// <summary>The line's middle, and the near edge of the highway, from the gate's line out (tiles, along n).</summary>
             public double lineLat, roadLat;
-            public Vec2 Mid => Geo.Add(gate, Geo.Add(Geo.Scale(d, CLEAR_TOWN + RUNOUT_IN + RailLine.PLATFORM / 2), Geo.Scale(n, lineLat)));
-            public Vec2 A => Geo.Add(gate, Geo.Add(Geo.Scale(d, CLEAR_TOWN), Geo.Scale(n, lineLat)));
-            public Vec2 B => Geo.Add(gate, Geo.Add(Geo.Scale(d, CLEAR_TOWN + STRAIGHT), Geo.Scale(n, lineLat)));
+            /// <summary>How much further out than CLEAR_TOWN its straight starts (tiles): room to turn round at the end of the way up to the junction.</summary>
+            public double lead;
+            /// <summary>Where it turns round, at the end of a way up: 0 nowhere, 1 at A, 2 at B.</summary>
+            public int turn;
+            /// <summary>Just round the town's corner from its gate.</summary>
+            public bool cornered;
+            public Vec2 Mid => Geo.Add(gate, Geo.Add(Geo.Scale(d, CLEAR_TOWN + lead + RUNOUT_IN + RailLine.PLATFORM / 2), Geo.Scale(n, lineLat)));
+            public Vec2 A => Geo.Add(gate, Geo.Add(Geo.Scale(d, CLEAR_TOWN + lead), Geo.Scale(n, lineLat)));
+            public Vec2 B => Geo.Add(gate, Geo.Add(Geo.Scale(d, CLEAR_TOWN + lead + STRAIGHT), Geo.Scale(n, lineLat)));
         }
 
-        static RailLine Lay(CountyMap map)
+        static RailLine Lay(CountyMap map, Spec spec)
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
             bool debug = Environment.GetEnvironmentVariable("RAIL_DEBUG") != null;
@@ -110,10 +276,9 @@ namespace Porchlight.County
                 if (debug) Console.WriteLine($"  {what}: {watch.ElapsedMilliseconds} ms");
                 watch.Restart();
             }
-            var towns = new List<Space>();
-            foreach (var s in map.spaces) if (s.kind == SpaceKind.Town && !s.isPrivate) towns.Add(s);
-            var roads = TownRoads(map);
-            if (towns.Count < 2 || roads.Count < 2) return null;
+            var towns = spec.towns;
+            var roads = spec.roads;
+            if (spec.stops.Count < 2 || roads.Count < 2) return null;
 
             // The grid, round everything public.
             double minX = double.PositiveInfinity, minY = double.PositiveInfinity, maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
@@ -127,6 +292,12 @@ namespace Porchlight.County
                 {
                     minX = Math.Min(minX, p.x); minY = Math.Min(minY, p.y);
                     maxX = Math.Max(maxX, p.x); maxY = Math.Max(maxY, p.y);
+                }
+            if (spec.tongue != null)
+                foreach (var p in spec.tongue)
+                {
+                    minX = Math.Min(minX, p.x - spec.tongueWidth); minY = Math.Min(minY, p.y - spec.tongueWidth);
+                    maxX = Math.Max(maxX, p.x + spec.tongueWidth); maxY = Math.Max(maxY, p.y + spec.tongueWidth);
                 }
             const double M = 60;
             var g = new Grid2 { gx = Math.Floor((minX - M) / CELL) * CELL, gy = Math.Floor((minY - M) / CELL) * CELL };
@@ -165,6 +336,18 @@ namespace Porchlight.County
                 if (i < g.nx - 1) Seed(k + 1);
                 if (j > 0) Seed(k - g.nx);
                 if (j < g.ny - 1) Seed(k + g.nx);
+            }
+
+            // The County Loop's way up to the junction: inside too.
+            var inTongue = new bool[count];
+            // (And round it, wider: where the smoothing may round its corners off, over the roads it crosses.)
+            var nearTongue = new bool[count];
+            if (spec.tongue != null && spec.tongue.Count >= 2)
+            {
+                var path = Resample(spec.tongue, 0.75, closed: false);
+                Stamp(g, path, spec.tongueWidth / 2, (k, _) => inTongue[k] = true);
+                Stamp(g, path, spec.tongueWidth / 2 + spec.tongueRound, (k, _) => nearTongue[k] = true);
+                for (int k = 0; k < count; k++) if (inTongue[k]) outside[k] = false;
             }
 
             // A highway with the inside on both sides of it crosses it (a chord): the line goes over it,
@@ -210,12 +393,18 @@ namespace Porchlight.County
                 }
             foreach (var hw in ring)
                 Stamp(g, hw.points, CLEAR_ROAD + 8, (k, d) => { if (d < toRoad[k]) toRoad[k] = (float)d; });
+            // On the way up to the junction, clear only of its own roads: it goes over the rest.
+            var toTongueRoad = new float[count];
+            for (int k = 0; k < count; k++) toTongueRoad[k] = float.PositiveInfinity;
+            foreach (var hw in spec.tongueRoads)
+                Stamp(g, hw.points, CLEAR_ROAD + 8, (k, d) => { if (d < toTongueRoad[k]) toTongueRoad[k] = (float)d; });
+            float RoadDist(int k) => inTongue[k] ? toTongueRoad[k] : toRoad[k];
 
             Lap("distances");
             // The ground the line goes round the edge of: inside, clear of towns and the ring.
             var mask = new byte[count];
             for (int k = 0; k < count; k++)
-                if (!outside[k] && toTown[k] >= CLEAR_TOWN && toRoad[k] >= CLEAR_ROAD) mask[k] = 1;
+                if (!outside[k] && toTown[k] >= CLEAR_TOWN && RoadDist(k) >= CLEAR_ROAD) mask[k] = 1;
             KeepLargest(g, mask);
             var rings = Geo.TraceCellOutlines(mask, g.nx, g.ny);
             if (rings.Count == 0) return null;
@@ -232,40 +421,69 @@ namespace Porchlight.County
                 var (ci, cj) = g.CellOf(p);
                 if (!g.In(ci, cj)) return false;
                 int k = g.Index(ci, cj);
-                return !outside[k] && toTown[k] >= CLEAR_TOWN - CELL && toRoad[k] >= CLEAR_ROAD - CELL;
+                return !outside[k] && toTown[k] >= CLEAR_TOWN - CELL && RoadDist(k) >= CLEAR_ROAD - CELL;
+            }
+            bool Tongue(Vec2 p)
+            {
+                var (ci, cj) = g.CellOf(p);
+                return g.In(ci, cj) && inTongue[g.Index(ci, cj)];
             }
             var byTown = new List<List<Candidate>>();
             foreach (var town in towns)
             {
+                if (!spec.stops.Contains(town.id)) continue;
                 var list = new List<Candidate>();
-                foreach (var hw in ring)
+                var by = new List<(Highway hw, Side? side, bool extra)>();
+                foreach (var hw in ring) by.Add((hw, hw.a.space == town.id ? hw.a.side : hw.b.space == town.id ? hw.b.side : (Side?)null, false));
+                foreach (var (et, ehw, es) in spec.extra) if (et.id == town.id) by.Add((ehw, es, true));
+                foreach (var (hw, side, extra) in by)
                 {
-                    Side? side = hw.a.space == town.id ? hw.a.side : hw.b.space == town.id ? hw.b.side : (Side?)null;
                     if (side == null) continue;
                     var gate = CountyMap.PortPoint(town, side.Value);
                     var d = Compass.Outward(side.Value);
                     foreach (int sgn in new[] { 1, -1 })
                     {
                         var n = new Vec2(-d.y * sgn, d.x * sgn);
+                        if (extra && spec.extraEast != 0 && Math.Sign(n.x) != spec.extraEast) continue;
                         // How far the highway strays toward this side along the station's length (it winds a little).
-                        double road = double.NegativeInfinity;
-                        foreach (var p in hw.points)
+                        double Strays(double lead)
                         {
-                            var rel = Geo.Sub(p, gate);
-                            double along = Geo.Dot(rel, d);
-                            if (along < -1 || along > CLEAR_TOWN + STRAIGHT + 4) continue;
-                            road = Math.Max(road, Geo.Dot(rel, n));
+                            double most = double.NegativeInfinity;
+                            foreach (var p in hw.points)
+                            {
+                                var rel = Geo.Sub(p, gate);
+                                double along = Geo.Dot(rel, d);
+                                if (along < -1 || along > CLEAR_TOWN + lead + STRAIGHT + 4) continue;
+                                most = Math.Max(most, Geo.Dot(rel, n));
+                            }
+                            return most;
                         }
+                        double road = Strays(extra ? JUNCTION_LEAD : 0);
                         if (double.IsNegativeInfinity(road)) continue;
-                        var c = new Candidate { town = town, side = side.Value, hw = hw, gate = gate, d = d, n = n, roadLat = road, lineLat = road + CLEAR_ROAD };
-                        // Its ground all on its own town's half of the highway (that town's room's).
-                        if (CLEAR_TOWN + STRAIGHT + 2 > hw.length / 2) continue;
+                        var c = new Candidate { town = town, side = side.Value, hw = hw, gate = gate, d = d, n = n, roadLat = road, lineLat = road + CLEAR_ROAD + (extra ? spec.extraOut : 0), lead = extra && !spec.turnFar ? JUNCTION_LEAD : 0, turn = !extra ? 0 : spec.turnFar ? 2 : 1 };
+                        // Not just round the town's corner (a narrow town), if there's another way: the line would turn round
+                        // it and straight into the platform's.
+                        double edge = c.n.x > 0.5 ? town.x0 + town.width - gate.x : c.n.x < -0.5 ? gate.x - town.x0 : c.n.y > 0.5 ? town.y0 + town.height - gate.y : gate.y - town.y0;
+                        c.cornered = !extra && Math.Abs(edge - c.lineLat) < CORNER;
+                        // (If it must be, its straight starts further out: room to come round the corner first.)
+                        if (c.cornered)
+                        {
+                            c.lead = CORNER_LEAD;
+                            c.roadLat = Strays(CORNER_LEAD);
+                            c.lineLat = c.roadLat + CLEAR_ROAD;
+                        }
+                                                // Its ground all on its own town's half of the highway (that town's room's).
+                        if (CLEAR_TOWN + c.lead + STRAIGHT + 2 > hw.length / 2) continue;
                         // The whole straight on the ground the line goes round.
                         bool ok = true;
-                        for (double a = 0; a <= STRAIGHT && ok; a += 4) ok = Clear(Geo.Add(c.A, Geo.Scale(d, a)));
+                        // (Only the junction's on the way up to it: a town's station stays on the ring.)
+                        for (double a = 0; a <= STRAIGHT && ok; a += 4) ok = Clear(Geo.Add(c.A, Geo.Scale(d, a))) && (extra || !Tongue(Geo.Add(c.A, Geo.Scale(d, a))));
                         if (ok) list.Add(c);
                     }
                 }
+                // The junction's by the north road if it can be (where the change is), not round the ring.
+                if (list.Exists(c => c.turn != 0)) list.RemoveAll(c => c.turn == 0);
+                if (list.Exists(c => !c.cornered)) list.RemoveAll(c => c.cornered);
                 byTown.Add(list);
             }
             var chosen = Spread(byTown);
@@ -281,7 +499,7 @@ namespace Porchlight.County
                 var (ci, cj) = g.CellOf(p);
                 if (!g.In(ci, cj)) return false;
                 int k = g.Index(ci, cj);
-                return !outside[k] && toRoad[k] >= CLEAR_ROAD - GIVE;
+                return nearTongue[k] ? toTongueRoad[k] >= CLEAR_ROAD - GIVE : !outside[k] && toRoad[k] >= CLEAR_ROAD - GIVE;
             }
             // Kept off the towns: out from each side to CLEAR_TOWN - GIVE, and round each corner wide (CORNER).
             Vec2 Push(Vec2 p)
@@ -315,7 +533,7 @@ namespace Porchlight.County
             }
             var smooth = BlendEnds(Smooth(dense, straight, Room, Push, SMOOTHING), platform, Room, Push);
             Lap("smooth");
-            var line = new RailLine { points = Resample(smooth, SAMPLE, closed: true) };
+            var line = new RailLine { index = spec.index, name = spec.name, points = Resample(smooth, SAMPLE, closed: true) };
             line.Measure();
 
             Lap("measure");
@@ -325,7 +543,7 @@ namespace Porchlight.County
             {
                 var mid = c.Mid;
                 var (s, _) = line.Nearest(mid);
-                var far = Geo.Add(c.gate, Geo.Scale(c.d, CLEAR_TOWN + STRAIGHT));
+                var far = Geo.Add(c.gate, Geo.Scale(c.d, CLEAR_TOWN + c.lead + STRAIGHT));
                 double near = c.roadLat - c.lineLat + FORECOURT_FROM, back = RailLine.TRACK + Carriage.WIDTH / 2 + 1.5;
                 // Its ground: from the town's edge out past the straight, from the highway's verge to past the far track.
                 var p0 = Geo.Add(c.gate, Geo.Scale(c.n, c.lineLat + near));
@@ -340,15 +558,18 @@ namespace Porchlight.County
                     case Side.East: x0 = Math.Max(x0, c.town.x0 + c.town.width); break;
                     default: x1 = Math.Min(x1, c.town.x0); break;
                 }
+                bool junction = c.town.kind == SpaceKind.Junction;
                 stations.Add(new RailStation
                 {
-                    name = c.town.name, town = c.town.place, townKey = c.town.townKey, gate = c.side, highway = c.hw.id, gateAt = c.gate,
+                    name = junction ? "North Junction" : c.town.name, town = junction ? (Place)(-1) : c.town.place, townKey = junction ? null : c.town.townKey,
+                    junction = junction, gate = c.side, highway = c.hw.id, gateAt = c.gate,
                     s = s, at = line.PointAt(s), along = line.Along(s), toRoad = new Vec2(-c.n.x, -c.n.y),
                     x0 = x0, y0 = y0, width = x1 - x0, height = y1 - y0,
                 });
             }
             stations.Sort((a, b) => a.s.CompareTo(b.s));
-            int first = Math.Max(0, stations.FindIndex(st => st.town == Place.Porchlight));
+            var firstTown = towns.Find(t => t.id == spec.first);
+            int first = Math.Max(0, firstTown == null ? -1 : stations.FindIndex(st => firstTown.kind == SpaceKind.Junction ? st.junction : !st.junction && st.town == firstTown.place));
             for (int i = 0; i < stations.Count; i++)
             {
                 var st = stations[(first + i) % stations.Count];
@@ -549,23 +770,63 @@ namespace Porchlight.County
             for (int i = 0; i < n; i++) rot.Add(dense[(origin + i) % n]);
             dense = rot;
             var cuts = new List<(int from, int to, List<Vec2> with, Vec2 mid)>();
+            var held = new List<List<Vec2>>();
             foreach (var c in stations)
             {
-                int ia = Nearest(c.A), ib = Nearest(c.B);
+                // The junction's, at the top of the way up to it: the turn round held too (a half circle from the far
+                // side over to the straight), or the band, drawn tight, would pull the top of the way up into a point.
+                var run = new List<Vec2>();
+                var hold = new List<Vec2>();
+                if (c.turn == 1)
+                {
+                    double R = TONGUE / 2 - 2;
+                    var centre = Geo.Add(c.A, Geo.Scale(c.n, R));
+                    var across = Geo.Add(c.A, Geo.Scale(c.n, 2 * R));
+                    run.AddRange(Line(Geo.Add(across, Geo.Scale(c.d, 8)), across));
+                    int steps = Math.Max(8, (int)Math.Ceiling(Math.PI * R / BAND));
+                    for (int k = 1; k < steps; k++)
+                    {
+                        double th = Math.PI * k / steps;
+                        run.Add(Geo.Add(centre, Geo.Add(Geo.Scale(c.n, R * Math.Cos(th)), Geo.Scale(c.d, -R * Math.Sin(th)))));
+                    }
+                    hold.AddRange(run);
+                }
+                run.AddRange(Line(c.A, c.B));
+                if (c.turn == 2)
+                {
+                    // Round at the far end instead, back up the other side.
+                    double R = TONGUE / 2 - 2;
+                    var centre = Geo.Add(c.B, Geo.Scale(c.n, R));
+                    var across = Geo.Add(c.B, Geo.Scale(c.n, 2 * R));
+                    int steps = Math.Max(8, (int)Math.Ceiling(Math.PI * R / BAND));
+                    for (int k = 1; k < steps; k++)
+                    {
+                        double th = Math.PI * k / steps;
+                        var q = Geo.Add(centre, Geo.Add(Geo.Scale(c.n, -R * Math.Cos(th)), Geo.Scale(c.d, R * Math.Sin(th))));
+                        run.Add(q);
+                        hold.Add(q);
+                    }
+                    foreach (var q in Line(across, Geo.Sub(across, Geo.Scale(c.d, 8)))) { run.Add(q); hold.Add(q); }
+                }
+                held.Add(hold);
+                int ia = Nearest(run[0]), ib = Nearest(run[run.Count - 1]);
                 List<Vec2> with;
                 int from, to;
                 if (ia <= ib)
                 {
                     from = ia; to = ib;
-                    with = Line(c.A, c.B);
+                    with = run;
                 }
                 else
                 {
                     from = ib; to = ia;
-                    with = Line(c.B, c.A);
+                    with = new List<Vec2>(run);
+                    with.Reverse();
                 }
                 cuts.Add((from, to, with, c.Mid));
             }
+            var turns = new HashSet<Vec2>();
+            foreach (var h in held) foreach (var q in h) turns.Add(q);
             cuts.Sort((a, b) => a.from.CompareTo(b.from));
             var o = new List<Vec2>();
             straight = new List<bool>();
@@ -581,7 +842,7 @@ namespace Porchlight.County
                 {
                     o.Add(with[q]);
                     straight.Add(true);
-                    platform.Add(Geo.Dist(with[q], mid) <= RailLine.PLATFORM / 2 + 5);
+                    platform.Add(Geo.Dist(with[q], mid) <= RailLine.PLATFORM / 2 + 5 || turns.Contains(with[q]));
                 }
                 at = to + 1;
             }
@@ -665,6 +926,8 @@ namespace Porchlight.County
                     for (int k = 1; k < span; k++) if (keep[((e + dir * k) % n + n) % n]) clear = false;
                     if (!clear) continue;
                     var tq = Tangent(q);
+                    // Not round a hairpin (the top of the way up to the junction): the band at q heading on much the same way.
+                    if (Geo.Dot(t, dir > 0 ? tq : new Vec2(-tq.x, -tq.y)) < -0.5) continue;
                     double d = Geo.Dist(p[e], p[q]);
                     // Hermite from the straight's end (going on along it) to the band at q (going its way).
                     var m0 = Geo.Scale(t, d);
@@ -724,16 +987,18 @@ namespace Porchlight.County
             if (line == null) return;
             foreach (var st in line.stations)
             {
-                if (st.space >= 0 && st.space < map.spaces.Count && map.spaces[st.space].kind == SpaceKind.Station) continue;
+                if (st.space >= 0 && st.space < map.spaces.Count && map.spaces[st.space].kind == SpaceKind.Station && map.spaces[st.space].line == line.index && map.spaces[st.space].station == st.id) continue;
                 var s = new Space
                 {
-                    id = map.spaces.Count, kind = SpaceKind.Station, name = st.name + " station", place = st.town, townKey = st.townKey,
-                    x0 = st.x0, y0 = st.y0, width = st.width, height = st.height, station = st.id,
+                    id = map.spaces.Count, kind = SpaceKind.Station, name = st.junction ? st.name + " (" + line.name + ")" : st.name + " station", place = st.town, townKey = st.townKey,
+                    isPrivate = line.index == 1 || st.townKey == null,
+                    x0 = st.x0, y0 = st.y0, width = st.width, height = st.height, station = st.id, line = line.index,
                 };
                 map.spaces.Add(s);
                 st.space = s.id;
             }
-            map.rail = line;
+            if (line.index == 1) map.homeRail = line;
+            else map.rail = line;
         }
     }
 }

@@ -5,6 +5,12 @@
 // at ACCEL, keeps under CRUISE and under what each bend allows (LATERAL), and
 // slows at BRAKE to stop at the next platform's middle. Both stand at the first
 // station (Porchlight) at the start of every lap of theirs.
+//
+// Two lines, two trains each: the County Loop round the public towns, and your
+// own line round your towns (CountyRail). They meet at the North junction: each
+// stands HOLD seconds there, long enough to walk from one platform to the other,
+// and your line's trains are timed to the County Loop's (Meet), so each of its
+// trains pulls in with one of yours already there and waiting.
 
 using System;
 using System.Collections.Generic;
@@ -41,12 +47,27 @@ namespace Porchlight.Rail
         public const double LATERAL = 7;
         /// <summary>Seconds at each station, and when in that the doors open and close.</summary>
         public const double DWELL = 22, DOORS_OPEN = 1.5, DOORS_CLOSE = DWELL - 3.5;
+        /// <summary>How long before it leaves a train's doors shut (s).</summary>
+        public const double DOORS_SHUT_BEFORE = DWELL - DOORS_CLOSE;
+        /// <summary>
+        /// Seconds at the junction, where the two lines meet: both trains stand there together this long at least, so
+        /// you can walk from one platform to the other (they're a short walk apart, over the junction) and still catch it.
+        /// </summary>
+        public const double HOLD = 50;
+        /// <summary>The County Loop's trains, and your own line's.</summary>
         public static readonly string[] NAMES = { "Sunrise", "Evening Star" };
+        public static readonly string[] HOME_NAMES = { "Hearthside", "Homeward" };
+        /// <summary>This line's trains' names.</summary>
+        public readonly string[] names;
+        /// <summary>Seconds added to the clock for each train (your line's, to meet the County Loop's at the junction: Meet).</summary>
+        public readonly double[] offset = new double[TRAINS];
         const double STEP = 0.5;
 
         sealed class Run
         {
             public int from, to;
+            /// <summary>Seconds it stands at `from` before it goes.</summary>
+            public double dwell = DWELL;
             /// <summary>Where it starts (s) and how far (along the train's way).</summary>
             public double s0, dist;
             /// <summary>Time and distance along it, every STEP tiles.</summary>
@@ -61,9 +82,10 @@ namespace Porchlight.Rail
 
         public static int DirOf(int train) => train == 0 ? 1 : -1;
 
-        public Timetable(RailLine line)
+        public Timetable(RailLine line, string[] names = null)
         {
             this.line = line;
+            this.names = names ?? (line.index == 1 ? HOME_NAMES : NAMES);
             int n = line.stations.Count;
             for (int k = 0; k < TRAINS; k++)
             {
@@ -79,10 +101,12 @@ namespace Porchlight.Rail
                     var b = line.stations[order[(i + 1) % n]];
                     double dist = line.Ahead(a.s, b.s, dir);
                     if (n == 1) dist = line.length;
-                    runs[k].Add(Profile(a.id, b.id, a.s, dist, dir));
+                    var run = Profile(a.id, b.id, a.s, dist, dir);
+                    if (a.junction) run.dwell = HOLD;
+                    runs[k].Add(run);
                 }
                 double total = 0;
-                foreach (var r in runs[k]) total += r.Time + DWELL;
+                foreach (var r in runs[k]) total += r.Time + r.dwell;
                 lap[k] = total;
             }
         }
@@ -119,7 +143,55 @@ namespace Porchlight.Rail
         }
 
         /// <summary>Seconds into train `k`'s lap at this moment (ms since 1970).</summary>
-        public double Phase(int k, long moment) => lap[k] > 0 ? Numbers.Mod(moment / 1000.0, lap[k]) : 0;
+        public double Phase(int k, long moment) => lap[k] > 0 ? Numbers.Mod(moment / 1000.0 + offset[k], lap[k]) : 0;
+
+        /// <summary>Train `k`'s name.</summary>
+        public string Name(int k) => names[k];
+
+        /// <summary>Seconds into its lap that train `k` pulls in at station `st` (-1: it doesn't).</summary>
+        public double ArriveAt(int k, int st)
+        {
+            double t = 0;
+            foreach (var r in runs[k])
+            {
+                if (r.from == st) return t;
+                t += r.dwell + r.Time;
+            }
+            return -1;
+        }
+
+        /// <summary>Seconds train `k` stands at station `st`.</summary>
+        public double DwellAt(int k, int st)
+        {
+            foreach (var r in runs[k]) if (r.from == st) return r.dwell;
+            return DWELL;
+        }
+
+        /// <summary>
+        /// Your own line's trains timed to the County Loop's: each of `home`'s laps made a whole number of `county`'s (the
+        /// time it's short spread over its stops, so it waits a little at each), and each of its trains set to pull in at
+        /// the junction just as its partner (the same number) on the County Loop does. Both then stand there HOLD seconds or
+        /// more together, so whichever you're off, the other's there. The County Loop's own times are never changed (they're
+        /// the same for every county: yours aren't).
+        /// </summary>
+        public static void Meet(Timetable county, Timetable home)
+        {
+            int ja = county.line.stations.FindIndex(st => st.junction), jb = home.line.stations.FindIndex(st => st.junction);
+            if (ja < 0 || jb < 0) return;
+            for (int k = 0; k < TRAINS; k++)
+            {
+                double P = county.lap[k];
+                var list = home.runs[k];
+                if (P <= 0 || list.Count == 0) continue;
+                int laps = Math.Max(1, (int)Math.Ceiling(home.lap[k] / P - 1e-9));
+                double period = laps * P, extra = period - home.lap[k];
+                foreach (var r in list) r.dwell += extra / list.Count;
+                home.lap[k] = period;
+                double ta = county.ArriveAt(k, ja), tb = home.ArriveAt(k, jb);
+                // Both in at the junction at the same moment: (T + offset) mod lap is each's arrival in its lap.
+                home.offset[k] = Numbers.Mod(tb - ta + county.offset[k], period);
+            }
+        }
 
         /// <summary>Train `k` at this moment (ms since 1970).</summary>
         public TrainState State(int k, long moment) => StateAt(k, Phase(k, moment));
@@ -135,16 +207,16 @@ namespace Porchlight.Rail
             for (int i = 0; i < list.Count; i++)
             {
                 var r = list[i];
-                if (t < DWELL)
+                if (t < r.dwell)
                 {
                     o.s = line.Wrap(r.s0);
                     o.standing = r.from;
                     o.next = r.from;
-                    o.doorsOpen = t >= DOORS_OPEN && t < DOORS_CLOSE;
-                    o.untilDoors = DWELL - t;
+                    o.doorsOpen = t >= DOORS_OPEN && t < r.dwell - DOORS_SHUT_BEFORE;
+                    o.untilDoors = r.dwell - t;
                     return o;
                 }
-                t -= DWELL;
+                t -= r.dwell;
                 if (t < r.Time)
                 {
                     int lo = 0, hi = r.t.Count - 1;
@@ -186,9 +258,9 @@ namespace Porchlight.Rail
                 for (int i = 0; i < list.Count; i++)
                 {
                     var r = list[i];
-                    double open = lapStart + pass * lap[k] + t + DOORS_OPEN, close = lapStart + pass * lap[k] + t + DOORS_CLOSE;
+                    double open = lapStart + pass * lap[k] + t + DOORS_OPEN, close = lapStart + pass * lap[k] + t + r.dwell - DOORS_SHUT_BEFORE;
                     if (r.from == st && close * 1000 > moment) return ((long)Math.Round(open * 1000), (long)Math.Round(close * 1000));
-                    t += DWELL + r.Time;
+                    t += r.dwell + r.Time;
                     if (i == list.Count - 1) t = 0;
                 }
             return (long.MaxValue, long.MaxValue);
@@ -200,13 +272,13 @@ namespace Porchlight.Rail
             var list = runs[k];
             int start = list.FindIndex(r => r.from == a);
             if (start < 0 || a == b) return 0;
-            double t = DWELL - DOORS_CLOSE;
+            double t = DOORS_SHUT_BEFORE;
             for (int i = 0; i < list.Count; i++)
             {
                 var r = list[(start + i) % list.Count];
                 t += r.Time;
                 if (r.to == b) return t + DOORS_OPEN;
-                t += DWELL;
+                t += list[(start + i + 1) % list.Count].dwell;
             }
             return double.PositiveInfinity;
         }
@@ -240,7 +312,7 @@ namespace Porchlight.Rail
                     var st = StateAt(k, t);
                     samples.Add(Numbers.Round(st.s * 100) / 100);
                 }
-                trains.Add(new Dictionary<string, object> { ["name"] = NAMES[k], ["dir"] = (double)DirOf(k), ["lap"] = Numbers.Round(lap[k] * 1000) / 1000, ["s"] = samples });
+                trains.Add(new Dictionary<string, object> { ["name"] = names[k], ["dir"] = (double)DirOf(k), ["lap"] = Numbers.Round(lap[k] * 1000) / 1000, ["offset"] = Numbers.Round(offset[k] * 1000) / 1000, ["s"] = samples });
             }
             return new Dictionary<string, object> { ["dwell"] = DWELL, ["trains"] = trains };
         }

@@ -28,6 +28,17 @@ static class RailCheck
         var line = CountyRail.Build(map);
         Console.WriteLine($"laid out in {(DateTime.UtcNow - t0).TotalMilliseconds:0} ms");
         if (line == null) { Fail("no line"); return 1; }
+        // RAIL_DUMP=x0,y0,x1,y1: the line's points in that box (to look at a bend).
+        var dump = Environment.GetEnvironmentVariable("RAIL_DUMP");
+        if (dump != null)
+        {
+            var b = dump.Split(',').Select(double.Parse).ToArray();
+            for (int i = 0; i < line.points.Count; i += 2)
+            {
+                var p = line.points[i];
+                if (p.x >= b[0] && p.y >= b[1] && p.x <= b[2] && p.y <= b[3]) Console.WriteLine($"  pt {N(line.at[i])}: {N(p.x)},{N(p.y)} bend {line.bend[i]:0.000}");
+            }
+        }
         Console.WriteLine($"the loop: {N(line.length)} tiles ({N(line.length * 4 / 1000)} km), {line.points.Count} points, {line.stations.Count} stations, {line.bridges.Count} bridges");
 
         // Stations: one for each public town, in order along the line.
@@ -46,8 +57,11 @@ static class RailCheck
         string nearTownAt = "", nearRoadAt = "";
         foreach (var p in line.points)
         {
-            if (CountyMap.IsPrivateGround(p)) { Fail($"the line goes onto the private side at {N(p.x)},{N(p.y)}"); break; }
-            foreach (var s in publicTowns)
+            // Only up to the junction (between it and the private line, beside the north road), where your own line meets it.
+            var jn = map.junction;
+            bool approach = jn != null && p.y >= jn.y0 + jn.height && Math.Abs(p.x - (jn.x0 + jn.width / 2.0)) < 60;
+            if (CountyMap.IsPrivateGround(p) && !approach) { Fail($"the line goes onto the private side at {N(p.x)},{N(p.y)}"); break; }
+            foreach (var s in publicTowns.Append(map.junction))
             {
                 double d = CountyMap.DistanceTo(s, p);
                 if (d < nearTown) { nearTown = d; nearTownAt = $"{s.name} at {N(p.x)},{N(p.y)}"; }
@@ -111,7 +125,7 @@ static class RailCheck
                 for (int x = st.x0; x <= st.x0 + st.width; x += 2)
                 {
                     string room = map.RoomAt(new Vec2(x + 0.5, y + 0.5));
-                    if (room != st.townKey && !(x + 0.5 > st.x0 + st.width || y + 0.5 > st.y0 + st.height))
+                    if (room != (st.townKey ?? map.northRoom) && !(x + 0.5 > st.x0 + st.width || y + 0.5 > st.y0 + st.height))
                     {
                         Fail($"{st.name}'s ground at {x},{y} is {room}'s room's, not its town's");
                         goto nextStation;
@@ -125,9 +139,32 @@ static class RailCheck
         foreach (var st in line.stations)
         {
             var sp = stationMap.spaces[st.space];
-            if (stationMap.RoomOf(sp) != st.townKey) Fail($"{sp.name}'s room isn't its town's");
+            if (stationMap.RoomOf(sp) != (st.townKey ?? stationMap.northRoom)) Fail($"{sp.name}'s room isn't its town's");
             var here = stationMap.SpaceAt(st.at);
             if (here != sp) Fail($"on {st.name}'s platform you're in {here?.name ?? "nowhere"}, not its station");
+        }
+
+        // Clear of every account's own highways (they wind with its towns' sizes; the County Loop is the same for all).
+        {
+            double worst = double.PositiveInfinity;
+            string worstAt = "";
+            var rng = new Rng("rail:mine");
+            for (int v = 0; v < 24; v++)
+            {
+                var list = new List<PlacedTown>(towns);
+                for (int i = 0; i < 3; i++)
+                    if (rng.Chance(0.75)) list.Add(new PlacedTown { place = CountyMap.MineSlot(i), name = "Mine " + i, key = "seed=mine" + i + v, width = 16 * rng.Int(2, 16), height = 16 * rng.Int(2, 16) });
+                var vm = CountyMap.Build(list, "acct-v" + v);
+                foreach (var hw in vm.highways.Where(h => h.isPrivate))
+                    foreach (var p in line.points)
+                    {
+                        if (p.y > -40) continue;
+                        double d = CountyMap.Nearest(hw, p).dist;
+                        if (d < worst) { worst = d; worstAt = $"{hw.name} at {N(p.x)},{N(p.y)}"; }
+                    }
+            }
+            Console.WriteLine($"nearest any account's own highway: {N(worst)} tiles ({worstAt})");
+            if (worst < 10) Fail($"the County Loop comes within {N(worst)} of {worstAt}");
         }
 
         // The same line whatever towns of your own there are.
@@ -135,7 +172,8 @@ static class RailCheck
         {
             var list = new List<PlacedTown>(towns);
             for (int i = 0; i < mine; i++) list.Add(new PlacedTown { place = CountyMap.MineSlot(i), name = "Mine " + i, key = "seed=mine" + i, width = 128, height = 128 });
-            var other = CountyRail.Build(CountyMap.Build(list, "acct" + mine));
+            var otherMap = CountyMap.Build(list, "acct" + mine);
+            var other = CountyRail.Build(otherMap);
             if (other == null || Math.Abs(other.length - line.length) > 1e-6 || other.stations.Count != line.stations.Count) Fail($"with {mine} towns of your own, a different line");
         }
 
@@ -180,11 +218,14 @@ static class RailCheck
             {
                 if (b.id <= a.id) continue;
                 var (k, ride) = tt.Quicker(a.id, b.id);
-                var (drive, through) = Drive(map, map.towns[a.town], map.towns[b.town]);
+                Space Of(RailStation st) => st.town >= 0 ? map.towns[st.town] : map.junction;
+                var (drive, through) = Drive(map, Of(a), Of(b));
                 Console.WriteLine($"  {a.name} → {b.name}: {N(ride)} s on {Timetable.NAMES[k]}; {N(drive)} s by car{(through > 0 ? $" (through {through} town{(through > 1 ? "s" : "")})" : "")}");
-                if (through > 0 && ride > drive) slower++;
+                // (Within a quarter: the way up to the junction and back, for the change to your own line, makes the
+                // loop long the other way round, so a train from one side of the county to the other can lose a little.)
+                if (through > 0 && ride > drive * 1.25) slower++;
             }
-        if (slower > 0) Fail($"{slower} trips across a town are slower by train than by car");
+        if (slower > 0) Fail($"{slower} trips across a town are much slower by train than by car");
 
         // Station ground: built as a space, walkable from the highway's verge over the crossing to the platform, not on the tracks.
         {
@@ -224,7 +265,7 @@ static class RailCheck
                 if (path == null) Fail($"{st.name}'s station: no path to it");
                 else
                 {
-                    var town = stationMap.spaces.First(x => x.kind == SpaceKind.Town && x.place == st.town);
+                    var town = st.town >= 0 ? stationMap.spaces.First(x => x.kind == SpaceKind.Town && x.place == st.town) : stationMap.junction;
                     var startW = sp.ToWorld(path[0]);
                     double fromTown = CountyMap.DistanceTo(town, startW);
                     int off = 0, pathTiles = 0;
@@ -332,16 +373,116 @@ static class RailCheck
             else if (!RailRide.OnPlatformAt(line.stations[2], off.Value)) Fail($"got off at {N(off.Value.x)},{N(off.Value.y)}: not Ember Crossing's platform");
             else Console.WriteLine($"  rode Sunrise from Lanternport to Ember Crossing, off at {N(off.Value.x)},{N(off.Value.y)}");
             if (RailRide.ParseTag("train:1:9.12:0.75") is not (1, var tagged) || Math.Abs(tagged.x - 9.12) > 1e-9) Fail("a ride tag doesn't read back");
+            // Your own line's trains are 2 and 3 in a tag (RailRide.Global), the County Loop's 0 and 1.
+            if (RailRide.ParseTag("train:3:2:1") is not (3, _) || RailRide.LineOfTrain(3) != 1 || RailRide.Of(3) != 1 || RailRide.Global(1, 0) != 2) Fail("your own line's trains aren't 2 and 3 in a ride tag");
+            if (RailRide.ParseTag("train:4:2:1") != null) Fail("a ride tag for a train there isn't reads");
         }
 
-        // The gates the stations are by, as every town's life has them (RailCommute, by seed), are the line's.
-        foreach (var st in line.stations)
+        // Your own line (the Home Line): laid out from your towns, wholly on the private side, a station for each and one at
+        // the junction; and timed with the County Loop so the change there is straight across, each way.
+        {
+            var rng = new Rng("rail:home");
+            int built = 0;
+            int variants = int.TryParse(Environment.GetEnvironmentVariable("RAIL_HOMES"), out var hv) ? hv : 8;
+            for (int v = 0; v < variants; v++)
+            {
+                var list = new List<PlacedTown>(towns);
+                int mineCount = 1 + v % 3;
+                for (int i = 0; i < mineCount; i++)
+                    list.Add(new PlacedTown { place = CountyMap.MineSlot((i + v) % 3), name = "Mine " + i, key = "seed=home" + v + "x" + i, width = 16 * rng.Int(3, 16), height = 16 * rng.Int(3, 16) });
+                var hm = CountyMap.Build(list, "acct-h" + v);
+                var pub = CountyRail.Build(hm);
+                CountyRail.AddSpaces(hm, pub);
+                var t1 = DateTime.UtcNow;
+                var home = CountyRail.BuildHome(hm);
+                string what = $"with {mineCount} of your own ({string.Join(", ", list.Skip(towns.Count).Select(t => $"{t.width}×{t.height}"))})";
+                if (home == null) { Fail($"no Home Line {what}"); continue; }
+                CountyRail.AddSpaces(hm, home);
+                built++;
+                var mineTowns = hm.spaces.Where(x => x.kind == SpaceKind.Town && x.isPrivate).ToList();
+                Console.WriteLine($"  Home Line {what}: {N(home.length)} tiles, {home.stations.Count} stations, laid out in {(DateTime.UtcNow - t1).TotalMilliseconds:0} ms");
+                foreach (var town in mineTowns)
+                    if (!home.stations.Any(st => st.townKey == town.townKey)) Fail($"{town.name} has no station on the Home Line {what}");
+                var hj = home.stations.FirstOrDefault(st => st.junction);
+                if (hj == null) { Fail($"the Home Line has no junction station {what}"); continue; }
+                if (home.stations[0] != hj) Fail("the Home Line doesn't start at the junction");
+                foreach (var p in home.points)
+                    if (!CountyMap.IsPrivateGround(p)) { Fail($"the Home Line leaves the private side at {N(p.x)},{N(p.y)} {what}"); break; }
+                double near = double.PositiveInfinity;
+                foreach (var p in home.points) foreach (var t in mineTowns) near = Math.Min(near, CountyMap.DistanceTo(t, p));
+                if (near < CountyRail.CLEAR_TOWN - 5) Fail($"the Home Line comes within {N(near)} of a town of yours {what}");
+                double tight = home.bend.Max();
+                if (1 / tight < 4)
+                {
+                    Fail($"the Home Line bends at radius {N(1 / tight)} {what}");
+                    for (int i = 0; i < home.bend.Count; i++)
+                        if (home.bend[i] > 0.25) Console.WriteLine($"    tight: radius {N(1 / home.bend[i])} at {N(home.points[i].x)},{N(home.points[i].y)}");
+                }
+                foreach (var st in home.stations) Console.WriteLine($"    station {st.name}: by its {st.gate} gate, platform at {N(st.at.x)},{N(st.at.y)}");
+                if (v == 0 && Environment.GetEnvironmentVariable("RAIL_HOME_DUMP") is string hd)
+                {
+                    var b = hd.Split(',').Select(double.Parse).ToArray();
+                    foreach (var hw in hm.highways)
+                        foreach (var q in hw.points)
+                            if (q.x >= b[0] - 30 && q.y >= b[1] - 30 && q.x <= b[2] + 30 && q.y <= b[3] + 30) { Console.WriteLine($"  hw {hw.name} private {hw.isPrivate} passes {N(q.x)},{N(q.y)}"); break; }
+                    foreach (var br in home.bridges) Console.WriteLine($"  hbridge over {hm.highways[br.highway].name} at {N(br.at.x)},{N(br.at.y)}");
+                    Console.WriteLine($"  junction box {hm.junction.x0},{hm.junction.y0} {hm.junction.width}x{hm.junction.height}");
+                    for (int i = 0; i < home.points.Count; i += 2)
+                    {
+                        var p = home.points[i];
+                        if (p.x >= b[0] && p.y >= b[1] && p.x <= b[2] && p.y <= b[3]) Console.WriteLine($"  hpt {N(home.at[i])}: {N(p.x)},{N(p.y)} bend {home.bend[i]:0.000}");
+                    }
+                }
+                foreach (var st in home.stations)
+                    for (double a = -RailLine.PLATFORM / 2; a <= RailLine.PLATFORM / 2; a += 1)
+                        if (home.BendAt(st.s + a) > 1e-3 || home.Height(st.s + a) > 1e-6) { Fail($"{st.name}'s Home Line platform isn't straight and level {what}"); break; }
+                // Its stations' ground clear of every other space's.
+                foreach (var st in home.stations)
+                    foreach (var o in hm.spaces)
+                    {
+                        if (o.kind == SpaceKind.Highway || o.id == st.space) continue;
+                        if (o.x0 < st.x0 + st.width && st.x0 < o.x0 + o.width && o.y0 < st.y0 + st.height && st.y0 < o.y0 + o.height) Fail($"the Home Line's {st.name} station overlaps {o.name} {what}");
+                    }
+                var pj = pub.stations.First(st => st.junction);
+                double walk = Geo.Dist(RailRide.OnPlatform(pj), RailRide.OnPlatform(hj));
+                if (v == 0) Console.WriteLine($"  the change at the junction: {N(walk)} tiles platform to platform");
+                if (walk > 160) Fail($"{N(walk)} tiles from one junction platform to the other {what}");
+                // The change: whenever either line's train stands at the junction, one of the other's stands there with it
+                // for long enough to walk across.
+                var ptt = new Timetable(pub);
+                var htt = new Timetable(home, Timetable.HOME_NAMES);
+                Timetable.Meet(ptt, htt);
+                double walkTime = walk / 3.4; // (a player's walking pace, tiles/s)
+                for (int k = 0; k < Timetable.TRAINS; k++)
+                {
+                    if (Math.Abs(htt.lap[k] % ptt.lap[k]) > 1e-6 && Math.Abs(htt.lap[k] % ptt.lap[k] - ptt.lap[k]) > 1e-6) Fail($"{htt.Name(k)}'s lap ({N(htt.lap[k])} s) isn't a whole number of {ptt.Name(k)}'s ({N(ptt.lap[k])})");
+                    long t0b = 1_764_000_000_000;
+                    for (long ms = 0; ms < htt.lap[k] * 1000; ms += 250)
+                    {
+                        var hs = htt.State(k, t0b + ms);
+                        if (hs.standing != hj.id || !hs.doorsOpen) continue;
+                        // Doors open at the junction: the County Loop's train with its doors open too, and for long enough to get across.
+                        var ps = ptt.State(k, t0b + ms);
+                        if (ps.standing != pj.id) { Fail($"{htt.Name(k)} stands at the junction with no {ptt.Name(k)} there {what}"); break; }
+                        ms += (long)(hs.untilDoors * 1000);
+                    }
+                    var pIn = ptt.State(k, t0b);
+                    double together = Math.Min(htt.DwellAt(k, hj.id), ptt.DwellAt(k, pj.id)) - Timetable.DOORS_OPEN - Timetable.DOORS_SHUT_BEFORE;
+                    if (v == 0) Console.WriteLine($"  {ptt.Name(k)} and {htt.Name(k)}: in together, {N(together)} s with both doors open to walk {N(walk)} tiles (~{N(walkTime)} s); {htt.Name(k)}'s lap {N(htt.lap[k])} s");
+                    if (together < walkTime + 10) Fail($"{N(together)} s at the junction for a {N(walkTime)} s walk {what}");
+                }
+            }
+            if (built == 0) Fail("no Home Line laid out");
+        }
+
+                // The gates the stations are by, as every town's life has them (RailCommute, by seed), are the line's.
+        foreach (var st in line.stations.Where(x => x.townKey != null))
         {
             string seed = Program.ParseKey(st.townKey).seed;
             if (RailCommute.SideOf(seed) != (int)st.gate) Fail($"RailCommute has {st.name}'s station by side {RailCommute.SideOf(seed)}; it's by its {st.gate} gate ({(int)st.gate}): update RailCommute.STATION_SIDES");
         }
         foreach (var seed in RailCommute.STATION_SIDES.Keys)
-            if (!line.stations.Any(st => Program.ParseKey(st.townKey).seed == seed)) Fail($"RailCommute has a station for {seed}, which the line doesn't");
+            if (!line.stations.Any(st => st.townKey != null && Program.ParseKey(st.townKey).seed == seed)) Fail($"RailCommute has a station for {seed}, which the line doesn't");
 
         // The boards: every station's says both trains, soonest first, never further off than a lap; every carriage's
         // lists every stop once, in the order the train calls, the next one first and as long off as the train says.

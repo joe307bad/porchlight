@@ -63,6 +63,8 @@ namespace Porchlight.County
         public double s0, s1;
         /// <summary>Station: which of the County Loop's (Rail.RailLine.stations), its town's key in townKey.</summary>
         public int station = -1;
+        /// <summary>Station: which line it's on (0 the County Loop, 1 your own).</summary>
+        public int line;
 
         public bool Contains(double x, double y) => x >= x0 && y >= y0 && x <= x0 + width && y <= y0 + height;
         public Vec2 ToLocal(Vec2 world) => new Vec2(world.x - x0, world.y - y0);
@@ -138,6 +140,25 @@ namespace Porchlight.County
         public string northRoom = NORTH;
         /// <summary>The County Loop, once laid out and its stations added as spaces (CountyRail.AddSpaces); null till then.</summary>
         public Porchlight.Rail.RailLine rail;
+        /// <summary>Your own line round your towns (CountyRail.BuildHome), once laid out: null until then, or if there's none.</summary>
+        public Porchlight.Rail.RailLine homeRail;
+        /// <summary>Both lines there are: the County Loop first.</summary>
+        public IEnumerable<Porchlight.Rail.RailLine> Rails
+        {
+            get
+            {
+                if (rail != null) yield return rail;
+                if (homeRail != null) yield return homeRail;
+            }
+        }
+        /// <summary>The line a station space is on (Space.line), or null.</summary>
+        public Porchlight.Rail.RailLine LineOf(Space s) => s.line == 1 ? homeRail : rail;
+        /// <summary>A station space's station, or null.</summary>
+        public Porchlight.Rail.RailStation StationOf(Space s)
+        {
+            var l = s != null && s.kind == SpaceKind.Station ? LineOf(s) : null;
+            return l != null && s.station >= 0 && s.station < l.stations.Count ? l.stations[s.station] : null;
+        }
 
         /// <summary>The corner of each place's slot (world tiles).</summary>
         public static (int x, int y) SlotOrigin(Place p)
@@ -494,7 +515,7 @@ namespace Porchlight.County
         public const double HANDOVER = 3;
 
         /// <summary>The room a space belongs to (its own town's, or the north room).</summary>
-        public string RoomOf(Space s) => s.kind == SpaceKind.Town || s.kind == SpaceKind.Station ? s.townKey : northRoom;
+        public string RoomOf(Space s) => s.kind == SpaceKind.Town || s.kind == SpaceKind.Station && s.townKey != null ? s.townKey : northRoom;
 
         /// <summary>
         /// The room whose ground this is: a town's own, the north room's (the junction

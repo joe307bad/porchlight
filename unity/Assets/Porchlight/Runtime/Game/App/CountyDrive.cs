@@ -187,6 +187,12 @@ namespace Porchlight.App
                 try { CountyRail.AddSpaces(map, CountyRail.Build(map)); }
                 catch (Exception e) { Debug.LogWarning("county: no railway: " + e.Message); }
             }
+            // Your own line (the Home Line): round your own towns, from the junction, where it meets the County Loop.
+            if (map.homeRail == null && map.rail != null)
+            {
+                try { CountyRail.AddSpaces(map, CountyRail.BuildHome(map)); }
+                catch (Exception e) { Debug.LogWarning("county: no line of your own: " + e.Message); }
+            }
             active = start;
             var here = built[start.id] = new Built { space = start, model = view.world.model, world = view.world, ready = true };
             if (start.kind == SpaceKind.Town && start.townKey != null)

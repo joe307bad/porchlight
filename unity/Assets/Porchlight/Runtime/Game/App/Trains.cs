@@ -1,5 +1,7 @@
-// The County Loop in the game: its track, bridges and platforms drawn over the
-// countryside, its two trains drawn where the timetable says they are this
+// The railway in the game: the County Loop and your own line (the Home Line, round
+// your own towns, timed to meet it at the North junction), their track, bridges
+// and platforms drawn over the countryside, each line's two trains drawn where
+// its timetable says they are this
 // moment (Shared/Rail/Timetable), and riding them (Shared/Rail/RailRide):
 // getting on through an open door at a station, walking about aboard while the
 // view goes by, and off at the next. See docs/trains.md.
@@ -14,7 +16,7 @@
 // aboard, the stops ahead and how long to each.
 //
 // Nothing about the trains is sent: every client works them out from the clock.
-// A rider's moves say they're aboard ("train:k:u:v") so the room lets them go
+// A rider's moves say they're aboard ("train:g:u:v", g across both lines) so the room lets them go
 // faster than a car, held to the line instead (server/src/rail.ts).
 
 using System;
@@ -50,15 +52,27 @@ namespace Porchlight.App
         /// <summary>How often a board near you says the time again (s), and one further off (than BOARD_NEAR tiles).</summary>
         const double BOARD_EVERY = 0.5, BOARD_FAR_EVERY = 10, BOARD_NEAR = 160;
         const int BODY_C = 0xe9e1cf, UNDER_C = 0x2f3236, GLASS_C = 0x5d7487, GLASS_GLOW = 0xffe4a3, FLOOR_C = 0x8c7f70, SEAT_C = 0x6b3b3b, ROOF_C = 0xb7b2a8, DOOR_C = 0xd8d0bd;
-        static readonly int[] STRIPE = { 0xc8553d, 0x3d5ac8 };
+        /// <summary>Each train's stripe: the County Loop's red and blue, your own line's green and gold.</summary>
+        static readonly int[] STRIPE = { 0xc8553d, 0x3d5ac8, 0x3d8f5a, 0xc89a3d };
 
-        public readonly RailLine line;
-        public readonly Timetable timetable;
-        public readonly RailRide ride;
+        /// <summary>A line as drawn and ridden: its timetable, your ride on it, its trains' carriages and their boards.</summary>
+        public sealed class Line
+        {
+            public RailLine line;
+            public Timetable timetable;
+            public RailRide ride;
+            public readonly List<Car>[] cars = { new List<Car>(), new List<Car>() };
+            public readonly List<Board>[] carBoards = { new List<Board>(), new List<Board>() };
+            /// <summary>Its train `k` as one number across both lines (RailRide.Global).</summary>
+            public int Global(int k) => RailRide.Global(line.index, k);
+        }
 
-        /// <summary>May the doors open for you on train `k` (the "train" unlock, or a mission's say)? Nothing's open till it's set.</summary>
+        /// <summary>The County Loop, then your own line (if you've towns of your own for it).</summary>
+        public readonly List<Line> lines = new List<Line>();
+
+        /// <summary>May the doors open for you on train `g` (RailRide.Global: the "train" unlock, or a mission's say)? Nothing's open till it's set.</summary>
         public Func<int, bool> DoorsFor = _ => false;
-        /// <summary>Told when you get on (the train) and off (-1, and the station you got off at).</summary>
+        /// <summary>Told when you get on (the train, RailRide.Global) and off (it, and the station you got off at on its line).</summary>
         public Action<int> Boarded;
         public Action<int, int> Alighted;
 
@@ -66,24 +80,22 @@ namespace Porchlight.App
         readonly CountyDrive county;
         readonly GameObject root;
         readonly Palette palette = new Palette();
-        readonly List<Car>[] cars = { new List<Car>(), new List<Car>() };
         readonly List<Mesh> meshes = new List<Mesh>();
-        /// <summary>The station fence last handed the view: for which station, and which doors were open.</summary>
+        /// <summary>The station fence last handed the view: for which station (its space), and which doors were open.</summary>
         int fenceStation = -2;
         string fenceKey;
 
         /// <summary>A board's faces (the lettering on each), what they say now, and when it was last said.</summary>
-        sealed class Board
+        public sealed class Board
         {
             public readonly List<TextMeshPro> faces = new List<TextMeshPro>();
             public string text;
             public double age = double.MaxValue;
         }
 
-        readonly List<(RailStation st, Vec2 at, Board board)> stationBoards = new List<(RailStation, Vec2, Board)>();
-        readonly List<Board>[] carBoards = { new List<Board>(), new List<Board>() };
+        readonly List<(Line lv, RailStation st, Vec2 at, Board board)> stationBoards = new List<(Line, RailStation, Vec2, Board)>();
 
-        sealed class Car
+        public sealed class Car
         {
             public GameObject body, roof;
             public readonly List<(Transform t, Vector3 shut, Vector3 dir)> doors = new List<(Transform, Vector3, Vector3)>();
@@ -94,20 +106,42 @@ namespace Porchlight.App
         {
             this.view = view;
             this.county = county;
-            line = county.map.rail;
-            timetable = new Timetable(line);
-            ride = new RailRide(line, timetable);
+            foreach (var rl in county.map.Rails)
+            {
+                var tt = new Timetable(rl);
+                lines.Add(new Line { line = rl, timetable = tt, ride = new RailRide(rl, tt) });
+            }
+            // Your own line's trains timed to the County Loop's: in at the junction together, each way, for the change.
+            if (lines.Count > 1) Timetable.Meet(lines[0].timetable, lines[1].timetable);
             root = new GameObject("railway");
             root.transform.SetParent(ground, false);
-            BuildTrack();
-            foreach (var st in line.stations) BuildPlatform(st);
-            for (int k = 0; k < Timetable.TRAINS; k++)
-                for (int c = 0; c < Carriage.CARS; c++) cars[k].Add(BuildCar(k, c));
+            foreach (var lv in lines)
+            {
+                BuildTrack(lv.line);
+                foreach (var st in lv.line.stations) BuildPlatform(lv, st);
+                for (int k = 0; k < Timetable.TRAINS; k++)
+                    for (int c = 0; c < Carriage.CARS; c++) lv.cars[k].Add(BuildCar(lv, k, c));
+            }
             view.OnFoot = OnFoot;
-            view.TrainTag = () => ride.RideTag();
+            view.TrainTag = () => Riding?.ride.RideTag() ?? "";
             view.TrainPrompt = Prompt;
             view.RemoteOnTrain = Remote;
         }
+
+        /// <summary>The County Loop.</summary>
+        public RailLine line => lines[0].line;
+
+        /// <summary>Line `index`'s (0 the County Loop, 1 your own), or null.</summary>
+        public Line LineAt(int index) => lines.Find(l => l.line.index == index);
+
+        /// <summary>The line you're riding a train of, or null.</summary>
+        public Line Riding => lines.Find(l => l.ride.Aboard);
+
+        /// <summary>The train you're aboard (RailRide.Global), or -1.</summary>
+        public int TrainAboard => Riding is { } r ? r.Global(r.ride.train) : -1;
+
+        /// <summary>Train `g`'s name (RailRide.Global), or "".</summary>
+        public string NameOf(int g) => LineAt(RailRide.LineOfTrain(g)) is { } lv ? lv.timetable.Name(RailRide.Of(g)) : "";
 
         /// <summary>Someone else aboard (their ride tag), where our copy of their train has them now.</summary>
         (Vec2 at, double heading, double floor)? Remote(string tag)
@@ -115,9 +149,11 @@ namespace Porchlight.App
             var got = RailRide.ParseTag(tag);
             var active = county.Active;
             if (got == null || active == null) return null;
-            var ts = timetable.State(got.Value.train, Moment);
-            var (at, h) = Train.ToWorld(line, ts, got.Value.local.x, got.Value.local.y);
-            return (active.ToLocal(at), Train.Heading(line, ts, got.Value.local.x), h + FLOOR);
+            var lv = LineAt(RailRide.LineOfTrain(got.Value.train));
+            if (lv == null) return null;
+            var ts = lv.timetable.State(RailRide.Of(got.Value.train), Moment);
+            var (at, h) = Train.ToWorld(lv.line, ts, got.Value.local.x, got.Value.local.y);
+            return (active.ToLocal(at), Train.Heading(lv.line, ts, got.Value.local.x), h + FLOOR);
         }
 
         public void Dispose()
@@ -135,7 +171,7 @@ namespace Porchlight.App
 
         static long Moment => Porchlight.Life.TownClock.Now();
 
-        public bool Aboard => ride.Aboard;
+        public bool Aboard => Riding != null;
 
         // Each frame ----------------------------------------------------------------------------------------
 
@@ -143,26 +179,29 @@ namespace Porchlight.App
         public void Update(double dt)
         {
             long now = Moment;
-            for (int k = 0; k < Timetable.TRAINS; k++)
-            {
-                var ts = timetable.State(k, now);
-                bool open = RailRide.DoorsOpen(ts, true);
-                for (int c = 0; c < Carriage.CARS; c++)
+            var riding = Riding;
+            foreach (var lv in lines)
+                for (int k = 0; k < Timetable.TRAINS; k++)
                 {
-                    var car = cars[k][c];
-                    var (at, f, h) = Train.CarPose(line, ts, c);
-                    car.body.transform.localPosition = Coords.Map(at.x, at.y, h);
-                    car.body.transform.localRotation = Quaternion.Euler(0, (float)(Math.Atan2(f.y, f.x) * 180 / Math.PI), 0);
-                    // Your own train's roof is off, so you can see yourself aboard.
-                    car.roof.SetActive(!(ride.Aboard && ride.train == k));
-                    // Its doors slide open on the platform's side (its left) only if they're open for you, or
-                    // you're watching from outside (they open for everyone else either way).
-                    bool forYou = DoorsFor(k);
-                    double target = open && (forYou || !(ride.Aboard && ride.train == k)) ? 1 : 0;
-                    car.open = target > car.open ? Math.Min(1, car.open + dt * DOOR_SPEED) : Math.Max(0, car.open - dt * DOOR_SPEED);
-                    foreach (var (t, shut, dir) in car.doors) t.localPosition = shut + dir * (float)(car.open * SLIDE);
+                    var ts = lv.timetable.State(k, now);
+                    bool open = RailRide.DoorsOpen(ts, true);
+                    bool yours = riding == lv && lv.ride.train == k;
+                    for (int c = 0; c < Carriage.CARS; c++)
+                    {
+                        var car = lv.cars[k][c];
+                        var (at, f, h) = Train.CarPose(lv.line, ts, c);
+                        car.body.transform.localPosition = Coords.Map(at.x, at.y, h);
+                        car.body.transform.localRotation = Quaternion.Euler(0, (float)(Math.Atan2(f.y, f.x) * 180 / Math.PI), 0);
+                        // Your own train's roof is off, so you can see yourself aboard.
+                        car.roof.SetActive(!yours);
+                        // Its doors slide open on the platform's side (its left) only if they're open for you, or
+                        // you're watching from outside (they open for everyone else either way).
+                        bool forYou = DoorsFor(lv.Global(k));
+                        double target = open && (forYou || !yours) ? 1 : 0;
+                        car.open = target > car.open ? Math.Min(1, car.open + dt * DOOR_SPEED) : Math.Max(0, car.open - dt * DOOR_SPEED);
+                        foreach (var (t, shut, dir) in car.doors) t.localPosition = shut + dir * (float)(car.open * SLIDE);
+                    }
                 }
-            }
             Station(now);
             Boards(now, dt);
         }
@@ -184,17 +223,18 @@ namespace Porchlight.App
                 return true;
             }
             string time = Porchlight.Life.TownClock.Format(now);
-            foreach (var (st, at, b) in stationBoards)
-                if (Due(b, at)) Say(b, StationText(st, now, time));
-            for (int k = 0; k < Timetable.TRAINS; k++)
-            {
-                if (carBoards[k].Count == 0) continue;
-                var at = Train.CarPose(line, timetable.State(k, now), 1).at;
-                // All its carriages' boards say the same: worked out once.
-                string text = null;
-                foreach (var b in carBoards[k])
-                    if (Due(b, at)) Say(b, text ??= TrainText(k, now));
-            }
+            foreach (var (lv, st, at, b) in stationBoards)
+                if (Due(b, at)) Say(b, StationText(lv, st, now, time));
+            foreach (var lv in lines)
+                for (int k = 0; k < Timetable.TRAINS; k++)
+                {
+                    if (lv.carBoards[k].Count == 0) continue;
+                    var at = Train.CarPose(lv.line, lv.timetable.State(k, now), 1).at;
+                    // All its carriages' boards say the same: worked out once.
+                    string text = null;
+                    foreach (var b in lv.carBoards[k])
+                        if (Due(b, at)) Say(b, text ??= TrainText(lv, k, now));
+                }
         }
 
         static void Say(Board b, string text)
@@ -204,18 +244,28 @@ namespace Porchlight.App
             foreach (var f in b.faces) f.text = text;
         }
 
-        string StationText(RailStation st, long now, string time)
+        string StationText(Line lv, RailStation st, long now, string time)
         {
             var lines = new List<string> { $"<b>{st.name.ToUpperInvariant()}</b><pos=74%>{time}" };
-            foreach (var r in RailBoards.Departures(line, timetable, st.id, now))
+            var rows = RailBoards.Departures(lv.line, lv.timetable, st.id, now);
+            // At the junction, the other line's too: the change is across the road.
+            if (st.junction)
+                foreach (var other in this.lines)
+                {
+                    if (other == lv) continue;
+                    var js = other.line.stations.Find(x => x.junction);
+                    if (js != null) rows.AddRange(RailBoards.Departures(other.line, other.timetable, js.id, now));
+                }
+            rows.Sort((a, b) => a.seconds.CompareTo(b.seconds));
+            foreach (var r in rows)
                 lines.Add($"{r.name}<pos=36%>{r.detail}<pos=80%>{r.when}");
             return string.Join("\n", lines);
         }
 
-        string TrainText(int k, long now)
+        string TrainText(Line lv, int k, long now)
         {
-            var lines = new List<string> { $"<b>{Timetable.NAMES[k]}</b> · stops" };
-            foreach (var r in RailBoards.StopsAhead(line, timetable, k, now))
+            var lines = new List<string> { $"<b>{lv.timetable.Name(k)}</b> · {lv.line.name}" };
+            foreach (var r in RailBoards.StopsAhead(lv.line, lv.timetable, k, now))
                 lines.Add($"{r.name}<pos=72%>{r.when}");
             return string.Join("\n", lines);
         }
@@ -269,12 +319,20 @@ namespace Porchlight.App
             return board;
         }
 
+        /// <summary>The line and station of the space you're in, if it's a station's.</summary>
+        (Line lv, RailStation st) StationIn(Space active)
+        {
+            if (active == null || active.kind != SpaceKind.Station || active.station < 0) return (null, null);
+            var lv = LineAt(active.line);
+            return lv == null || active.station >= lv.line.stations.Count ? (null, null) : (lv, lv.line.stations[active.station]);
+        }
+
         /// <summary>At a station: its platform's fences for the view, and through an open door aboard.</summary>
         void Station(long now)
         {
             var active = county.Active;
-            var st = active != null && active.kind == SpaceKind.Station && active.station >= 0 ? line.stations[active.station] : null;
-            if (st == null || ride.Aboard)
+            var (lv, st) = StationIn(active);
+            if (st == null || Aboard)
             {
                 if (fenceStation != -2)
                 {
@@ -283,82 +341,88 @@ namespace Porchlight.App
                 }
                 return;
             }
+            Func<int, bool> doors = k => DoorsFor(lv.Global(k));
             // Rebuilt only when which doors are open (for you) changes.
             string key = "";
             for (int k = 0; k < Timetable.TRAINS; k++)
             {
-                var ts = timetable.State(k, now);
-                key += ts.standing == st.id && RailRide.DoorsOpen(ts, DoorsFor(k)) ? "o" : "-";
+                var ts = lv.timetable.State(k, now);
+                key += ts.standing == st.id && RailRide.DoorsOpen(ts, doors(k)) ? "o" : "-";
             }
-            if (fenceStation != st.id || key != fenceKey)
+            if (fenceStation != active.id || key != fenceKey)
             {
-                view.Platform = ride.PlatformFence(st, new Vec2(active.x0, active.y0), now, DoorsFor);
-                fenceStation = st.id;
+                view.Platform = lv.ride.PlatformFence(st, new Vec2(active.x0, active.y0), now, doors);
+                fenceStation = active.id;
                 fenceKey = key;
             }
             var you = view.PlayerPosition;
             if (you == null || view.InCar) return;
-            if (ride.TryBoard(active.ToWorld(you.Value), now, DoorsFor))
+            if (lv.ride.TryBoard(active.ToWorld(you.Value), now, doors))
             {
                 view.OnTrain = true;
                 view.Platform = null;
                 fenceStation = -2;
-                Place(now);
-                Boarded?.Invoke(ride.train);
+                Place(lv, now);
+                Boarded?.Invoke(lv.Global(lv.ride.train));
             }
         }
 
         /// <summary>The view's on-foot step, while you're aboard: you walk in the train's terms, and it says where that puts you.</summary>
         bool OnFoot(Vec2? push, double dt)
         {
-            if (!ride.Aboard) return false;
+            var lv = Riding;
+            if (lv == null) return false;
             long now = Moment;
-            int k = ride.train;
-            var ts = timetable.State(k, now);
+            int k = lv.ride.train;
+            var ts = lv.timetable.State(k, now);
             // Off only into the station's ground once it's the space you're in (built, and the view moved into it).
             var active = county.Active;
-            bool there = ts.standing >= 0 && active != null && active.kind == SpaceKind.Station && active.station == ts.standing;
-            var off = ride.Step(push, dt, now, DoorsFor(k) && there);
+            var (inLine, inSt) = StationIn(active);
+            bool there = ts.standing >= 0 && inLine == lv && inSt != null && inSt.id == ts.standing;
+            var off = lv.ride.Step(push, dt, now, DoorsFor(lv.Global(k)) && there);
             if (off != null)
             {
                 view.OnTrain = false;
-                view.PlaceYou(active.ToLocal(off.Value), ride.walker.heading, 0, 0);
-                Alighted?.Invoke(k, ts.standing);
+                view.PlaceYou(active.ToLocal(off.Value), lv.ride.walker.heading, 0, 0);
+                Alighted?.Invoke(lv.Global(k), ts.standing);
                 return true;
             }
-            Place(now);
+            Place(lv, now);
             return true;
         }
 
         /// <summary>You, where you are aboard, in the space you're in.</summary>
-        void Place(long now)
+        void Place(Line lv, long now)
         {
             var active = county.Active;
-            var (at, h) = ride.World(now);
-            view.PlaceYou(active.ToLocal(at), ride.Heading(now), ride.walker.speed, h + FLOOR);
+            var (at, h) = lv.ride.World(now);
+            view.PlaceYou(active.ToLocal(at), lv.ride.Heading(now), lv.ride.walker.speed, h + FLOOR);
         }
 
-        /// <summary>Put aboard train `k` (a mission, or coming back to a ride), in the aisle of its middle carriage, or at (u, v).</summary>
-        public void PutAboard(int k, Vec2? local = null)
+        /// <summary>Put aboard train `g` (RailRide.Global: a mission, or coming back to a ride), in the aisle of its middle carriage, or at (u, v).</summary>
+        public void PutAboard(int g, Vec2? local = null)
         {
-            ride.Board(k, local ?? Carriage.Aisle(Carriage.CARS / 2));
+            var lv = LineAt(RailRide.LineOfTrain(g)) ?? lines[0];
+            foreach (var other in lines) if (other != lv && other.ride.Aboard) other.ride.Leave();
+            lv.ride.Board(RailRide.Of(g), local ?? Carriage.Aisle(Carriage.CARS / 2));
             view.OnTrain = true;
             view.Platform = null;
             fenceStation = -2;
-            Place(Moment);
-            Boarded?.Invoke(k);
+            Place(lv, Moment);
+            Boarded?.Invoke(lv.Global(lv.ride.train));
         }
 
         /// <summary>Off the train wherever it is (a mission done, or leaving the county): onto the platform if it's at one, else nowhere in particular.</summary>
         public void TakeOff()
         {
-            if (!ride.Aboard) return;
-            var ts = timetable.State(ride.train, Moment);
-            ride.Leave();
+            var lv = Riding;
+            if (lv == null) return;
+            var ts = lv.timetable.State(lv.ride.train, Moment);
+            lv.ride.Leave();
             view.OnTrain = false;
             var active = county.Active;
             if (ts.standing >= 0 && active != null)
-                view.PlaceYou(active.ToLocal(RailRide.OnPlatform(line.stations[ts.standing])), 0, 0, 0);
+                view.PlaceYou(active.ToLocal(RailRide.OnPlatform(lv.line.stations[ts.standing])), 0, 0, 0);
         }
 
         // What to say ----------------------------------------------------------------------------------------
@@ -366,38 +430,43 @@ namespace Porchlight.App
         string Prompt()
         {
             long now = Moment;
-            if (ride.Aboard)
+            var riding = Riding;
+            if (riding != null)
             {
-                var ts = timetable.State(ride.train, now);
-                string name = Timetable.NAMES[ride.train];
+                var tt = riding.timetable;
+                int k = riding.ride.train;
+                var ts = tt.State(k, now);
+                string name = tt.Name(k);
                 if (ts.standing >= 0)
                 {
-                    string here = line.stations[ts.standing].name;
+                    var stood = riding.line.stations[ts.standing];
+                    string here = stood.name;
                     if (!RailRide.DoorsOpen(ts, true)) return $"{name} · {here} · the doors are shut";
-                    if (!DoorsFor(ride.train)) return $"{name} · {here} · the doors don't open for you yet";
-                    return $"{name} · {here} · doors open: out through one to get off";
+                    if (!DoorsFor(riding.Global(k))) return $"{name} · {here} · the doors don't open for you yet";
+                    string change = stood.junction && lines.Count > 1 ? $" · change here for the {lines.Find(l => l != riding).line.name}" : "";
+                    return $"{name} · {here} · doors open: out through one to get off{change}";
                 }
-                return $"Aboard the {name} · next stop {line.stations[ts.next].name} in {Clock(ts.toNext)}";
+                return $"Aboard the {name} · next stop {riding.line.stations[ts.next].name} in {Clock(ts.toNext)}";
             }
             var active = county.Active;
-            if (active == null || active.kind != SpaceKind.Station || active.station < 0) return null;
-            var st = line.stations[active.station];
+            var (lv, st) = StationIn(active);
+            if (st == null) return null;
             var you = view.PlayerPosition;
             if (you == null || !RailRide.OnPlatformAt(st, active.ToWorld(you.Value))) return null;
             var parts = new List<string>();
             for (int k = 0; k < Timetable.TRAINS; k++)
             {
-                var ts = timetable.State(k, now);
-                int onward = line.stations[(st.id + Timetable.DirOf(k) + line.stations.Count) % line.stations.Count].id;
-                string to = line.stations[onward].name;
-                if (ts.standing == st.id) parts.Add(ts.doorsOpen ? $"{Timetable.NAMES[k]} to {to}: boarding" : $"{Timetable.NAMES[k]} to {to}: leaving");
+                var ts = lv.timetable.State(k, now);
+                string to = RailBoards.Onward(lv.line, k, st.id).name;
+                string name = lv.timetable.Name(k);
+                if (ts.standing == st.id) parts.Add(ts.doorsOpen ? $"{name} to {to}: boarding" : $"{name} to {to}: leaving");
                 else
                 {
-                    var (arrives, _) = timetable.NextAt(k, st.id, now);
-                    parts.Add($"{Timetable.NAMES[k]} to {to} in {Clock((arrives - now) / 1000.0)}");
+                    var (arrives, _) = lv.timetable.NextAt(k, st.id, now);
+                    parts.Add($"{name} to {to} in {Clock((arrives - now) / 1000.0)}");
                 }
             }
-            string lead = DoorsFor(0) || DoorsFor(1) ? st.name : $"{st.name} · the doors won't open for you till you've done All aboard";
+            string lead = DoorsFor(lv.Global(0)) || DoorsFor(lv.Global(1)) ? st.name : $"{st.name} · the doors won't open for you till you've done All aboard";
             return lead + " · " + string.Join(" · ", parts);
         }
 
@@ -411,7 +480,7 @@ namespace Porchlight.App
 
         static V3 P(Vec2 p, double h) => new V3(p.x, h, p.y);
 
-        void BuildTrack()
+        void BuildTrack(RailLine line)
         {
             for (double from = 0; from < line.length; from += CHUNK)
             {
@@ -481,11 +550,11 @@ namespace Porchlight.App
                     }
                 }
                 if (b.Empty) continue;
-                b.Build($"track {Numbers.RoundInt(from)}", root.transform, false);
+                b.Build($"{line.name} track {Numbers.RoundInt(from)}", root.transform, false);
             }
         }
 
-        void BuildPlatform(RailStation st)
+        void BuildPlatform(Line lv, RailStation st)
         {
             var b = new MeshBuilder(palette);
             double h = RailLine.PLATFORM / 2, w = RailRide.HALF_WIDTH;
@@ -515,16 +584,16 @@ namespace Porchlight.App
             {
                 var at = RailRide.By(st, t, 0);
                 var board = MakeBoard($"{st.name} departures", root.transform, Coords.Map(at.x, at.y, 0.04), yaw, 2 * w - 0.3, 0.62, 1.02, true);
-                stationBoards.Add((st, at, board));
+                stationBoards.Add((lv, st, at, board));
             }
         }
 
-        Car BuildCar(int k, int c)
+        Car BuildCar(Line lv, int k, int c)
         {
             var car = new Car();
             var body = new MeshBuilder(palette);
             double hl = Carriage.LENGTH / 2, hw = Carriage.WIDTH / 2, t = 0.04;
-            int stripe = STRIPE[k % STRIPE.Length];
+            int stripe = STRIPE[lv.Global(k) % STRIPE.Length];
             // In the carriage's own terms: x along it (its front +x), y across (its right +y), from its middle.
             body.Box(-hl + 0.3, -hw + 0.15, hl - 0.3, hw - 0.15, 0.02, FLOOR, UNDER_C);
             body.Rect(-hl, -hw, hl, hw, FLOOR, FLOOR_C);
@@ -574,10 +643,10 @@ namespace Porchlight.App
                 body.Box(-hl + a, -hw + t, -hl + bb, -hw + 0.3, FLOOR, FLOOR + 0.12, SEAT_C);
                 body.Box(-hl + a, hw - 0.3, -hl + bb, hw - t, FLOOR, FLOOR + 0.12, SEAT_C);
             }
-            car.body = body.Build($"{Timetable.NAMES[k]} carriage {c + 1}", root.transform, true);
+            car.body = body.Build($"{lv.timetable.Name(k)} carriage {c + 1}", root.transform, true);
             // Over each gangway (or the cab's window at the train's ends), inside, the stops ahead.
             foreach (int end in new[] { -1, 1 })
-                carBoards[k].Add(MakeBoard("stops", car.body.transform, Coords.Map(end * (hl - t - 0.04), 0, 0), 90, Carriage.WIDTH - 0.3, LINTEL - 0.02, EAVES - 0.01, false));
+                lv.carBoards[k].Add(MakeBoard("stops", car.body.transform, Coords.Map(end * (hl - t - 0.04), 0, 0), 90, Carriage.WIDTH - 0.3, LINTEL - 0.02, EAVES - 0.01, false));
             var roof = new MeshBuilder(palette);
             roof.Box(-hl, -hw, hl, hw, EAVES, ROOF, ROOF_C);
             car.roof = roof.Build("roof", car.body.transform, true);

@@ -38,7 +38,8 @@ export interface CountyMap {
     length: number;
     points: number[];
     stations: { name: string; town: string; at: [number, number]; box: [number, number, number, number] }[];
-    trains: { name: string; dir: number; lap: number; s: number[] }[];
+    /** Each train's timetable: `s` where it is each second of its lap, from (now + offset) mod lap. */
+    trains: { name: string; dir: number; lap: number; offset?: number; s: number[] }[];
   } | null;
 }
 

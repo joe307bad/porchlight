@@ -28,8 +28,8 @@ import { ARRIVE_GRACE_SECONDS, MAX_SPEED, RateLimit, Strikes, clampToBounds, cre
 import { played, RaceWatch, type CourseLine } from './played.ts';
 import { cleanLook, revOf, starterTowns, type EndReason, type Snapshot } from './persistence.ts';
 import { describeClient, parseClient, parsePerf, SessionPerf, short, type ClientInfo } from './telemetry.ts';
-import { County, mineSlot } from '../county.ts';
-import { isTrainRide, parseTrainRide, railLine } from '../rail.ts';
+import { County, mineSlot, PRIVATE_LINE } from '../county.ts';
+import { isHomeTrain, isTrainRide, parseTrainRide, railLine } from '../rail.ts';
 import { COMPANY_STALE_MS, encodeCompany, nearby, parseCompany, unclaimed, type CompanyEntry } from './company.ts';
 import {
   ANIM_DRIVE,
@@ -1045,11 +1045,18 @@ export class CityRoom extends Room<{ state: CityState }> {
     return riders < CAR_SEATS - 1;
   }
 
-  /** Aboard a train (ride "train:<k>:<u>:<v>"), and on the line: the room's county known, and where they are within reach of it. */
+  /**
+   * Aboard a train (ride "train:<k>:<u>:<v>"), and on its line: the room's county known, and where they are within reach
+   * of the County Loop (its trains), or on the private side (your own line's: laid out from your own towns, not known here).
+   */
   private onTrain(m: MoveMessage): boolean {
+    const ride = parseTrainRide(m.ride);
+    if (!ride || !this.origin) return false;
+    const x = this.origin.x + m.x;
+    const y = this.origin.y + m.z;
+    if (isHomeTrain(ride.train)) return y < PRIVATE_LINE;
     const line = railLine();
-    if (!line || !this.origin || !parseTrainRide(m.ride)) return false;
-    return line.on(this.origin.x + m.x, this.origin.y + m.z);
+    return !!line && line.on(x, y);
   }
 
   private applyTeleport(rt: PlayerRuntime, x: number, z: number, at: number): void {

@@ -3349,14 +3349,15 @@ namespace Porchlight.App
         }
 
         /// <summary>The train you're aboard (-1: none).</summary>
-        int TrainAboard() => county?.Trains != null && county.Trains.Aboard ? county.Trains.ride.train : -1;
+        int TrainAboard() => county?.Trains != null ? county.Trains.TrainAboard : -1;
 
         /// <summary>This town's station, for a mission's guide_station: the foot of its crossing, in the terms of the space you're in as you go.</summary>
         (Func<Vec2?> at, string name)? StationHere()
         {
             var trains = county?.Trains;
             if (trains == null) return null;
-            var stations = trains.line.stations;
+            // Every line's: a town of your own has its station on your own line.
+            var stations = trains.lines.SelectMany(l => l.line.stations).ToList();
             // By the town's place in the county, not its key: a town's key changes with its revision (&rev=), the line's
             // stations keep the one it was laid out from. The town you're in, or (out of town) the space you're in's.
             var active = county.Active;
@@ -3599,6 +3600,7 @@ namespace Porchlight.App
                         {
                             OnUnlock = Unlock, OnRecord = seconds => KeepTime(town, id, seconds),
                             OnTrainDoors = open => trainDoors = open, Station = StationHere, TrainAboard = TrainAboard,
+                            TrainNameOf = g => county?.Trains?.NameOf(g) ?? "",
                         };
                     }
                     catch (Exception e)

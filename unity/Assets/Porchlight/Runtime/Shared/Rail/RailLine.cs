@@ -23,7 +23,10 @@ namespace Porchlight.Rail
         public int id;
         /// <summary>"Porchlight", "Lanternport"...: its town's name.</summary>
         public string name;
+        /// <summary>Its town's place in the county ((Place)(-1) for the North junction's: no town's).</summary>
         public Place town;
+        /// <summary>The North junction's, where the two lines meet (its "town" is the junction).</summary>
+        public bool junction;
         public string townKey;
         /// <summary>The gate it's beside, the highway out of it, and that gate's point on the town's edge (world).</summary>
         public Side gate;
@@ -52,6 +55,10 @@ namespace Porchlight.Rail
 
     public sealed class RailLine
     {
+        /// <summary>0: the County Loop, round the public towns (the same for everyone); 1: your own line, round your towns.</summary>
+        public int index;
+        /// <summary>"County Loop", or your own line's "Home Line".</summary>
+        public string name = "County Loop";
         /// <summary>Each track is this far either side of the line's middle (tiles).</summary>
         public const double TRACK = 2.5;
         /// <summary>A platform's length (tiles): a train and a little either end.</summary>
@@ -201,7 +208,7 @@ namespace Porchlight.Rail
             foreach (var st in stations)
                 sts.Add(new Dictionary<string, object>
                 {
-                    ["name"] = st.name, ["town"] = st.townKey, ["gate"] = (double)(int)st.gate, ["s"] = Numbers.Round(st.s * 100) / 100,
+                    ["name"] = st.name, ["town"] = st.townKey, ["junction"] = st.junction, ["gate"] = (double)(int)st.gate, ["s"] = Numbers.Round(st.s * 100) / 100,
                     ["at"] = new List<object> { Numbers.Round(st.at.x * 100) / 100, Numbers.Round(st.at.y * 100) / 100 },
                     ["box"] = new List<object> { (double)st.x0, (double)st.y0, (double)st.width, (double)st.height },
                 });
@@ -209,6 +216,7 @@ namespace Porchlight.Rail
             foreach (var b in bridges) brs.Add(new Dictionary<string, object> { ["highway"] = (double)b.highway, ["s"] = Numbers.Round(b.s * 100) / 100 });
             var o = new Dictionary<string, object>
             {
+                ["name"] = name,
                 ["length"] = Numbers.Round(length * 100) / 100,
                 ["points"] = pts,
                 ["stations"] = sts,

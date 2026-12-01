@@ -1020,7 +1020,7 @@ export class MapRenderer {
     const colours = ['#c8553d', '#3d5ac8'];
     rail.trains.forEach((t, k) => {
       if (!(t.lap > 0) || t.s.length === 0) return;
-      const phase = now % t.lap;
+      const phase = (((now + (t.offset ?? 0)) % t.lap) + t.lap) % t.lap;
       const i = Math.floor(phase) % t.s.length;
       const a = t.s[i], b = t.s[(i + 1) % t.s.length];
       // Across the line's start the samples wrap round: the shorter way between them.

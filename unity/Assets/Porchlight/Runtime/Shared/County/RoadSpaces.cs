@@ -82,7 +82,7 @@ namespace Porchlight.County
         /// </summary>
         public static List<Vec2> StationPath(CountyMap map, Space s)
         {
-            var st = map.rail?.stations[s.station];
+            var st = map.StationOf(s);
             if (st == null) return null;
             var hw = map.highways[st.highway];
             var foot = Porchlight.Rail.RailRide.CrossingFoot(st);
@@ -122,8 +122,8 @@ namespace Porchlight.County
 
         static IEnumerable<string> Station(CountyMap map, Space s, TownModel m)
         {
-            var line = map.rail;
-            var st = line?.stations[s.station];
+            var line = map.LineOf(s);
+            var st = map.StationOf(s);
             m.foreign = new byte[s.width * s.height];
             if (st == null)
             {
@@ -265,8 +265,9 @@ namespace Porchlight.County
                 var forecourts = new List<(double x0, double y0, double x1, double y1)>();
                 foreach (var e in ends)
                 {
-                    if (e.kind != SpaceKind.Station || map.rail == null) continue;
-                    var to = map.rail.stations[e.station].toRoad;
+                    var est = map.StationOf(e);
+                    if (est == null) continue;
+                    var to = est.toRoad;
                     double fx0 = e.x0, fy0 = e.y0, fx1 = e.x0 + e.width, fy1 = e.y0 + e.height;
                     if (to.x > 0.5) fx1 += FORECOURT_REACH; else if (to.x < -0.5) fx0 -= FORECOURT_REACH;
                     if (to.y > 0.5) fy1 += FORECOURT_REACH; else if (to.y < -0.5) fy0 -= FORECOURT_REACH;

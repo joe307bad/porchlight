@@ -295,8 +295,9 @@ namespace Porchlight.App
         public Action<bool?> OnTrainDoors;
         /// <summary>This town's station: where its way in starts (this space's terms, as it moves with you) and its name; null if there's none.</summary>
         public Func<(Func<Vec2?> at, string name)?> Station;
-        /// <summary>The train you're aboard (-1: none).</summary>
+        /// <summary>The train you're aboard (RailRide.Global; -1: none), and a train's name.</summary>
         public Func<int> TrainAboard;
+        public Func<int, string> TrainNameOf;
         /// <summary>How many times you've got off a train (the app counts): @alighted is met once it's more than when @boarded was.</summary>
         public int alightings;
         int alightedBefore = int.MaxValue;
@@ -322,7 +323,7 @@ namespace Porchlight.App
         public string TrainName()
         {
             int k = TrainAboard?.Invoke() ?? -1;
-            return k >= 0 && k < Porchlight.Rail.Timetable.NAMES.Length ? Porchlight.Rail.Timetable.NAMES[k] : "";
+            return k >= 0 ? TrainNameOf?.Invoke(k) ?? "" : "";
         }
         /// <summary>A time the story keeps (record): the app sends it to the server, for this town.</summary>
         public Action<double> OnRecord;

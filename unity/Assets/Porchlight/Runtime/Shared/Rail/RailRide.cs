@@ -251,14 +251,25 @@ namespace Porchlight.Rail
         }
 
         /// <summary>What a move says you're riding: "train:<k>:<u>:<v>" (the server holds you to the line, not the speed limit).</summary>
-        public string RideTag() => Aboard ? $"train:{train}:{Numbers.ToFixed(walker.x, 2)}:{Numbers.ToFixed(walker.y, 2)}" : "";
+        /// <summary>
+        /// What your moves say while you're aboard: "train:g:u:v", g the train across both lines (Global: the County Loop's
+        /// 0 and 1, your own line's 2 and 3), (u, v) where you are in it.
+        /// </summary>
+        public string RideTag() => Aboard ? $"train:{Global(line.index, train)}:{Numbers.ToFixed(walker.x, 2)}:{Numbers.ToFixed(walker.y, 2)}" : "";
 
-        /// <summary>Someone else's ride tag: which train and where aboard, or null.</summary>
+        /// <summary>Train `k` of line `index` as one number across both lines (and back: Line, Of).</summary>
+        public static int Global(int index, int k) => index * Timetable.TRAINS + k;
+        public static int LineOfTrain(int global) => global / Timetable.TRAINS;
+        public static int Of(int global) => global % Timetable.TRAINS;
+        /// <summary>How many lines there can be (the County Loop, and your own).</summary>
+        public const int LINES = 2;
+
+        /// <summary>Someone else's ride tag: which train (Global) and where aboard, or null.</summary>
         public static (int train, Vec2 local)? ParseTag(string ride)
         {
             if (string.IsNullOrEmpty(ride) || !ride.StartsWith("train:")) return null;
             var parts = ride.Split(':');
-            if (parts.Length != 4 || !int.TryParse(parts[1], out int k) || k < 0 || k >= Timetable.TRAINS) return null;
+            if (parts.Length != 4 || !int.TryParse(parts[1], out int k) || k < 0 || k >= LINES * Timetable.TRAINS) return null;
             if (!double.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double u)) return null;
             if (!double.TryParse(parts[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v)) return null;
             return (k, new Vec2(u, v));
