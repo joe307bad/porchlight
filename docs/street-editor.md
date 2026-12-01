@@ -78,7 +78,9 @@ A/B Street's ideas are borrowed, not its code: see [Credits](#credits).
 
 1. **Manage → a town → Edit streets** opens a full screen for that town:
    its roads, blocks, lots and houses, with handles on every junction and
-   bend.
+   bend. Or **Edit** by **Whole county** over the map (admins): the town in
+   the middle of the map, opened zoomed in on the spot you were looking at
+   (`#edit=<key>&at=x,y`, in the town's tiles).
 2. Drag a handle. The roads it touches rubber-band at 60 fps in the
    browser. When you pause, a **draft worker** on the server re-plans just
    the land the drag affected and sends back the new streets, lots,

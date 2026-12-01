@@ -7,9 +7,10 @@ import { normalize } from './skeleton.ts';
 export const isMock = (): boolean => new URLSearchParams(location.search).has('mock');
 
 /** Into the street editor for a town (`#edit=<key>`), or back out of it to the county map. */
-export function openEditor(key: string | null): void {
+/** Open the street editor on a town (null: back to the map), at a spot in its tiles if `at` (else all of it in view). */
+export function openEditor(key: string | null, at?: { x: number; y: number }): void {
   if (key) {
-    location.hash = `edit=${encodeURIComponent(key)}`;
+    location.hash = `edit=${encodeURIComponent(key)}${at ? `&at=${Math.round(at.x)},${Math.round(at.y)}` : ''}`;
     return;
   }
   // No bare "#" left behind.
@@ -38,6 +39,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 const q = (town: string) => `town=${encodeURIComponent(town)}`;
 
 /** The towns this account may edit (and the rest it can see). */
+/** The town's key without its revision: the same town whichever revision the map or the editor list has. */
+export const townOnly = (key: string) => key.replace(/(^|&)rev=\d+/, '').replace(/^&/, '');
+
 export async function editableTowns(): Promise<EditableTown[]> {
   if (isMock()) return mock.towns();
   try {
