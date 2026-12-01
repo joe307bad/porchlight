@@ -752,34 +752,19 @@ function FocusView({
 }
 
 /**
- * A person's day (a car's: its owner's): what they've done, the times a player stopped them, and what's to come.
- * Opens out to the whole of it ("N earlier", "N more planned"); each place in it opens that building.
+ * A person's whole day (a car's: its owner's), in order: where it began, what they've done, the times a player
+ * stopped them, what's under way and to come, then tomorrow's plan. Each place in it opens that building.
  */
 function DayList({ f, onBuilding }: { f: EntityFocus; onBuilding: (building: number) => void }) {
-  const [all, setAll] = useState(false);
-  const day = dayLines(f.day, all);
-  if (day.lines.length === 0) return null;
+  const lines = dayLines(f.day);
+  if (lines.length === 0) return null;
   return (
     <>
-      <h3 className="day-head">
-        {f.kind === 'person' ? 'Their day' : "Its driver's day"}
-        {all && (
-          <button className="link small" onClick={() => setAll(false)}>
-            less
-          </button>
-        )}
-      </h3>
+      <h3 className="day-head">{f.kind === 'person' ? 'Their day' : "Its driver's day"}</h3>
       <ol className="queue day" aria-label="Their day">
-        {day.earlier > 0 && (
-          <li className="sub line">
-            <button className="link" onClick={() => setAll(true)}>
-              {day.earlier} earlier
-            </button>
-          </li>
-        )}
-        {day.lines.map((l, i) => (
+        {lines.map((l, i) => (
           <Fragment key={i}>
-            {(i === 0 || day.lines[i - 1].day !== l.day) && <li className="day-group">{l.day}</li>}
+            {(i === 0 || lines[i - 1].day !== l.day) && <li className="day-group">{l.day}</li>}
             <li className={`line ${l.status}`} title={l.note ? `${l.text} · ${l.note}` : l.text}>
               <span className="when">{l.when}</span>
               <span className="mark">{l.mark}</span>
@@ -796,13 +781,6 @@ function DayList({ f, onBuilding }: { f: EntityFocus; onBuilding: (building: num
             </li>
           </Fragment>
         ))}
-        {day.later > 0 && (
-          <li className="sub line">
-            <button className="link" onClick={() => setAll(true)}>
-              {day.later} more planned
-            </button>
-          </li>
-        )}
       </ol>
     </>
   );

@@ -515,9 +515,17 @@ static class LifeCheck
                 var entries = (List<Dictionary<string, object>>)day["entries"];
                 if (entries.Count(e => (string)e["status"] == "now") != 1) return $"person {p.id}: on a trip, but their day has {entries.Count(e => (string)e["status"] == "now")} under way";
                 if (entries.Count(e => (string)e["status"] == "next") > 1) return $"person {p.id}: two next trips in their day";
+                // The whole day: from the start of it at home, everything since in time order, then tomorrow's.
+                if (entries.Count == 0 || (string)entries[0]["status"] != "start") return $"person {p.id}: their day doesn't start at home";
                 for (int k = 1; k < entries.Count; k++)
-                    if ((long)entries[k]["at"] < (long)entries[k - 1]["at"] && (string)entries[k]["status"] != "next" && (string)entries[k]["status"] != "later")
+                    if ((long)entries[k]["at"] < (long)entries[k - 1]["at"])
                         return $"person {p.id}: their day's out of order at {entries[k]["time"]}";
+                long today = Porchlight.Life.TownClock.DayOf(life.Now);
+                int todays = life.PlanOf(p, today).Count(n => n.depart >= 0);
+                int listed = entries.Count(e => !(bool)e["tomorrow"] && (string)e["status"] != "start" && (string)e["status"] != "met");
+                if (listed < todays) return $"person {p.id}: {todays} trips planned today, but their day lists {listed}";
+                int ahead = life.PlanOf(p, today + 1).Count(n => n.depart >= 0);
+                if (entries.Count(e => (bool)e["tomorrow"]) != ahead) return $"person {p.id}: {ahead} trips planned tomorrow, but their day lists {entries.Count(e => (bool)e["tomorrow"])}";
                 if (string.IsNullOrEmpty((string)day["decides"])) return $"person {p.id}: nothing says what decides what's next";
                 string brief = life.BriefPerson(p.id);
                 if (!brief.Contains(p.trip.mode == Mode.Drive ? "by car" : p.trip.mode == Mode.Bus ? "by bus" : "by foot")) return $"person {p.id}: the hover says \"{brief}\"";
