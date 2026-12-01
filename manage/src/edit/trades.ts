@@ -14,6 +14,7 @@ export const SHOP_TRADES: { id: string; label: string }[] = [
   { id: 'Pharmacy', label: 'Pharmacy' },
   { id: 'Records', label: 'Record shop' },
   { id: 'Pizza', label: 'Pizzeria' },
+  { id: 'Skate', label: 'Skate shop' },
   { id: 'Bikes', label: 'Bike shop' },
   { id: 'Tailor', label: 'Tailor' },
   { id: 'Grocer', label: 'Grocer' },
