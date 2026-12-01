@@ -22,6 +22,9 @@ export const players = pgTable('players', {
   bannedAt: at('banned_at'),
 });
 
+/** A building people can live in, by the tile it goes by: a house `[x, y]`, or a block of flats `[x, y, flats]` (docs/downtowns.md). */
+export type HouseEntry = [number, number] | [number, number, number];
+
 /** A town people can live in. `key` is its seed and params: also what its room is called. */
 export const towns = pgTable('towns', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -37,9 +40,10 @@ export const towns = pgTable('towns', {
 }, (t) => [unique('towns_slot').on(t.createdBy, t.slot)]);
 
 /**
- * A house someone lives in. It's named by a tile of the building, not the
- * building's id: ids are generation order, which any change to the generator
- * can renumber. A house belongs to one account, and goes when nobody lives there.
+ * A home someone lives in: a house, or a flat in a block of them (docs/downtowns.md). It's named by a tile
+ * of the building, not the building's id: ids are generation order, which any change to the generator
+ * can renumber. A flat is that tile and its number (1 up); a house is flat 0. A home belongs to one
+ * account, and goes when nobody lives there.
  */
 export const homes = pgTable(
   'homes',
@@ -50,12 +54,14 @@ export const homes = pgTable(
       .references(() => towns.id, { onDelete: 'cascade' }),
     x: integer('x').notNull(),
     y: integer('y').notNull(),
+    /** Which flat of the building (1 up); 0 for a house. */
+    flat: integer('flat').notNull().default(0),
     playerId: uuid('player_id')
       .notNull()
       .references(() => players.id, { onDelete: 'cascade' }),
     createdAt: at('created_at').notNull().defaultNow(),
   },
-  (t) => [unique('homes_town_tile_key').on(t.townId, t.x, t.y)],
+  (t) => [unique('homes_town_tile_flat_key').on(t.townId, t.x, t.y, t.flat)],
 );
 
 export const characters = pgTable(
@@ -175,8 +181,8 @@ export const missionRecords = pgTable(
 /**
  * A town's committed street skeletons (docs/street-editor-api.md): revision `rev` is the town grown from its
  * key with `rev=N` and this skeleton laid over it. `key` is that key in full (so an old revision's skeleton can
- * still be fetched by it), and `houses` the tile each of its houses goes by (the draft worker's `houses`): what
- * a character may claim there, as a starter town's file says for revision 0.
+ * still be fetched by it), and `houses` the tile each of its houses goes by (the draft worker's `houses`; a block
+ * of flats with how many: HouseEntry): what a character may claim there, as a starter town's file says for revision 0.
  */
 export const townRevisions = pgTable(
   'town_revisions',
@@ -188,7 +194,7 @@ export const townRevisions = pgTable(
     rev: integer('rev').notNull(),
     key: text('key').notNull(),
     skeleton: jsonb('skeleton').notNull(),
-    houses: jsonb('houses').$type<[number, number][]>().notNull().default([]),
+    houses: jsonb('houses').$type<HouseEntry[]>().notNull().default([]),
     committedBy: uuid('committed_by').references(() => players.id, { onDelete: 'set null' }),
     message: text('message').notNull().default(''),
     committedAt: at('committed_at').notNull().defaultNow(),

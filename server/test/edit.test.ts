@@ -9,6 +9,7 @@ import { seal } from '../src/cookies.ts';
 import { startGameServer, type GameServer } from '../src/multiplayer/index.ts';
 import { settleEditedTowns } from '../src/multiplayer/edit.ts';
 import { MemoryPersistence, STARTER_TOWNS, rehouse, revOf, starterTowns, withRev } from '../src/multiplayer/persistence.ts';
+import type { HouseEntry } from '../src/multiplayer/tables.ts';
 import { CLOSE_TOWN_REBUILT, MSG_NOTICE, MSG_SPAWN, MSG_TOWN_REBUILDING } from '../src/multiplayer/protocol.ts';
 import type { DraftAnswer, DraftClient } from '../src/sim/draft.ts';
 
@@ -19,9 +20,10 @@ let game: GameServer;
 let base = '';
 
 const PORCHLIGHT = STARTER_TOWNS[0];
-const [A, B] = PORCHLIGHT.houses;
+/** Two of its houses (not blocks of flats: flat 0 of each). */
+const [A, B] = PORCHLIGHT.houses.filter((h) => h.length === 2);
 /** The new revision's houses: every one of the town's but A's. */
-const NEW_HOUSES = PORCHLIGHT.houses.slice(1);
+const NEW_HOUSES = PORCHLIGHT.houses.filter((h) => h !== A);
 
 /** The draft worker, as the routes see it: what it's asked, and answers made up to suit. */
 const asked: Record<string, unknown>[] = [];
@@ -179,9 +181,9 @@ test("a day's loader: each run's stage and how far through while it runs, nothin
 test('households are rehoused to the nearest free house, north to south', () => {
   const moves = rehouse(
     [
-      { key: 'a', x: 0, y: 0 },
-      { key: 'b', x: 10, y: 0 },
-      { key: 'c', x: 0, y: 1 },
+      { key: 'a', x: 0, y: 0, flat: 0 },
+      { key: 'b', x: 10, y: 0, flat: 0 },
+      { key: 'c', x: 0, y: 1, flat: 0 },
     ],
     [
       [10, 0],
@@ -190,10 +192,33 @@ test('households are rehoused to the nearest free house, north to south', () => 
     ],
   );
   assert.deepEqual([...moves], [
-    ['a', [1, 0]],
-    ['c', [5, 5]],
+    ['a', [1, 0, 0]],
+    ['c', [5, 5, 0]],
   ]);
-  assert.deepEqual([...rehouse([{ key: 'x', x: 0, y: 0 }], [])], [['x', null]]);
+  assert.deepEqual([...rehouse([{ key: 'x', x: 0, y: 0, flat: 0 }], [])], [['x', null]]);
+});
+
+test('flats: a household keeps its flat while the block has it, and otherwise takes the nearest free home, a block\'s lowest free flat', () => {
+  const moves = rehouse(
+    [
+      { key: 'stays', x: 4, y: 4, flat: 2 },
+      { key: 'block gone', x: 0, y: 0, flat: 1 },
+      { key: 'flat gone', x: 4, y: 4, flat: 5 },
+      { key: 'house now flats', x: 9, y: 9, flat: 0 },
+    ],
+    [
+      [4, 4, 3],
+      [9, 9, 2],
+    ],
+  );
+  assert.deepEqual(Object.fromEntries(moves), {
+    // (0, 0) and (4, 4)'s fifth flat are gone: north to south, the nearest free homes are (4, 4)'s first and third flats.
+    'block gone': [4, 4, 1],
+    'flat gone': [4, 4, 3],
+    // (9, 9) is a block of two now: flat 0 isn't a home there, flat 1 is.
+    'house now flats': [9, 9, 1],
+  });
+  assert.ok(!moves.has('stays'));
 });
 
 test('commit: errors turn it down; otherwise a revision, the key bumped, households rehoused by tile, and the room told then sent over', async () => {
@@ -253,7 +278,7 @@ test('commit: errors turn it down; otherwise a revision, the key bumped, househo
   const d2 = (h: readonly number[]) => (h[0] - A[0]) ** 2 + (h[1] - A[1]) ** 2;
   const nearest = Math.min(...NEW_HOUSES.filter((h) => h !== B).map(d2));
   assert.equal(d2([movedTo.x, movedTo.y]), nearest);
-  assert.deepEqual(persistence.characters.get(two.id)!.house, { x: B[0], y: B[1] });
+  assert.deepEqual(persistence.characters.get(two.id)!.house, { x: B[0], y: B[1], flat: 0 });
   // Claims are checked against the revision's houses now.
   assert.equal((await api('neighbour', 'PUT', `/mp/characters/${two.id}/home`, { x: A[0], y: A[1] })).status, 404);
 
@@ -274,7 +299,7 @@ test('commit: errors turn it down; otherwise a revision, the key bumped, househo
         again.onMessage(MSG_NOTICE, r);
       });
   });
-  assert.match((await notice).text, /house is gone/);
+  assert.match((await notice).text, /home is gone/);
   assert.deepEqual(await persistence.takeNotices(one.id), []);
 
   // Committing against a key that's moved on is turned down.
@@ -299,7 +324,7 @@ test("on starting, an edited town's houses are the generator's now: a revision's
 
   // The generator now: the same, so nothing's asked of the store.
   const asks: Record<string, unknown>[] = [];
-  let now: [number, number][] = PORCHLIGHT.houses;
+  let now: HouseEntry[] = PORCHLIGHT.houses;
   const worker: DraftClient = { request: async (req) => (asks.push(req), { ok: true, houses: now }), close() {} };
   const lines: string[] = [];
   await settleEditedTowns(p, worker, (l) => lines.push(l));
@@ -311,15 +336,15 @@ test("on starting, an edited town's houses are the generator's now: a revision's
   await settleEditedTowns(p, worker, (l) => lines.push(l));
   assert.equal(lines.length, 1);
   assert.deepEqual(p.revisions.find((r) => r.key === key)!.houses, NEW_HOUSES);
-  assert.notDeepEqual(p.characters.get(people[0])!.house, { x: A[0], y: A[1] });
-  assert.deepEqual(p.characters.get(people[1])!.house, { x: B[0], y: B[1] });
-  assert.match((await p.takeNotices(people[0]))[0], /house is gone/);
+  assert.notDeepEqual(p.characters.get(people[0])!.house, { x: A[0], y: A[1], flat: 0 });
+  assert.deepEqual(p.characters.get(people[1])!.house, { x: B[0], y: B[1], flat: 0 });
+  assert.match((await p.takeNotices(people[0]))[0], /home is gone/);
   // And a claim of A's turned down, one of the new list's taken.
   const acc = await p.account('c', 'c');
   const c = await p.createCharacter(acc.id, 'Cc', null);
   await p.moveToTown(acc.id, c.id, town.id);
   await assert.rejects(p.claimHome(acc.id, c.id, A[0], A[1]), /no house there/);
-  const free = NEW_HOUSES.find(([x, y]) => ![...p.characters.values()].some((ch) => ch.house?.x === x && ch.house?.y === y))!;
+  const free = NEW_HOUSES.filter((h) => h.length === 2).find(([x, y]) => ![...p.characters.values()].some((ch) => ch.house?.x === x && ch.house?.y === y))!;
   await p.claimHome(acc.id, c.id, free[0], free[1]);
 
   // A worker that can't answer leaves the town as it was.

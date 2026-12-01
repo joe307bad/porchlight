@@ -86,6 +86,7 @@ static class Program
         if (args.Length > 0 && args[0] == "fences") return FenceCheck.Run(args.Length > 1 ? args[1] : "server/towns", args.Length > 2 ? int.Parse(args[2]) : 24);
         if (args.Length > 0 && args[0] == "furniture") return FurnitureCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "habits") return HabitsCheck.Run(args.Length > 1 ? args[1] : "server/towns", args.Length > 2 ? args[2] : "lanternport", args.Length > 3 ? int.Parse(args[3]) : 3);
+        if (args.Length > 0 && args[0] == "households") return HouseholdsCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "population") return PopulationCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "services") return ServicesCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "calendar") return CalendarCheck.Run(args.Length > 1 ? args[1] : "server/towns");
@@ -226,15 +227,17 @@ static class Program
         var (seed, settings) = ParseKey(key);
         if (WrittenKey(seed, settings) != key) return (null, $"the game writes this key as {WrittenKey(seed, settings)}");
         var model = Generator.Generate(seed, settings, check: true);
-        var houses = Porchlight.Explore.Homes.All(model);
+        var listed = Porchlight.Explore.Homes.Listed(model, Porchlight.Explore.Layout.Build(model));
+        var houses = listed.Select(h => h.building).ToList();
         int lost = houses.Count(b => { var a = Porchlight.Explore.Homes.Anchor(b); return Porchlight.Explore.Homes.At(houses, a.x, a.y) != b; });
         if (houses.Count < 10 || lost != 0 || model.zoo == null) return (null, $"{houses.Count} houses, {lost} not found by their tile, zoo {(model.zoo != null ? "yes" : "no")}");
-        return (houses.Select(b => { var a = Porchlight.Explore.Homes.Anchor(b); return new[] { a.x, a.y }; }).ToList(), null);
+        // A house as [x, y]; a block of flats as [x, y, flats].
+        return (listed.Select(h => { var a = Porchlight.Explore.Homes.Anchor(h.building); return h.flats > 1 ? new[] { a.x, a.y, h.flats } : new[] { a.x, a.y }; }).ToList(), null);
     }
 
     static string Quoted(string text) => System.Text.Json.JsonSerializer.Serialize(text, new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
 
-    static string HousesJson(IEnumerable<int[]> houses) => string.Join(",", houses.Select(h => $"[{h[0]},{h[1]}]"));
+    static string HousesJson(IEnumerable<int[]> houses) => string.Join(",", houses.Select(h => $"[{string.Join(",", h)}]"));
 
     /// <summary>
     /// Regenerate the town that comes with the game (optionally from a new key) into its file. When the
@@ -251,7 +254,7 @@ static class Program
             Console.WriteLine($"FAIL {name}: {error}. {file} left as it was.");
             return 1;
         }
-        var was = doc.GetProperty("houses").EnumerateArray().Select(h => new[] { h[0].GetInt32(), h[1].GetInt32() }).ToList();
+        var was = doc.GetProperty("houses").EnumerateArray().Select(h => h.EnumerateArray().Select(n => n.GetInt32()).ToArray()).ToList();
         bool same = key == doc.GetProperty("key").GetString() && HousesJson(was) == HousesJson(houses);
         string place = doc.TryGetProperty("place", out var pl) ? $"\n  \"place\": {Quoted(pl.GetString())}," : "";
         System.IO.File.WriteAllText(file, $"{{\n  \"name\": {Quoted(name)},{place}\n  \"key\": {Quoted(key)},\n  \"houses\": [{HousesJson(houses)}]\n}}\n");
@@ -301,7 +304,7 @@ static class Program
         const string FILE = "server/towns/porchlight.json";
         var doc = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(FILE)).RootElement;
         var (starter, error) = StarterHouses(doc.GetProperty("key").GetString());
-        var listed = doc.GetProperty("houses").EnumerateArray().Select(h => new[] { h[0].GetInt32(), h[1].GetInt32() });
+        var listed = doc.GetProperty("houses").EnumerateArray().Select(h => h.EnumerateArray().Select(n => n.GetInt32()).ToArray());
         if (error == null && HousesJson(listed) != HousesJson(starter)) error = "the generator has changed since it was saved: run `npm run town` in server/ to regenerate it and rehouse everyone";
         Console.WriteLine($"{(error == null ? "ok" : "FAIL")} {doc.GetProperty("name").GetString()}: {(error ?? starter.Count + " houses")}");
         if (error != null) failed++;

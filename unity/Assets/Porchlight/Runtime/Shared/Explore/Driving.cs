@@ -90,8 +90,11 @@ namespace Porchlight.Explore
         /// three times as fast as a plane sinks (faster still on turbo), to get down to a ring or a roof quickly.
         /// </summary>
         const double SLEIGH_BOOST = 2.1, SLEIGH_SINK = 3.3, SLEIGH_DIVE_BOOST = 1.6;
-        /// <summary>How high a plane climbs to (tiles), well over the tallest towers (the server allows 24).</summary>
-        public const double CRUISE_HEIGHT = 20;
+        /// <summary>
+        /// How high a plane climbs to (tiles), over the tallest towers: `towerFloors` goes to 40, drawn about 38
+        /// tiles high (WorldParts.FLOOR_H; docs/downtowns.md). The server allows 48.
+        /// </summary>
+        public const double CRUISE_HEIGHT = 42;
         const double AIR_TURN = 1;
         const double BANK = 0.55;
 

@@ -10,12 +10,12 @@ using Porchlight.Net;
 
 namespace Porchlight.App
 {
-    /// <summary>Where a character lives: their town, and (once they've moved in) a tile of their house.</summary>
+    /// <summary>Where a character lives: their town, and (once they've moved in) a tile of their house, and its flat (0: a house; docs/downtowns.md).</summary>
     public sealed class Home
     {
         public string townId, townName, townKey;
         public bool hasHouse;
-        public int x, y;
+        public int x, y, flat;
     }
 
     /// <summary>Where someone is playing right now (Account.Where).</summary>
@@ -58,6 +58,7 @@ namespace Porchlight.App
                     c.home.hasHouse = true;
                     c.home.x = (int)Json.Num(house, "x");
                     c.home.y = (int)Json.Num(house, "y");
+                    c.home.flat = (int)Json.Num(house, "flat", 0);
                 }
             }
             return c;
@@ -103,7 +104,8 @@ namespace Porchlight.App
 
     public sealed class HomeRow
     {
-        public int x, y;
+        /// <summary>A tile of its building, and its flat (0: a house).</summary>
+        public int x, y, flat;
         public bool mine;
         public List<string> residents = new List<string>();
     }
@@ -208,9 +210,9 @@ namespace Porchlight.App
             Call(net, origin, "PUT", $"/characters/{Id(character)}/town", new Dictionary<string, object> { ["town"] = town },
                 (json, err) => done(err != null ? null : Character.From(json), err));
 
-        /// <summary>Move a character into the house at this tile of their town.</summary>
-        public static void ClaimHome(INetPlatform net, string origin, string character, int x, int y, Action<Character, string> done) =>
-            Call(net, origin, "PUT", $"/characters/{Id(character)}/home", new Dictionary<string, object> { ["x"] = x, ["y"] = y },
+        /// <summary>Move a character into the house at this tile of their town, or this flat (1 up) of the block there.</summary>
+        public static void ClaimHome(INetPlatform net, string origin, string character, int x, int y, int flat, Action<Character, string> done) =>
+            Call(net, origin, "PUT", $"/characters/{Id(character)}/home", new Dictionary<string, object> { ["x"] = x, ["y"] = y, ["flat"] = flat },
                 (json, err) => done(err != null ? null : Character.From(json), err));
 
         static Town TownFrom(object t) => new Town
@@ -260,7 +262,7 @@ namespace Porchlight.App
                 var list = new List<HomeRow>();
                 foreach (var h in Json.Arr(json, "homes") ?? new List<object>())
                 {
-                    var row = new HomeRow { x = (int)Json.Num(h, "x", 0), y = (int)Json.Num(h, "y", 0), mine = h is Dictionary<string, object> d && d.TryGetValue("mine", out var m) && m is bool b && b };
+                    var row = new HomeRow { x = (int)Json.Num(h, "x", 0), y = (int)Json.Num(h, "y", 0), flat = (int)Json.Num(h, "flat", 0), mine = h is Dictionary<string, object> d && d.TryGetValue("mine", out var m) && m is bool b && b };
                     foreach (var r in Json.Arr(h, "residents") ?? new List<object>()) if (r is string name) row.residents.Add(name);
                     list.Add(row);
                 }

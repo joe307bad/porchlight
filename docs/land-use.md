@@ -64,8 +64,13 @@ found little effect, and Cervero & Duncan (2006) found that putting jobs near
 housing cut driving more than mixing in shops did. For a game, though,
 balance is what makes the trips look right.)
 
-A household is about 2.5 people (the US average) with about 1.2 workers.
-Zoning aims for 1.2 jobs a household: a job for every worker.
+A household is about 2.3 people (the US average) with about 1.2 workers, and
+a home holds one household ([downtowns.md](downtowns.md)). Zoning aims for a
+job for every worker who goes out at the rush: 1.2 ÷ 3.6, about a third of a
+job a home (`JOBS_PER_HOME`), with the band above scaled the same way. That's
+the rush the roads were laid out for when a home held 3.6 households; the rest
+work from home or have no job to go to, until the centre's traffic can carry
+more (downtowns' phase 5).
 
 ### Floor space per job
 
@@ -84,11 +89,11 @@ its floors (as drawn: Layout's floors, towers included).
 
 1. **Start from the building's look** (Layout's `HouseStyle`): House →
    residential, Workshop → industrial, Shop → mixed use, Office → office,
-   Church/Hall → civic.
+   Church/Hall → civic, Apartment (a block of flats in T5/T6) → residential.
 2. **Fill it:** homes and jobs for its floor area, at the densities above. A
    mixed-use building has a shop on the ground floor and flats above; an
    office has shops or a lobby downstairs.
-3. **Balance the town** towards 1.2 jobs a household, one building at a time,
+3. **Balance the town** towards `JOBS_PER_HOME`, one building at a time,
    keeping each change only if it brings the town nearer:
    - *Too many jobs* (a town of towers: Porchlight's 16-floor centre alone
      would hold tens of thousands): the towers **furthest from the middle**

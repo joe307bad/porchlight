@@ -51,17 +51,41 @@ namespace Porchlight.Gen
 
         static bool Civic(BuildingKind k) => k != BuildingKind.House && k != BuildingKind.Shop && k != BuildingKind.Workshop;
 
-        /// <summary>Households a building holds, as zoning will count them (a house is one; flats over a shop off the centre).</summary>
+        /// <summary>
+        /// Of the centre's towers' floor space, the share zoning makes flats: its balance leaves offices for a job
+        /// for each worker who goes out to work (Zoning.JOBS_PER_HOME a home, at 29 m² a job against 100 m² a flat),
+        /// so about a tenth (docs/downtowns.md).
+        /// </summary>
+        const double CENTRE_FLATS = 0.9;
+
+        /// <summary>
+        /// Households a building holds, as zoning will count them (a house is one; flats over a shop off the centre;
+        /// in the centre, blocks of flats and most towers, at the height Layout draws them).
+        /// </summary>
         public static int Households(TownModel m, Building b)
         {
             int area = b.tiles.Count * 16 * Math.Max(1, b.floors);
             var t = m.blocks[m.lots[b.lotId].blockId].transect;
             switch (b.kind)
             {
+                case BuildingKind.House when t >= Transect.T5 && b.tiles.Count >= Porchlight.Explore.Layout.APARTMENT_TILES:
+                case BuildingKind.Shop when t >= Transect.T5 && b.floors >= 2:
+                    return (int)(b.tiles.Count * 16 * TownPlan.TowerFloors(m.@params, b, TownPlan.FromCentre(m, Middle(b))) / 100 * CENTRE_FLATS);
                 case BuildingKind.House: return area <= 320 ? 1 : Math.Max(1, area / 100);
                 case BuildingKind.Shop: return t >= Transect.T5 ? 0 : Math.Max(1, (area - b.tiles.Count * 16) / 100);
                 default: return 0;
             }
+        }
+
+        static Vec2 Middle(Building b)
+        {
+            double x = 0, y = 0;
+            foreach (var t in b.tiles)
+            {
+                x += t.x + 0.5;
+                y += t.y + 0.5;
+            }
+            return new Vec2(x / b.tiles.Count, y / b.tiles.Count);
         }
 
         /// <summary>The road edges each building's lot fronts.</summary>
@@ -196,8 +220,7 @@ namespace Porchlight.Gen
             }
 
             // --- Corner stores ---
-            // (Planned households run under what zoning makes, which turns the outer towers into flats, by a third in a
-            // big town: the next store from halfway to it.)
+            // (The next store from halfway to it.)
             int stores = s.households >= CORNER_TOWN ? Math.Max(1, (int)Math.Floor(s.households / (double)CORNER_HOUSEHOLDS + 0.5)) : 0;
             var entrances = new List<Vec2>();
             foreach (int n in LandStage.Corners(m)) entrances.Add(m.roads.nodes[n].at);

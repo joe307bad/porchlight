@@ -210,6 +210,9 @@ namespace Porchlight.Explore
             foreach (var c in cars) if (c.loop >= 0 && !c.taken) Sail(c, dt, obstacles);
         }
 
+        /// <summary>The fastest a car's front is swung round to the way the town's life has it facing (radians a second).</summary>
+        const double SWING = 2.0;
+
         /// <summary>A car's wheelbase, front wheels to back (tiles), by its length.</summary>
         public static double WheelBase(double length) => Math.Max(0.4, length - 0.3);
 
@@ -237,7 +240,16 @@ namespace Porchlight.Explore
                 // The car's front is where the town's life has it; its back wheels follow the front as a car's
                 // do (pulled after it, never sideways), so it swings round a tight corner the way a car would.
                 double wheelbase = WheelBase(life.cars[p.who].length);
-                double fx = p.x + Math.Cos(p.heading) * wheelbase / 2, fy = p.y + Math.Sin(p.heading) * wheelbase / 2;
+                // Its front's out along the way the life has it facing, that way turning no faster than SWING: a car
+                // creeping in a queue over a kink in its lane would otherwise have its front shoved sideways, and be
+                // drawn spinning round where it stands.
+                double h = p.heading;
+                if (same && dt > 0)
+                {
+                    double turn = Orbit.ShortestTurn(c.heading, h), most = SWING * dt;
+                    if (Math.Abs(turn) > most) h = c.heading + Math.Sign(turn) * most;
+                }
+                double fx = p.x + Math.Cos(h) * wheelbase / 2, fy = p.y + Math.Sin(h) * wheelbase / 2;
                 double rx, ry;
                 if (same)
                 {

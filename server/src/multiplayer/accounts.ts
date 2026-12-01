@@ -6,11 +6,11 @@
 //   POST   /mp/characters            { name, look } → a new one
 //   DELETE /mp/characters/:id        delete one (not while it's being played)
 //   PUT    /mp/characters/:id/town   { town } move them to a town (out of any house they had)
-//   PUT    /mp/characters/:id/home   { x, y } move them into the house at this tile of their town
+//   PUT    /mp/characters/:id/home   { x, y, flat? } move them into the house at this tile of their town, or that flat of the block there
 //   GET    /mp/towns                 the towns this account can live in (Porchlight, everyone's; and its own), and how many more it can make
 //   POST   /mp/towns                 { name, key? } → a new one, from the town editor's key or a fresh seed (MAX_TOWNS at most: delete one to make another)
 //   DELETE /mp/towns/:id             delete one of this account's (not while anyone's playing there)
-//   GET    /mp/towns/:id/homes       the houses people live in there
+//   GET    /mp/towns/:id/homes       the homes people live in there (houses, and flats)
 //   GET    /mp/progress              the missions and unlocks, and which this account has earned
 //   GET    /mp/players/:id           where a character (anyone's, by the id the room shows) is playing right now: { town, session, x, z, name }, or 404 (not playing, or in a town that's someone else's)
 //   GET    /mp/records?town=&mission=          a mission's best times in a town (its key), and this account's
@@ -247,9 +247,10 @@ export function createCharacterRoutes(deps: GameDeps) {
         return send(200, await deps.persistence.character(account.id, parts[2]));
       }
       if (req.method === 'PUT' && parts.length === 4 && parts[3] === 'home') {
-        const { x, y } = await json<{ x?: unknown; y?: unknown }>();
+        const { x, y, flat = 0 } = await json<{ x?: unknown; y?: unknown; flat?: unknown }>();
         if (!tile(x) || !tile(y)) throw new CharacterError('Which house?');
-        await deps.persistence.claimHome(account.id, parts[2], x, y);
+        if (!Number.isInteger(flat) || (flat as number) < 0 || (flat as number) > 100000) throw new CharacterError('Which flat?');
+        await deps.persistence.claimHome(account.id, parts[2], x, y, flat as number);
         return send(200, await deps.persistence.character(account.id, parts[2]));
       }
 

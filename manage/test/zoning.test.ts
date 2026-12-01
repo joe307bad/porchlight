@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { buildingAt, describe, landUse, parkArea, parkAt, ZONES } from '../src/zoning.ts';
 
 const town = {
-  zoning: { homes: 10, residents: 25, workers: 12, jobs: 12 },
+  zoning: { homes: 30, residents: 69, workers: 10, jobs: 10 },
   buildings: [
     [0, 0, 0, 2, 2, 1, 0],
     [0, 3, 0, 5, 2, 8, 0],
@@ -24,14 +24,15 @@ test('counts buildings by zone, and homes against business', () => {
   assert.equal(u.residential, 2);
   assert.equal(u.business, 2);
   assert.equal(u.mixed, 1);
-  assert.equal(u.jobsPerHome, 1.2);
+  assert.equal(u.jobsPerHome, 1 / 3);
+  assert.equal(u.peoplePerHome, 2.3);
   assert.equal(u.balance, 'balanced');
   assert.equal(ZONES.length, 6);
 });
 
 test('says when a town is out of balance', () => {
-  assert.equal(landUse({ ...town, zoning: { ...town.zoning, jobs: 2 } })!.balance, 'too few jobs');
-  assert.equal(landUse({ ...town, zoning: { ...town.zoning, jobs: 40 } })!.balance, 'too many jobs');
+  assert.equal(landUse({ ...town, zoning: { ...town.zoning, jobs: 5 } })!.balance, 'too few jobs');
+  assert.equal(landUse({ ...town, zoning: { ...town.zoning, jobs: 20 } })!.balance, 'too many jobs');
 });
 
 test('a town not yet zoned has no land use', () => {

@@ -587,8 +587,8 @@ namespace Porchlight.County
         /// <summary>The towns that come with the game, besides Porchlight: their places and keys (server/towns/*.json).</summary>
         public static readonly PlacedTown[] Cities =
         {
-            new PlacedTown { place = Place.East, name = "Lanternport", key = "seed=lanternport&width=224&height=192&waterFraction=0.18&riverCount=1&townRadius=0.45&roadDensity=0.95&buildingDensity=0.9&innerCity=0.6&towerFloors=12", width = 224, height = 192 },
-            new PlacedTown { place = Place.South, name = "Ember Crossing", key = "seed=ember-crossing&width=256&height=256&waterFraction=0.04&riverCount=1&townRadius=0.5&roadDensity=1&culDeSacs=0.1&buildingDensity=1&innerCity=1&towerFloors=16&towerShare=0.8&driveways=0.3", width = 256, height = 256 },
+            new PlacedTown { place = Place.East, name = "Lanternport", key = "seed=lanternport&width=224&height=192&waterFraction=0.18&riverCount=1&townRadius=0.45&roadDensity=0.95&buildingDensity=0.9&innerCity=0.6&downtown=0.7&towerFloors=20", width = 224, height = 192 },
+            new PlacedTown { place = Place.South, name = "Ember Crossing", key = "seed=ember-crossing&width=256&height=256&waterFraction=0.04&riverCount=1&townRadius=0.5&roadDensity=1&culDeSacs=0.1&buildingDensity=1&innerCity=1&downtown=0.55&towerFloors=30&towerShare=0.8&driveways=0.3", width = 256, height = 256 },
             new PlacedTown { place = Place.West, name = "Juniper Falls", key = "seed=juniper-falls&width=144&height=160&noiseScale=64&waterFraction=0.1&rockSlope=0.04&townRadius=0.42&maxRoadSlope=0.06&roadDensity=0.7&buildingDensity=0.75&gardens=0.8", width = 144, height = 160 },
         };
     }

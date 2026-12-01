@@ -14,7 +14,8 @@ using Porchlight.Model;
 
 namespace Porchlight.Explore
 {
-    public enum HouseStyle { House, Workshop, Shop, Office, Hall, Church }
+    /// <summary>How a building looks. Apartment: a block of flats in the centre (docs/downtowns.md); appended, so the others keep their numbers.</summary>
+    public enum HouseStyle { House, Workshop, Shop, Office, Hall, Church, Apartment }
 
     public sealed class House
     {
@@ -26,6 +27,8 @@ namespace Porchlight.Explore
         public int floors;
         public int buildingId;
         public int blockId;
+        /// <summary>The flats it holds, each a home of its own (zoning's homes, Layout.Flats); 0 for a house or a building nobody lives in.</summary>
+        public int flats;
     }
 
     public struct Fence
@@ -205,6 +208,7 @@ namespace Porchlight.Explore
             yield return "/bridges";
             IsoLayout layout = null;
             foreach (var part in PlanBlocks(model, l => layout = l)) yield return part;
+            Flats(model, layout);
             yield return "/blocks";
             layout.cars.AddRange(ParkCars(model, roads, layout.use));
             yield return "/parked";
@@ -221,6 +225,28 @@ namespace Porchlight.Explore
             layout.kerbs = Kerbs.Of(model, layout);
             layout.fences = layout.kerbs.ClearOf(layout.fences);
             done(layout);
+        }
+
+        /// <summary>A house in the centre on at least this many tiles (a 5 × 5 m stair and lift core and flats round it) is a block of flats.</summary>
+        public const int APARTMENT_TILES = 12;
+
+        /// <summary>
+        /// Who can live where, from zoning: every building it gives more than one home has that many flats (a big
+        /// house cut into flats as well as a block of them), and the towers its balance turns to homes (bid-rent,
+        /// Zoning.Balance) are drawn as blocks of flats, not offices. Zoning reads Apartment as homes and never
+        /// rezones it, so planning the town again from this layout gives the same flats.
+        /// </summary>
+        static void Flats(TownModel model, IsoLayout layout)
+        {
+            var zoning = Zoning.Plan(model, layout);
+            var byId = new Dictionary<int, ZonedBuilding>();
+            foreach (var z in zoning.buildings) byId[z.buildingId] = z;
+            foreach (var house in layout.houses)
+            {
+                if (!byId.TryGetValue(house.buildingId, out var z) || z.zone != Zone.Residential) continue;
+                if (house.style == HouseStyle.Office) house.style = HouseStyle.Apartment;
+                if (z.homes > 1) house.flats = z.homes;
+            }
         }
 
         static IEnumerable<string> PlanBlocks(TownModel model, Action<IsoLayout> done)
@@ -288,19 +314,12 @@ namespace Porchlight.Explore
                         cx = cx + t.x + 0.5;
                         cy = cy + t.y + 0.5;
                     }
-                    double fromCentre = Numbers.Hypot(cx / footprint.Count - C.x, cy / footprint.Count - C.y) / (model.townRadius * p.downtown);
-                    // A second centre's towers rise half as high at most.
-                    if (model.secondCentre != null)
-                    {
-                        var S = model.secondCentre.Value;
-                        fromCentre = Math.Min(fromCentre, 0.5 + Numbers.Hypot(cx / footprint.Count - S.x, cy / footprint.Count - S.y) / (model.townRadius * TownPlan.SECOND_REACH * p.downtown));
-                    }
+                    double fromCentre = TownPlan.FromCentre(model, new Vec2(cx / footprint.Count, cy / footprint.Count));
                     bool nearCentre = block.transect >= Transect.T5;
                     var style = b.kind == BuildingKind.Shop && nearCentre && b.floors >= 2 ? HouseStyle.Office : StyleOf(b.kind);
-                    // Offices are four or five floors; past that (towerFloors), taller towards the middle,
-                    // each a little different: a skyline.
-                    int above = (int)Math.Round((p.towerFloors - 5) * Math.Max(0, 1 - fromCentre) * (0.5 + 0.5 * Hash(b.id + 7919, 9)));
-                    int floors = style == HouseStyle.Office ? Math.Min((int)p.towerFloors, b.floors + 2 + Math.Max(0, above)) : b.floors;
+                    // A house in the centre with room for a stair and a lift is a block of flats (docs/downtowns.md).
+                    if (style == HouseStyle.House && nearCentre && footprint.Count >= APARTMENT_TILES) style = HouseStyle.Apartment;
+                    int floors = style == HouseStyle.Office || style == HouseStyle.Apartment ? TownPlan.TowerFloors(p, b, fromCentre) : b.floors;
                     var house = new House { x = footprint[0].x, y = footprint[0].y, tiles = footprint, facing = b.facing, kind = b.kind, style = style, floors = floors, buildingId = b.id, blockId = block.id };
                     houses.Add(house);
                     foreach (var t in footprint) use[Grid.Index(t.x, t.y, w)] = Use.HOUSE;

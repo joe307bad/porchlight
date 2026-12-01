@@ -16,7 +16,7 @@ import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import type { ClientInfo, SessionEnd } from './telemetry.ts';
-import { accountUnlocks, characterState, characters, homes, missionCompletions, missionRecords, notices, players, sessions, townDrafts, townRevisions, towns } from './tables.ts';
+import { accountUnlocks, characterState, characters, type HouseEntry, homes, missionCompletions, missionRecords, notices, players, sessions, townDrafts, townRevisions, towns } from './tables.ts';
 
 export interface Account {
   id: string;
@@ -29,7 +29,7 @@ export interface CharacterInfo {
   /** Character model, if they've been given one. */
   look: string | null;
   /** The town they live in, once they've chosen. */
-  home: { townId: string; townName: string; townKey: string; house: { x: number; y: number } | null } | null;
+  home: { townId: string; townName: string; townKey: string; house: { x: number; y: number; flat: number } | null } | null;
 }
 
 export interface TownInfo {
@@ -45,10 +45,11 @@ export interface TownInfo {
   slot: number | null;
 }
 
-/** A house someone lives in, by a tile of its building. */
+/** A home someone lives in, by a tile of its building, and its flat (0: a house; docs/downtowns.md). */
 export interface HomeInfo {
   x: number;
   y: number;
+  flat: number;
   mine: boolean;
   residents: string[];
 }
@@ -108,7 +109,7 @@ export type EndReason = 'consented' | 'timeout' | 'kicked' | 'shutdown' | 'crash
 export const MAX_CHARACTERS = 8;
 /** How many towns an account can have made at once: to make another, delete one. */
 export const MAX_TOWNS = 3;
-/** How many characters can live in a house. */
+/** How many characters can live in a home (a house, or a flat). */
 export const MAX_RESIDENTS = 2;
 const NAME_MAX = 20;
 export const TOWN_NAME_MAX = 24;
@@ -118,8 +119,8 @@ export interface StarterTown {
   /** Where it is in the county: porchlight, east, south or west. */
   place: Place;
   key: string;
-  /** A tile of each house. */
-  houses: [number, number][];
+  /** A tile of each house, and of each block of flats with how many it has. */
+  houses: HouseEntry[];
 }
 
 /**
@@ -161,8 +162,8 @@ const freeSlot = (taken: (number | null)[]): number | null => {
 };
 const newTownKey = (): string => `seed=${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`;
 const tooManyTowns = () => new CharacterError(`You can have up to ${MAX_TOWNS} towns. Delete one to make another.`, 409);
-const houseTaken = () => new CharacterError('Someone else lives in that house.', 409);
-const houseFull = () => new CharacterError(`That house already has ${MAX_RESIDENTS} people living in it.`, 409);
+const houseTaken = () => new CharacterError('Someone else lives there.', 409);
+const houseFull = () => new CharacterError(`That home already has ${MAX_RESIDENTS} people living in it.`, 409);
 
 export class CharacterError extends Error {
   readonly status: number;
@@ -195,15 +196,34 @@ export function cleanTownKey(raw: unknown): string | null {
 
 /** Someone has this very town. What it's called is theirs to know, unless it's yours or comes with the game. */
 const townExists = (name: string | null) => new CharacterError(name ? `That town already exists: it's called ${name}.` : 'That town has been made already. Try another seed.', 409);
+/** The flats a building has (0: a house, one home). */
+export const flatsOf = (h: HouseEntry): number => (h.length > 2 ? h[2]! : 0);
+/** Whether a building with `flats` flats has this one: flat 0 of a house, 1 to `flats` of a block (Homes.HasFlat). */
+const hasFlat = (flats: number, flat: number): boolean => (flats > 1 ? flat >= 1 && flat <= flats : flat === 0);
+/** Every home in these buildings, as [x, y, flat]: a house's flat 0, each flat of a block. */
+export function homesIn(houses: HouseEntry[]): [number, number, number][] {
+  const out: [number, number, number][] = [];
+  for (const h of houses) {
+    const flats = flatsOf(h);
+    if (flats > 1) for (let f = 1; f <= flats; f++) out.push([h[0], h[1], f]);
+    else out.push([h[0], h[1], 0]);
+  }
+  return out;
+}
 /** Where a town comes with the game, its houses are known: only the tile each goes by will do (so a house can't be claimed twice, by two of its tiles). */
-const starterHouses = new Map(STARTER_TOWNS.map((t) => [t.key, new Set(t.houses.map(([x, y]) => `${x},${y}`))]));
+const starterHouses = new Map(STARTER_TOWNS.map((t) => [t.key, new Map(t.houses.map((h) => [`${h[0]},${h[1]}`, flatsOf(h)]))]));
 /** An edited town's houses are its revision's (`revised`: the draft worker's, kept with it). */
-const checkHouse = (townKey: string, x: number, y: number, revised: [number, number][] | null = null): void => {
+const checkHouse = (townKey: string, x: number, y: number, flat: number, revised: HouseEntry[] | null = null): void => {
+  const none = () => new CharacterError(flat > 0 ? "There's no such flat there." : "There's no house there.", 404);
   if (revOf(townKey) > 0) {
-    if (revised && !revised.some(([hx, hy]) => hx === x && hy === y)) throw new CharacterError("There's no house there.", 404);
+    const h = revised?.find(([hx, hy]) => hx === x && hy === y);
+    if (revised && (!h || !hasFlat(flatsOf(h), flat))) throw none();
     return;
   }
-  if (starterHouses.get(townKey)?.has(`${x},${y}`) === false) throw new CharacterError("There's no house there.", 404);
+  const known = starterHouses.get(townKey);
+  if (!known) return;
+  const flats = known.get(`${x},${y}`);
+  if (flats === undefined || !hasFlat(flats, flat)) throw none();
 };
 
 /** A town as the street editor sees it. */
@@ -235,8 +255,8 @@ export interface Commit {
   /** The key it was planned against: if the town's changed since, the commit's turned down. */
   key: string;
   skeleton: unknown;
-  /** Each house's tile in the new revision (the draft worker's `houses`). */
-  houses: [number, number][];
+  /** Each house's tile in the new revision, and each block of flats' with how many (the draft worker's `houses`). */
+  houses: HouseEntry[];
   message: string;
   by: string;
 }
@@ -256,33 +276,37 @@ export interface EditedTown {
   name: string;
   key: string;
   skeleton: unknown;
-  houses: [number, number][];
+  houses: HouseEntry[];
 }
 
-/** What a character whose house moved is told the next time they play. */
-export const movedNotice = (town: string, to: [number, number] | null): string =>
+/** What a character whose home moved is told the next time they play. */
+export const movedNotice = (town: string, to: [number, number, number] | null): string =>
   to
-    ? `The streets of ${town} were changed and your house is gone: you live in the nearest free one now.`
-    : `The streets of ${town} were changed and your house is gone, and there was no house free: choose a new one.`;
+    ? `The streets of ${town} were changed and your home is gone: you live in the nearest free one now${to[2] > 0 ? `, flat ${to[2]}` : ''}.`
+    : `The streets of ${town} were changed and your home is gone, and there was no home free: choose a new one.`;
 
 /**
- * Where each household goes when a town's houses change: those whose tile is still a house stay; each of
- * the rest, north to south, goes to the nearest house still free, or nowhere if
- * none is left. Returns the households that move, by their key, with their new tile (null: none).
+ * Where each household goes when a town's homes change (houses, and blocks of flats): those whose home is
+ * still there stay (a house's tile still a house, a flat's still a block with that flat); each of the
+ * rest, north to south, goes to the nearest home still free (a house, or a block's lowest free flat), or
+ * nowhere if none is left. Returns the households that move, by their key, with their new home (null: none).
  */
-export function rehouse<K>(households: { key: K; x: number; y: number }[], houses: [number, number][]): Map<K, [number, number] | null> {
-  const tile = (x: number, y: number) => `${x},${y}`;
-  const isHouse = new Set(houses.map(([x, y]) => tile(x, y)));
-  const staying = new Set(households.filter((h) => isHouse.has(tile(h.x, h.y))).map((h) => tile(h.x, h.y)));
-  const free = houses.filter(([x, y]) => !staying.has(tile(x, y)));
-  const moving = households.filter((h) => !isHouse.has(tile(h.x, h.y))).sort((a, b) => a.y - b.y || a.x - b.x);
-  const out = new Map<K, [number, number] | null>();
+export function rehouse<K>(households: { key: K; x: number; y: number; flat: number }[], houses: HouseEntry[]): Map<K, [number, number, number] | null> {
+  const home = (x: number, y: number, flat: number) => `${x},${y},${flat}`;
+  const all = homesIn(houses);
+  const exists = new Set(all.map(([x, y, f]) => home(x, y, f)));
+  const there = (h: { x: number; y: number; flat: number }) => exists.has(home(h.x, h.y, h.flat));
+  const staying = new Set(households.filter(there).map((h) => home(h.x, h.y, h.flat)));
+  const free = all.filter(([x, y, f]) => !staying.has(home(x, y, f)));
+  const moving = households.filter((h) => !there(h)).sort((a, b) => a.y - b.y || a.x - b.x || a.flat - b.flat);
+  const out = new Map<K, [number, number, number] | null>();
   for (const h of moving) {
     let best = -1;
     let bestD = Infinity;
     for (let i = 0; i < free.length; i++) {
       const d = (free[i][0] - h.x) ** 2 + (free[i][1] - h.y) ** 2;
-      if (d < bestD || (d === bestD && (free[i][1] < free[best][1] || (free[i][1] === free[best][1] && free[i][0] < free[best][0])))) {
+      // Ties (a block's flats are all as near) to the north, then the west, then the lowest flat.
+      if (d < bestD || (d === bestD && (free[i][1] < free[best][1] || (free[i][1] === free[best][1] && (free[i][0] < free[best][0] || (free[i][0] === free[best][0] && free[i][2] < free[best][2])))))) {
         bestD = d;
         best = i;
       }
@@ -337,7 +361,7 @@ export interface Persistence {
   /** Move the character to this town, out of any house they had in another. */
   moveToTown(accountId: string, characterId: string, townId: string): Promise<void>;
   /** Move the character into the house at this tile of their town. */
-  claimHome(accountId: string, characterId: string, x: number, y: number): Promise<void>;
+  claimHome(accountId: string, characterId: string, x: number, y: number, flat?: number): Promise<void>;
   /** A session starts: which room, and what it's played on (telemetry.ts). */
   openSession(characterId: string, roomId: string, client?: ClientInfo): Promise<string>;
   /** It ends (once: a second close is ignored): why, more on why, and how it ran. */
@@ -365,7 +389,7 @@ export interface Persistence {
    * The houses of the town's latest revision, as the generator has them now: households whose house is gone are
    * moved as a commit moves them. Nothing, if the town's key isn't `key` any more (committed to meanwhile).
    */
-  reviseHouses(townId: string, key: string, houses: [number, number][]): Promise<{ rehoused: number }>;
+  reviseHouses(townId: string, key: string, houses: HouseEntry[]): Promise<{ rehoused: number }>;
   /** Where characters last stood in the town as one key is where they stand in it as another (a revision on). */
   movePlaces(from: string, to: string): Promise<void>;
   /** What the character's to be told, now told (gone). */
@@ -391,6 +415,7 @@ const characterColumns = {
   townKey: towns.key,
   houseX: homes.x,
   houseY: homes.y,
+  houseFlat: homes.flat,
 };
 
 interface CharacterRow {
@@ -402,6 +427,7 @@ interface CharacterRow {
   townKey: string | null;
   houseX: number | null;
   houseY: number | null;
+  houseFlat: number | null;
 }
 
 const toCharacter = (r: CharacterRow): CharacterInfo => ({
@@ -409,7 +435,7 @@ const toCharacter = (r: CharacterRow): CharacterInfo => ({
   name: r.name,
   look: r.look,
   home: r.townId
-    ? { townId: r.townId, townName: r.townName!, townKey: r.townKey!, house: r.houseX !== null && r.houseY !== null ? { x: r.houseX, y: r.houseY } : null }
+    ? { townId: r.townId, townName: r.townName!, townKey: r.townKey!, house: r.houseX !== null && r.houseY !== null ? { x: r.houseX, y: r.houseY, flat: r.houseFlat ?? 0 } : null }
     : null,
 });
 
@@ -690,15 +716,15 @@ export class PgPersistence implements Persistence {
     if (!isUuid(townId)) throw noSuchTown();
     await this.visibleTown(this.db, accountId, townId);
     const rows = await this.db
-      .select({ x: homes.x, y: homes.y, playerId: homes.playerId, name: characters.name })
+      .select({ x: homes.x, y: homes.y, flat: homes.flat, playerId: homes.playerId, name: characters.name })
       .from(homes)
       .innerJoin(characters, eq(characters.homeId, homes.id))
       .where(eq(homes.townId, townId))
-      .orderBy(homes.x, homes.y, characters.createdAt);
+      .orderBy(homes.x, homes.y, homes.flat, characters.createdAt);
     const byTile = new Map<string, HomeInfo>();
     for (const r of rows) {
-      const key = `${r.x},${r.y}`;
-      const home = byTile.get(key) ?? { x: r.x, y: r.y, mine: r.playerId === accountId, residents: [] };
+      const key = `${r.x},${r.y},${r.flat}`;
+      const home = byTile.get(key) ?? { x: r.x, y: r.y, flat: r.flat, mine: r.playerId === accountId, residents: [] };
       home.residents.push(r.name);
       byTile.set(key, home);
     }
@@ -766,7 +792,7 @@ export class PgPersistence implements Persistence {
         households.set(r.home, h);
       }
       await tx.delete(homes).where(eq(homes.townId, was.id));
-      const free = [...town.houses];
+      const free = homesIn(town.houses);
       for (let i = free.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [free[i], free[j]] = [free[j], free[i]];
@@ -774,8 +800,8 @@ export class PgPersistence implements Persistence {
       let housed = 0;
       for (const h of households.values()) {
         const tile = free.pop();
-        if (!tile) break; // more households than houses: the rest choose again
-        const [home] = await tx.insert(homes).values({ townId: was.id, x: tile[0], y: tile[1], playerId: h.playerId }).returning({ id: homes.id });
+        if (!tile) break; // more households than homes: the rest choose again
+        const [home] = await tx.insert(homes).values({ townId: was.id, x: tile[0], y: tile[1], flat: tile[2], playerId: h.playerId }).returning({ id: homes.id });
         await tx.update(characters).set({ homeId: home.id }).where(inArray(characters.id, h.characters));
         housed++;
       }
@@ -785,7 +811,7 @@ export class PgPersistence implements Persistence {
     setStarterKey(town.key, now);
   }
 
-  async claimHome(accountId: string, characterId: string, x: number, y: number): Promise<void> {
+  async claimHome(accountId: string, characterId: string, x: number, y: number, flat = 0): Promise<void> {
     if (!isUuid(characterId)) throw noSuchCharacter();
     await this.db.transaction(async (tx) => {
       // Lock the account row so its characters move in one at a time: a house
@@ -797,10 +823,10 @@ export class PgPersistence implements Persistence {
       const [town] = await tx.select({ key: towns.key }).from(towns).where(eq(towns.id, c.townId));
       if (town) {
         const [revised] = revOf(town.key) > 0 ? await tx.select({ houses: townRevisions.houses }).from(townRevisions).where(eq(townRevisions.key, town.key)) : [];
-        checkHouse(town.key, x, y, revised?.houses ?? null);
+        checkHouse(town.key, x, y, flat, revised?.houses ?? null);
       }
-      await tx.insert(homes).values({ townId: c.townId, x, y, playerId: accountId }).onConflictDoNothing();
-      const [home] = await tx.select({ id: homes.id, playerId: homes.playerId }).from(homes).where(and(eq(homes.townId, c.townId), eq(homes.x, x), eq(homes.y, y)));
+      await tx.insert(homes).values({ townId: c.townId, x, y, flat, playerId: accountId }).onConflictDoNothing();
+      const [home] = await tx.select({ id: homes.id, playerId: homes.playerId }).from(homes).where(and(eq(homes.townId, c.townId), eq(homes.x, x), eq(homes.y, y), eq(homes.flat, flat)));
       // Gone already (its last resident moved out between those two lines): they can try again.
       if (!home) throw houseTaken();
       if (home.playerId !== accountId) throw houseTaken();
@@ -933,14 +959,14 @@ export class PgPersistence implements Persistence {
     return done;
   }
 
-  /** Those whose house isn't one of `houses` now: into the nearest free one, a household together; with none free, out (they choose again). */
-  private static async moveHouseholds(tx: Pick<NodePgDatabase, 'select' | 'update' | 'delete' | 'insert'>, townId: string, townName: string, houses: [number, number][]): Promise<{ rehoused: number; moved: string[] }> {
-    const households = await tx.select({ key: homes.id, x: homes.x, y: homes.y }).from(homes).where(eq(homes.townId, townId));
+  /** Those whose home isn't one of `houses`' now: into the nearest free one, a household together; with none free, out (they choose again). */
+  private static async moveHouseholds(tx: Pick<NodePgDatabase, 'select' | 'update' | 'delete' | 'insert'>, townId: string, townName: string, houses: HouseEntry[]): Promise<{ rehoused: number; moved: string[] }> {
+    const households = await tx.select({ key: homes.id, x: homes.x, y: homes.y, flat: homes.flat }).from(homes).where(eq(homes.townId, townId));
     const moves = rehouse(households, houses);
     const moved: string[] = [];
     for (const [home, to] of moves) {
       const living = await tx.select({ id: characters.id }).from(characters).where(eq(characters.homeId, home));
-      if (to) await tx.update(homes).set({ x: to[0], y: to[1] }).where(eq(homes.id, home));
+      if (to) await tx.update(homes).set({ x: to[0], y: to[1], flat: to[2] }).where(eq(homes.id, home));
       else await tx.delete(homes).where(eq(homes.id, home));
       for (const l of living) moved.push(l.id);
       if (living.length) await tx.insert(notices).values(living.map((l) => ({ characterId: l.id, text: movedNotice(townName, to) })));
@@ -953,10 +979,10 @@ export class PgPersistence implements Persistence {
       .select({ townId: towns.id, name: towns.name, key: towns.key, skeleton: townRevisions.skeleton, houses: townRevisions.houses })
       .from(towns)
       .innerJoin(townRevisions, eq(townRevisions.key, towns.key));
-    return rows.map((r) => ({ ...r, houses: r.houses as [number, number][] }));
+    return rows.map((r) => ({ ...r, houses: r.houses as HouseEntry[] }));
   }
 
-  async reviseHouses(townId: string, key: string, houses: [number, number][]): Promise<{ rehoused: number }> {
+  async reviseHouses(townId: string, key: string, houses: HouseEntry[]): Promise<{ rehoused: number }> {
     return this.db.transaction(async (tx) => {
       const [town] = await tx.select({ key: towns.key, name: towns.name }).from(towns).where(eq(towns.id, townId)).for('update');
       if (!town || town.key !== key) return { rehoused: 0 };
@@ -984,7 +1010,7 @@ export class PgPersistence implements Persistence {
 export class MemoryPersistence implements Persistence {
   ready = true;
   readonly accounts = new Map<string, { id: string; name: string; banned: boolean }>();
-  readonly characters = new Map<string, { id: string; accountId: string; name: string; townId: string | null; house: { x: number; y: number } | null }>();
+  readonly characters = new Map<string, { id: string; accountId: string; name: string; townId: string | null; house: { x: number; y: number; flat: number } | null }>();
   readonly states = new Map<string, SavedState & { playSeconds: number }>();
   readonly towns = new Map<string, { id: string; name: string; key: string; createdBy: string | null; slot: number | null }>();
   readonly accountUnlocks = new Map<string, { what: string; at: string }[]>();
@@ -993,7 +1019,7 @@ export class MemoryPersistence implements Persistence {
   readonly boards = new Map<string, Map<string, { name: string; seconds: number; at: string }>>();
   readonly sessions = new Map<string, { characterId: string; reason: EndReason | null; client?: ClientInfo; end?: SessionEnd }>();
   /** The street editor's: each town's revisions, drafts (`town\nauthor`), and what each character's to be told. */
-  readonly revisions: { townId: string; rev: number; key: string; skeleton: unknown; houses: [number, number][]; by: string; message: string; at: string }[] = [];
+  readonly revisions: { townId: string; rev: number; key: string; skeleton: unknown; houses: HouseEntry[]; by: string; message: string; at: string }[] = [];
   readonly drafts = new Map<string, TownDraft>();
   readonly notices = new Map<string, string[]>();
   /** Set to make every call fail, as if the database were down. */
@@ -1026,7 +1052,7 @@ export class MemoryPersistence implements Persistence {
       .map((c) => this.info(c));
   }
 
-  private info(c: { id: string; name: string; townId: string | null; house: { x: number; y: number } | null }): CharacterInfo {
+  private info(c: { id: string; name: string; townId: string | null; house: { x: number; y: number; flat: number } | null }): CharacterInfo {
     const town = c.townId ? this.towns.get(c.townId) : null;
     return {
       id: c.id,
@@ -1215,7 +1241,7 @@ export class MemoryPersistence implements Persistence {
     const byTile = new Map<string, HomeInfo>();
     for (const c of this.characters.values()) {
       if (c.townId !== townId || !c.house) continue;
-      const key = `${c.house.x},${c.house.y}`;
+      const key = `${c.house.x},${c.house.y},${c.house.flat}`;
       const home = byTile.get(key) ?? { ...c.house, mine: c.accountId === accountId, residents: [] };
       home.residents.push(c.name);
       byTile.set(key, home);
@@ -1233,18 +1259,18 @@ export class MemoryPersistence implements Persistence {
     c.house = null;
   }
 
-  async claimHome(accountId: string, characterId: string, x: number, y: number): Promise<void> {
+  async claimHome(accountId: string, characterId: string, x: number, y: number, flat = 0): Promise<void> {
     this.check();
     const c = this.characters.get(characterId);
     if (!c || c.accountId !== accountId) throw noSuchCharacter();
     if (!c.townId) throw new CharacterError('Choose a town first.', 409);
     const town = this.towns.get(c.townId);
-    if (town) checkHouse(town.key, x, y, this.revisions.find((r) => r.key === town.key)?.houses ?? null);
-    if (c.house?.x === x && c.house.y === y) return;
-    const inside = [...this.characters.values()].filter((o) => o.townId === c.townId && o.house?.x === x && o.house.y === y);
+    if (town) checkHouse(town.key, x, y, flat, this.revisions.find((r) => r.key === town.key)?.houses ?? null);
+    if (c.house?.x === x && c.house.y === y && c.house.flat === flat) return;
+    const inside = [...this.characters.values()].filter((o) => o.townId === c.townId && o.house?.x === x && o.house.y === y && o.house.flat === flat);
     if (inside.some((o) => o.accountId !== accountId)) throw houseTaken();
     if (inside.length >= MAX_RESIDENTS) throw houseFull();
-    c.house = { x, y };
+    c.house = { x, y, flat };
   }
 
   async openSession(characterId: string, _roomId: string, client?: ClientInfo): Promise<string> {
@@ -1331,7 +1357,7 @@ export class MemoryPersistence implements Persistence {
     return out;
   }
 
-  async reviseHouses(townId: string, key: string, houses: [number, number][]): Promise<{ rehoused: number }> {
+  async reviseHouses(townId: string, key: string, houses: HouseEntry[]): Promise<{ rehoused: number }> {
     this.check();
     const town = this.towns.get(townId);
     const r = this.revisions.find((x) => x.key === key);
@@ -1340,18 +1366,21 @@ export class MemoryPersistence implements Persistence {
     return { rehoused: this.moveHouseholds(townId, town.name, houses).rehoused };
   }
 
-  private moveHouseholds(townId: string, townName: string, houses: [number, number][]): { rehoused: number; moved: string[] } {
-    // A household is those of one account in one house.
+  private moveHouseholds(townId: string, townName: string, houses: HouseEntry[]): { rehoused: number; moved: string[] } {
+    // A household is those of one account in one home.
     const living = [...this.characters.values()].filter((ch) => ch.townId === townId && ch.house);
-    const households = new Map<string, { key: string; x: number; y: number }>();
-    for (const ch of living) households.set(`${ch.house!.x},${ch.house!.y}`, { key: `${ch.house!.x},${ch.house!.y}`, x: ch.house!.x, y: ch.house!.y });
+    const households = new Map<string, { key: string; x: number; y: number; flat: number }>();
+    for (const ch of living) {
+      const key = `${ch.house!.x},${ch.house!.y},${ch.house!.flat}`;
+      households.set(key, { key, ...ch.house! });
+    }
     const moves = rehouse([...households.values()], houses);
     const moved: string[] = [];
     for (const ch of living) {
-      const tile = `${ch.house!.x},${ch.house!.y}`;
+      const tile = `${ch.house!.x},${ch.house!.y},${ch.house!.flat}`;
       if (!moves.has(tile)) continue;
       const to = moves.get(tile)!;
-      ch.house = to ? { x: to[0], y: to[1] } : null;
+      ch.house = to ? { x: to[0], y: to[1], flat: to[2] } : null;
       moved.push(ch.id);
       this.notices.set(ch.id, [...(this.notices.get(ch.id) ?? []), movedNotice(townName, to)]);
     }

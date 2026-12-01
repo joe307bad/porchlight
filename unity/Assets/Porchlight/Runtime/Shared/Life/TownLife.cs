@@ -174,10 +174,11 @@ namespace Porchlight.Life
         public static int CarSlotsFor(int population) => Math.Max(12, Math.Min(900, (int)Math.Ceiling(population * 0.05)));
 
         /// <summary>
-        /// Walkers drawn at once, at most: 7% of the town (a busy town's peak is about 6% out walking at once on
-        /// 6 m streets with 3.3 m lanes, whose walks are a little longer than they were on narrower ones).
+        /// Walkers drawn at once, at most: 10% of the town (a busy town's peak is about 6% out walking at once on
+        /// 6 m streets with 3.3 m lanes; with most of a big town living in its centre's flats, more of it walks
+        /// there, waiting longer at its busier crossings, and Ember Crossing's peak reaches 9%: docs/downtowns.md).
         /// </summary>
-        public static int PersonSlotsFor(int population) => Math.Max(16, Math.Min(1200, (int)Math.Ceiling(population * 0.07)));
+        public static int PersonSlotsFor(int population) => Math.Max(16, Math.Min(1600, (int)Math.Ceiling(population * 0.10)));
 
         // --- Time ------------------------------------------------------------------------------
 

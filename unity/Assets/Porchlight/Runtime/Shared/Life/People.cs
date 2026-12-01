@@ -25,14 +25,11 @@ namespace Porchlight.Life
     public sealed partial class TownLife
     {
         /// <summary>
-        /// How many more people a town's life has than its plan's figures (Zoning's 2.5 a home), all of them at home
-        /// in the day: children, the retired, those working from home. Its workers and jobs are the plan's (so the
-        /// rushes are what the roads were laid out for); the rest make their trips through the day, to the shops,
-        /// school and visiting, mostly on foot. It's per home, so a bigger town has that many more.
+        /// A household has at most this many cars: a house's two, a flat's 0.6 on average (households in blocks of
+        /// flats own about one car, fewer in a city's centre, many none; and the town's cars stay about as many as
+        /// its roads were laid out for: docs/downtowns.md). Those at home in the day share what's left.
         /// </summary>
-        public const double CROWD = 3;
-        /// <summary>A household has at most this many cars a home: those at home in the day share what's left.</summary>
-        const double CARS_A_HOME = 2;
+        const double CARS_A_HOME = 2, CARS_A_FLAT = 0.6;
         /// <summary>More people than homes or jobs by this much: the rest commute in or out, or pass through.</summary>
         public const double THROUGH = 1.2;
         /// <summary>The chance of a home slot or job slot, kept within these.</summary>
@@ -82,7 +79,7 @@ namespace Porchlight.Life
             var built = new List<(int b, List<(string kind, List<Member> members)> households)>();
             var workerHomes = new List<int>();
             var jobSlots = new List<int>();
-            double workerCarry = 0, residentCarry = 0;
+            double workerCarry = 0;
             var homesIn = new Dictionary<int, int>();
             var carsIn = new Dictionary<int, int>();
             foreach (var b in zoning?.buildings ?? new List<ZonedBuilding>())
@@ -99,14 +96,11 @@ namespace Porchlight.Life
                 if (b.zone == Zone.Civic && b.kind != BuildingKind.FireStation && b.kind != BuildingKind.Clinic) schools.Add(b.buildingId);
                 homesIn[b.buildingId] = b.homes;
                 workerCarry += b.homes * Zoning.WORKERS_A_HOME;
-                residentCarry += b.homes * Zoning.PEOPLE_A_HOME * CROWD;
                 int workers = (int)Math.Floor(workerCarry);
                 workerCarry -= workers;
-                int residents = (int)Math.Floor(residentCarry);
-                residentCarry -= residents;
                 for (int k = 0; k < b.jobs; k++) jobSlots.Add(b.buildingId);
-                if (residents <= 0) continue;
-                var hs = Households(b.buildingId, residents, workers);
+                if (b.homes <= 0) continue;
+                var hs = Households(b.buildingId, b.homes, workers);
                 built.Add((b.buildingId, hs));
                 foreach (var h in hs)
                     foreach (var m in h.members)
@@ -158,11 +152,12 @@ namespace Porchlight.Life
             var jobs = new Queue<int>(jobOf);
 
             Place PlaceOf(int place) => place < 0 ? Place.Gate(-1 - place) : Place.Building(place);
-            // (Each household's cars, up to CARS_A_HOME a home: the workers' first, then the rest who want one.)
+            // (Each household's cars, up to CARS_A_HOME a house and CARS_A_FLAT a flat: the workers' first, then the rest who want one.)
             bool CarFor(int b, bool wants)
             {
                 int had = carsIn.TryGetValue(b, out int n) ? n : 0;
-                if (!wants || had >= CARS_A_HOME * Math.Max(1, homesIn.TryGetValue(b, out int homes) ? homes : 1)) return false;
+                int homes = Math.Max(1, homesIn.TryGetValue(b, out int h) ? h : 1);
+                if (!wants || had >= Math.Floor((homes > 1 ? CARS_A_FLAT : CARS_A_HOME) * homes)) return false;
                 carsIn[b] = had + 1;
                 return true;
             }

@@ -88,7 +88,7 @@ namespace Porchlight.Gen
                 var counts = Parcels.FrontageCounts(tiles, g, w, h);
                 int max = Math.Max(Math.Max(counts[0], counts[1]), Math.Max(counts[2], counts[3]));
                 int facingIndex = Array.IndexOf(counts, max);
-                double maxSide = p.maxBuildingSize + (isChurch ? 2 : 0);
+                double maxSide = Math.Max(p.maxBuildingSize, rule.buildingSide) + (isChurch ? 2 : 0);
                 var lotTiles = new HashSet<int>(tiles);
                 // The urban zones' buildings stand right on the sidewalk; only the
                 // sub-urban houses further out get a front yard.

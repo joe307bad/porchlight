@@ -27,7 +27,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { foreignOrigin, readJson, readSession, type GameDeps } from './accounts.ts';
 import { isAdmin } from '../admins.ts';
 import { openRooms } from './CityRoom.ts';
-import { CharacterError, revOf, type EditTown, type Persistence } from './persistence.ts';
+import { CharacterError, flatsOf, revOf, type EditTown, type Persistence } from './persistence.ts';
+import type { HouseEntry } from './tables.ts';
 import type { DraftAnswer, DraftClient, DraftProgress } from '../sim/draft.ts';
 import { sim } from '../sim/link.ts';
 
@@ -215,7 +216,7 @@ export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
           if (problems.some((x) => x.level === 'error')) return send(409, { problems });
           const houses = await w.request({ op: 'houses', key: town.key, skeleton });
           if (!houses.ok || !Array.isArray(houses.houses)) return send(502, { error: houses.error ?? "The town's houses could not be found." });
-          const done = await p.commit({ townId: town.id, key: town.key, skeleton, houses: houses.houses as [number, number][], message, by: account.id });
+          const done = await p.commit({ townId: town.id, key: town.key, skeleton, houses: houses.houses as HouseEntry[], message, by: account.id });
           await p.deleteDraft(town.id, account.id).catch(() => {});
           const players = deps.playingIn(town.key);
           rebuild(town, done.key, session.name);
@@ -254,10 +255,10 @@ export function createEditRoutes(deps: GameDeps, opts: EditOptions) {
  */
 export async function settleEditedTowns(p: Persistence, draft: DraftClient, log: (line: string) => void = console.log): Promise<void> {
   while (!p.ready) await new Promise((r) => setTimeout(r, 1000));
-  const same = (a: [number, number][], b: [number, number][]) => {
+  const same = (a: HouseEntry[], b: HouseEntry[]) => {
     if (a.length !== b.length) return false;
-    const set = new Set(a.map(([x, y]) => `${x},${y}`));
-    return b.every(([x, y]) => set.has(`${x},${y}`));
+    const set = new Set(a.map((h) => `${h[0]},${h[1]},${flatsOf(h)}`));
+    return b.every((h) => set.has(`${h[0]},${h[1]},${flatsOf(h)}`));
   };
   for (const t of await p.editedTowns()) {
     const a = await draft.request({ op: 'houses', key: t.key, skeleton: t.skeleton });
@@ -265,7 +266,7 @@ export async function settleEditedTowns(p: Persistence, draft: DraftClient, log:
       console.error(`edit: ${t.name}'s houses not checked: ${a.error ?? 'no answer'}`);
       continue;
     }
-    const houses = a.houses as [number, number][];
+    const houses = a.houses as HouseEntry[];
     if (same(houses, t.houses)) continue;
     const { rehoused } = await p.reviseHouses(t.townId, t.key, houses);
     log(`edit: ${t.name}'s houses as the generator has them now: ${t.houses.length} -> ${houses.length}, ${rehoused} household(s) rehoused`);

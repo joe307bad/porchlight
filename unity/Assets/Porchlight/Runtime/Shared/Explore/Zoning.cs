@@ -74,14 +74,22 @@ namespace Porchlight.Explore
         public const int FLAT_M2 = 100;
         /// <summary>Floor space a worker, square metres (Toronto City Planning, 2024 medians).</summary>
         public const int OFFICE_M2_A_JOB = 29, RETAIL_M2_A_JOB = 28, INDUSTRIAL_M2_A_JOB = 85, HALL_M2_A_JOB = 30, CHURCH_M2_A_JOB = 300;
-        /// <summary>People a household (the US average is about 2.5).</summary>
-        public const double PEOPLE_A_HOME = 2.5;
-        /// <summary>Of them, at work (about 60% of adults are employed; a household has 1.2 or so workers).</summary>
-        public const double WORKERS_A_HOME = 1.2;
-        /// <summary>A balanced town: a job for every worker who lives in it.</summary>
+        /// <summary>People a home: one household, the town's mix of them about 2.3 (TownLife.HOUSEHOLDS).</summary>
+        public const double PEOPLE_A_HOME = 2.3;
+        /// <summary>
+        /// Workers a home who go out to work at the rush: a household has 1.2 or so workers (about 60% of adults are
+        /// employed), and a little over a quarter of them travel. The rest work from home or have no job to go to:
+        /// that's the rush the roads were laid out for, 1.2 a home when a home held about 3.6 households
+        /// (docs/downtowns.md).
+        /// </summary>
+        public const double WORKERS_A_HOME = 1.2 / 3.6;
+        /// <summary>A balanced town: a job for every worker who goes out to work.</summary>
         public const double JOBS_PER_HOME = WORKERS_A_HOME;
-        /// <summary>The band planners count as balanced, jobs a household (US EPA EnviroAtlas): outside it, people commute in or out.</summary>
-        public const double BALANCED_LOW = 0.75, BALANCED_HIGH = 1.5;
+        /// <summary>
+        /// The band planners count as balanced (US EPA EnviroAtlas: 0.75–1.5 jobs a worker's household), here jobs a
+        /// worker who goes out to work, a home: outside it, people commute in or out.
+        /// </summary>
+        public const double BALANCED_LOW = 0.75 * JOBS_PER_HOME, BALANCED_HIGH = 1.5 * JOBS_PER_HOME;
         /// <summary>The most of a town's houses that may get a shop downstairs.</summary>
         const double MAX_CORNER_SHOPS = 0.2;
 
@@ -136,6 +144,7 @@ namespace Porchlight.Explore
             HouseStyle.Workshop => Zone.Industrial,
             HouseStyle.Shop => Zone.MixedUse,
             HouseStyle.Office => Zone.Office,
+            HouseStyle.Apartment => Zone.Residential,
             _ => Zone.Civic,
         };
 

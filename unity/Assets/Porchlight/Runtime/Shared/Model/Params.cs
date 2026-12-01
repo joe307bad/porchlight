@@ -238,7 +238,7 @@ namespace Porchlight.Model
             S("frontSetback", "Front setback", "Lots & buildings", 0, 3, 1),
             S("innerCity", "Inner city (no setback)", "Lots & buildings", 0, 1, 0.05),
             S("downtown", "City centre", "Lots & buildings", 0.1, 1, 0.05),
-            S("towerFloors", "Tallest towers (floors)", "Lots & buildings", 5, 16, 1),
+            S("towerFloors", "Tallest towers (floors)", "Lots & buildings", 5, 40, 1),
             S("towerShare", "Towers in the centre", "Lots & buildings", 0, 1, 0.05),
             S("courtyards", "Courtyards in the centre", "Lots & buildings", 0, 0.6, 0.05),
             S("driveways", "Driveways", "Yards", 0, 1, 0.01),

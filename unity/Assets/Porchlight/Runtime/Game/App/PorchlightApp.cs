@@ -1809,8 +1809,8 @@ namespace Porchlight.App
                 loader.Step("homes");
                 HideLoader();
                 var rng = new Rng(RandomSeed());
-                housePicker = new HousePicker(root, map, model, c.name, c.home.townName, homes, note, () => rng.Next(), (x, y) =>
-                    Account.ClaimHome(platform, origin, c.id, x, y, (moved, refused) =>
+                housePicker = new HousePicker(root, map, model, c.name, c.home.townName, homes, note, () => rng.Next(), (x, y, flat) =>
+                    Account.ClaimHome(platform, origin, c.id, x, y, flat, (moved, refused) =>
                     {
                         if (moved == null)
                         {
@@ -1866,9 +1866,9 @@ namespace Porchlight.App
             // The county's space on screen isn't their town (left out on a highway): their town afresh, as going home does.
             if (county != null && county.Active?.townKey != c.home.townKey) isoTown = null;
             // Generated afresh, a town can have changed since they moved in.
-            if (Homes.At(Homes.All(model), c.home.x, c.home.y) == null)
+            if (!Homes.Has(model, c.home.x, c.home.y, c.home.flat))
             {
-                ChooseHouse(c, "The town has changed, and your house isn’t there any more. Choose another.");
+                ChooseHouse(c, c.home.flat > 0 ? "The town has changed, and your flat isn’t there any more. Choose another home." : "The town has changed, and your house isn’t there any more. Choose another.");
                 return;
             }
             playing = c;
@@ -2734,8 +2734,9 @@ namespace Porchlight.App
             {
                 var h = c.home;
                 if (h == null || !h.hasHouse || string.IsNullOrEmpty(h.townKey) || TownSpace(h.townKey) == null && h.townKey != TownKey) continue;
-                string label = c.id == playing.id ? "your house" : $"{c.name}'s house";
-                string name = c.id == playing.id ? "Your house" : $"{c.name}'s house";
+                string place = h.flat > 0 ? "flat" : "house";
+                string label = c.id == playing.id ? $"your {place}" : $"{c.name}'s {place}";
+                string name = c.id == playing.id ? $"Your {place}" : $"{c.name}'s {place}";
                 string id = c.id, townKey = h.townKey, townName = h.townName;
                 int x = h.x, y = h.y;
                 rows.Add((name, h.townKey == TownKey ? null : h.townName, tripTo == c.id, () => DirectionsTo(id, townKey, townName, x, y, label)));

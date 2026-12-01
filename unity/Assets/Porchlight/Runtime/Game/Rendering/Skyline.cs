@@ -99,6 +99,7 @@ namespace Porchlight.Rendering
         IEnumerable<int> AddSkyline(Rng rng)
         {
             var glow = new MeshBuilder(palette);
+            var balconies = new MeshBuilder(palette);
             double windHeading = rng.Range(0, Math.PI * 2);
             int n = 0;
             foreach (var p in placedPieces)
@@ -116,12 +117,67 @@ namespace Porchlight.Rendering
                     case HouseStyle.Hall:
                         if (p.k == p.split / 2) AddCupola(p);
                         break;
+                    case HouseStyle.Apartment:
+                        AddBalconies(p, balconies);
+                        break;
                 }
                 AddRoofKit(p, glow, rng, id);
                 AddShopSign(p, glow, id);
                 if (p.k == 0) AddFlag(p, windHeading, rng);
             }
             if (!glow.Empty) glow.Build("lit signs", still, false);
+            if (!balconies.Empty) balconies.Build("balconies", still);
+        }
+
+        /// <summary>A balcony's width along a front, how far it stands out, its slab and rail's height (tiles), and the bays a front's cut into.</summary>
+        const double BALCONY_WIDE = 0.34, BALCONY_DEEP = 0.13, BALCONY_HIGH = 0.09, BALCONY_BAY = 0.8;
+        /// <summary>What a block's balconies are painted: concrete, white, a dark rail.</summary>
+        static readonly int[] BALCONY_COLOURS = { 0xd8d4cc, 0xf1efe9, 0x5a6168, 0xb9b2a6 };
+
+        /// <summary>
+        /// A block of flats' balconies, so it reads as homes and not offices: one to each bay of its front on every
+        /// floor above the ground, a slab and its rail in one, out over the street. Set against the model's own face
+        /// (OnModel: a stretched model needn't fill its lot's box), the face that looks onto the street, and only on
+        /// the brick blocks: a tower model's setbacks and glass would leave them floating, and it reads as a tower.
+        /// </summary>
+        void AddBalconies(Placed p, MeshBuilder mb)
+        {
+            int floors = p.house.floors;
+            if (floors < 3 || Array.IndexOf(Catalog.TOWERS, p.model.name) >= 0) return;
+            // The model's face nearest the street (v 0 or 1 of its box), and its width along the street.
+            var (f0, _) = OnModel(p, 0.5, 0, 0);
+            var (f1, _) = OnModel(p, 0.5, 1, 0);
+            var mid = OnModel(p, 0.5, 0.5, 0).at;
+            var fwd = p.Out;
+            double d0 = (f0.x - mid.x) * fwd.x + (f0.y - mid.y) * fwd.y, d1 = (f1.x - mid.x) * fwd.x + (f1.y - mid.y) * fwd.y;
+            double v = d1 > d0 ? 1 : 0;
+            double face = Math.Max(d0, d1);
+            if (face <= 0.05) return;
+            var (l, _) = OnModel(p, 0, v, 0);
+            var (r, _) = OnModel(p, 1, v, 0);
+            double span = Math.Sqrt((r.x - l.x) * (r.x - l.x) + (r.y - l.y) * (r.y - l.y)) - 0.3;
+            if (span < BALCONY_BAY) return;
+            double bottom = HeightOf(p.shell.transform, 0f), top = HeightOf(p.shell.transform, (float)p.model.size.y);
+            double storey = (top - bottom) / (floors + 0.4);
+            int bays = Math.Max(1, (int)Math.Floor(span / BALCONY_BAY));
+            double step = span / bays;
+            // Along the face from its middle (the face's own direction, so a turned model's still right).
+            var along = new Vec2((r.x - l.x) / (span + 0.3), (r.y - l.y) / (span + 0.3));
+            var at = new Vec2(mid.x + fwd.x * face, mid.y + fwd.y * face);
+            int colour = BALCONY_COLOURS[(int)(Layout.Hash(p.house.buildingId, 91) * BALCONY_COLOURS.Length)];
+            for (int f = 1; f < floors; f++)
+            {
+                double h = bottom + f * storey;
+                if (h + BALCONY_HIGH > top - 0.2) break;
+                for (int b = 0; b < bays; b++)
+                {
+                    double lat = -span / 2 + (b + 0.5) * step;
+                    double cx = at.x + along.x * lat, cy = at.y + along.y * lat;
+                    var a = new Vec2(cx - along.x * BALCONY_WIDE / 2, cy - along.y * BALCONY_WIDE / 2);
+                    var c = new Vec2(cx + along.x * BALCONY_WIDE / 2 + fwd.x * BALCONY_DEEP, cy + along.y * BALCONY_WIDE / 2 + fwd.y * BALCONY_DEEP);
+                    mb.Box(Math.Min(a.x, c.x), Math.Min(a.y, c.y), Math.Max(a.x, c.x), Math.Max(a.y, c.y), h, h + BALCONY_HIGH, colour);
+                }
+            }
         }
 
         /// <summary>A church's steeple, at its front left corner: a square tower to over its roof, then the belfry and spire.</summary>
@@ -272,7 +328,7 @@ namespace Porchlight.Rendering
         /// </summary>
         void AddShopSign(Placed p, MeshBuilder glow, int id)
         {
-            if (p.house.style == HouseStyle.House || p.house.style == HouseStyle.Church) return;
+            if (p.house.style == HouseStyle.House || p.house.style == HouseStyle.Church || p.house.style == HouseStyle.Apartment) return;
             var f = ShopAt(p);
             if (f == null || Layout.Hash(id, 82) >= (p.house.kind == BuildingKind.Shop ? 0.9 : 0.7)) return;
             if (p.house.kind != BuildingKind.Shop && p.k != 0) return;

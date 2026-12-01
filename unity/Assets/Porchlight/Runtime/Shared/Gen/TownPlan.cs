@@ -37,6 +37,12 @@ namespace Porchlight.Gen
         public bool gardens;
         /// <summary>Some lots left open as courtyards among the towers (the `courtyards` setting).</summary>
         public bool courtyards;
+        /// <summary>
+        /// The centre's lots are cut at least this big (tiles), whatever the town's lotMaxSize, and its buildings may be
+        /// at least `buildingSide` tiles a side, whatever maxBuildingSize: room for a block of flats or an office tower
+        /// with a stair and lifts, not a row of narrow houses (docs/downtowns.md). 0: the town's own settings.
+        /// </summary>
+        public double lotLeast, buildingSide;
     }
 
     public static class TownPlan
@@ -58,6 +64,33 @@ namespace Porchlight.Gen
         const double WOBBLE_CELL = 24;
 
         public static bool IsBig(TownModel m) => m.townRadius >= BIG_TOWN;
+
+        /// <summary>
+        /// How far `at` is from the middle of the centre, as a share of the centre's reach (0 at its heart, 1 at its
+        /// edge); a second centre's towers count as half way out at least, so they rise half as high at most.
+        /// </summary>
+        public static double FromCentre(TownModel m, Vec2 at)
+        {
+            var p = m.@params;
+            var C = m.center;
+            double d = Numbers.Hypot(at.x - C.x, at.y - C.y) / (m.townRadius * p.downtown);
+            if (m.secondCentre != null)
+            {
+                var S = m.secondCentre.Value;
+                d = Math.Min(d, 0.5 + Numbers.Hypot(at.x - S.x, at.y - S.y) / (m.townRadius * SECOND_REACH * p.downtown));
+            }
+            return d;
+        }
+
+        /// <summary>
+        /// A tower's floors (an office's, or a block of flats'): four or five; past that (towerFloors), taller towards
+        /// the middle, each a little different: a skyline.
+        /// </summary>
+        public static int TowerFloors(GenParams p, Building b, double fromCentre)
+        {
+            int above = (int)Math.Round((p.towerFloors - 5) * Math.Max(0, 1 - fromCentre) * (0.5 + 0.5 * Porchlight.Explore.Layout.Hash(b.id + 7919, 9)));
+            return Math.Min((int)p.towerFloors, b.floors + 2 + Math.Max(0, above));
+        }
 
         /// <summary>The ring road's radius (tiles), or 0 for a town too small for one.</summary>
         public static double RingRadius(TownModel m) => IsBig(m) ? Math.Min(m.townRadius * 0.75, Math.Max(RING_NEAREST, m.townRadius * RING_SHARE)) : 0;
@@ -122,8 +155,8 @@ namespace Porchlight.Gen
         /// <summary>The transect table: what each zone builds.</summary>
         public static TransectRule Rules(Transect t) => t switch
         {
-            Transect.T6 => new TransectRule { setback = false, lotScale = 0.45, houseFloorsMin = 2, houseFloorsMax = 2, shopShare = 1, gardens = false, courtyards = true },
-            Transect.T5 => new TransectRule { setback = false, lotScale = 0.7, houseFloorsMin = 1, houseFloorsMax = 2, shopShare = 1, gardens = false, courtyards = true },
+            Transect.T6 => new TransectRule { setback = false, lotScale = 0.45, houseFloorsMin = 2, houseFloorsMax = 2, shopShare = 1, gardens = false, courtyards = true, lotLeast = 64, buildingSide = 10 },
+            Transect.T5 => new TransectRule { setback = false, lotScale = 0.7, houseFloorsMin = 1, houseFloorsMax = 2, shopShare = 1, gardens = false, courtyards = true, lotLeast = 40, buildingSide = 8 },
             Transect.T4 => new TransectRule { setback = false, lotScale = 0.85, houseFloorsMin = 1, houseFloorsMax = 2, shopShare = 0, gardens = false, courtyards = false },
             _ => new TransectRule { setback = true, lotScale = 1, houseFloorsMin = 1, houseFloorsMax = 1, shopShare = 0, gardens = true, courtyards = false },
         };

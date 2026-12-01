@@ -70,7 +70,7 @@ namespace Porchlight.Rendering
                 double frontage = alongX ? x1 - x0 : y1 - y0;
                 double depth = alongX ? y1 - y0 : x1 - x0;
                 var candidates = ModelsFor(house);
-                bool splittable = house.style == HouseStyle.House || house.style == HouseStyle.Shop || house.style == HouseStyle.Workshop || house.style == HouseStyle.Office;
+                bool splittable = house.style == HouseStyle.House || house.style == HouseStyle.Shop || house.style == HouseStyle.Workshop || house.style == HouseStyle.Office || house.style == HouseStyle.Apartment;
                 int split = splittable ? BestSplit(candidates, frontage, depth) : 1;
                 double len = frontage / split;
                 int colours = Catalog.VariationCount(candidates[0]);
@@ -265,8 +265,12 @@ namespace Porchlight.Rendering
             return top - root.transform.position.y;
         }
 
+        /// <summary>A block of flats this tall or taller is drawn as a tower (an office from four floors).</summary>
+        const int APARTMENT_TOWER_FLOORS = 9;
+
         static string[] ModelsFor(House house) =>
-            house.style == HouseStyle.Office && house.floors >= 4 ? Catalog.TOWERS : Catalog.KindModels(house.style);
+            house.style == HouseStyle.Office && house.floors >= 4 || house.style == HouseStyle.Apartment && house.floors >= APARTMENT_TOWER_FLOORS
+                ? Catalog.TOWERS : Catalog.KindModels(house.style);
 
         int BestSplit(string[] candidates, double frontage, double depth)
         {
@@ -421,6 +425,7 @@ namespace Porchlight.Rendering
             [HouseStyle.Workshop] = 0x9a958c,
             [HouseStyle.Hall] = 0xa8794f,
             [HouseStyle.Church] = 0xa8794f,
+            [HouseStyle.Apartment] = 0xc9b79c,
         };
 
         /// <summary>The warm light a room's floor and walls give off at night (how brightly: Materials.WindowGlow).</summary>
