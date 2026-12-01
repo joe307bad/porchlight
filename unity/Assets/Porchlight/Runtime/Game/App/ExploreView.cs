@@ -1936,7 +1936,17 @@ namespace Porchlight.App
             if (trail.Count == 0 || Numbers.Hypot(trail[trail.Count - 1].x - you.x, trail[trail.Count - 1].y - you.y) >= TRAIL_STEP) trail.Add(you);
             while (trail.Count > 2 && trail.Count * TRAIL_STEP > TRAIL_LENGTH) trail.RemoveAt(0);
             for (int i = 0; i < followers.Count; i++)
-                followers[i].Follow(BackAlong(Pedestrian.FOLLOW_GAP + FOLLOW_SPACING * i), you, p.speed, dt);
+            {
+                var f = followers[i];
+                // In a hug or high five with you: they stand where they are and face you, as you step in to them.
+                if (act.IsGesture && act.record >= 0 && act.record == people.IndexOf(f))
+                {
+                    f.Moved(0, 0, dt);
+                    f.heading += Orbit.ShortestTurn(f.heading, DetMath.Atan2(p.x - f.x, p.y - f.y)) * Math.Min(1, dt * 8);
+                    continue;
+                }
+                f.Follow(BackAlong(Pedestrian.FOLLOW_GAP + FOLLOW_SPACING * i), you, p.speed, dt);
+            }
             // The nearest townsperson within reach stops to look at you (not while you auto-walk past), a wanderer or one
             // of the town's people on their way somewhere, whose day waits for you (ExploreView.Company.cs).
             Notice(!p.IsAuto && p.lift <= 0 && !Deserted ? Noticed(p, dt) : null);

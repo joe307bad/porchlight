@@ -79,7 +79,7 @@ namespace Porchlight.Explore
         /// <summary>How near (tiles) someone has to be for you to ask them (the room allows for lag on top).</summary>
         public const double REACH = 1.2;
         /// <summary>How far apart (tiles, middle to middle) two stand for a hug and for a high five.</summary>
-        public const double HUG_GAP = 0.13, FIVE_GAP = 0.3;
+        public const double HUG_GAP = 0.13, FIVE_GAP = 0.17;
         /// <summary>How quickly someone steps over to where they stand for it (share of the way a second).</summary>
         public const double STEP_IN = 6;
 

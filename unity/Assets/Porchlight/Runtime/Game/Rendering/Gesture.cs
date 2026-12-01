@@ -1,9 +1,12 @@
-// A hug or a high five, posed over the Animator (the people's kit has neither):
-// for a hug both arms go forward round the other's shoulders, the forearms
-// wrapping in behind them, with a lean in and a slow sway; for a high five the
-// right arm draws back, swings up to meet the other's hand halfway between them
-// over their heads, and comes back down. Directions come from the bones in world
-// space, as ArmWave's do, so the armature's own axes don't matter.
+// A hug or a high five, posed over the Animator (the people's kit has neither).
+// A hug: arms flung wide, then round the other (one over the shoulder, one round
+// the middle), each stepped a little to their own left with the head turned and
+// tipped aside, so the two heads go past each other onto the other's shoulder,
+// with a lean in and a slow sway. A high five: the upper arm out to the side, the
+// forearm up, bent square at the elbow, then swung in so the two hands meet
+// halfway between them (mirrored: both use the hand on the same side of the
+// pair). Directions come from the bones in world space, as ArmWave's do, so the
+// armature's own axes don't matter.
 
 using Porchlight.Explore;
 using UnityEngine;
@@ -21,7 +24,11 @@ namespace Porchlight.Rendering
         /// <summary>A high five: drawn back by this (s), the hands meet at this, and the arm's down again by the end.</summary>
         const float WIND = 0.28f, MEET = 0.42f, HOLD = 0.85f, DOWN = 1.35f;
         /// <summary>A hug's sway (radians either way, and how fast) and how far it leans in (radians).</summary>
-        const float SWAY = 0.09f, SWAY_RATE = 2.2f, LEAN = 0.16f;
+        const float SWAY = 0.09f, SWAY_RATE = 2.2f, LEAN = 0.12f;
+        /// <summary>A hug: arms flung wide this long (s) before they wrap; each steps this much of their shoulders' half-span to their own left; the head turned and tipped by these (a share of the way to sideways).</summary>
+        const float OPEN = 0.3f, SHIFT = 1.25f, HEAD_TURN = 0.45f, HEAD_TIP = 0.3f;
+        /// <summary>The hand beyond the wrist, as a share of the forearm (the kit's: 0.21 to 0.3).</summary>
+        const float HAND = 0.6f;
 
         public ActKind kind;
         public bool on;
@@ -29,7 +36,7 @@ namespace Porchlight.Rendering
         /// <summary>Just met hands (a high five): set for one frame, for whoever wants to show it.</summary>
         public bool clapped;
 
-        Transform root, torso, armL, foreL, handL, armR, foreR, handR, shoulderL, shoulderR;
+        Transform root, hips, head, torso, armL, foreL, handL, armR, foreR, handR, shoulderL, shoulderR;
         float weight, since;
 
         public bool Bind(Transform root)
@@ -39,6 +46,8 @@ namespace Porchlight.Rendering
             {
                 switch (b.name)
                 {
+                    case "Hips": hips = b; break;
+                    case "Head": head = b; break;
                     case "Torso": torso = b; break;
                     case "Arm.L": armL = b; break;
                     case "ForeArm.L": foreL = b; break;
@@ -78,45 +87,81 @@ namespace Porchlight.Rendering
             var left = Vector3.ProjectOnPlane(shoulderL.position - shoulderR.position, up);
             left = left.sqrMagnitude > 1e-10f ? left.normalized : Vector3.Cross(forward, up);
             float shoulders = Vector3.Dot((shoulderL.position + shoulderR.position) * 0.5f - at, up);
-            if (kind == ActKind.Hug) Hug(forward, left, up, w);
+            if (kind == ActKind.Hug) Hug(at, forward, left, up, shoulders, w);
             else if (kind == ActKind.Five)
             {
                 if (before < MEET && since >= MEET) clapped = true;
-                Five(forward, left, up, at, shoulders, w);
+                Five(at, forward, left, up, w);
             }
         }
 
-        void Hug(Vector3 forward, Vector3 left, Vector3 up, float w)
+        void Hug(Vector3 at, Vector3 forward, Vector3 left, Vector3 up, float shoulders, float w)
         {
+            float span = (armL.position - armR.position).magnitude * 0.5f;
+            // Each steps a little to their own left, so their heads go past each other, over the other's right shoulder,
+            // not face to face (the kit's heads are big).
+            float shift = span * SHIFT;
+            if (hips != null) hips.position += left * (shift * w);
             if (torso != null)
             {
                 float sway = Mathf.Sin(since * SWAY_RATE) * SWAY;
                 torso.rotation = Quaternion.Slerp(Quaternion.identity, Quaternion.AngleAxis(sway * Mathf.Rad2Deg, up) * Quaternion.AngleAxis(-LEAN * Mathf.Rad2Deg, left), w) * torso.rotation;
             }
-            // Upper arms forward and a little out and up, round their shoulders; forearms in behind them.
-            Aim(armL, foreL, (forward * 0.8f + left * 0.35f + up * 0.12f).normalized, w);
-            Aim(foreL, handL, (forward * 0.35f - left * 0.92f + up * 0.05f).normalized, w);
-            Aim(armR, foreR, (forward * 0.8f - left * 0.35f + up * 0.12f).normalized, w);
-            Aim(foreR, handR, (forward * 0.35f + left * 0.92f + up * 0.05f).normalized, w);
+            if (head != null)
+            {
+                // Turned off to the side, and tipped in onto the other's shoulder.
+                var turn = Quaternion.FromToRotation(forward, (forward + left * HEAD_TURN).normalized);
+                var tip = Quaternion.FromToRotation(up, (up - left * HEAD_TIP).normalized);
+                head.rotation = Quaternion.Slerp(Quaternion.identity, tip * turn, w) * head.rotation;
+            }
+            // Arms flung wide first, then round the other: the left over their shoulder, the right round their middle,
+            // the upper arms out to their sides and the forearms in behind their back.
+            float wrap = Smooth(OPEN * 0.5f, OPEN + 0.35f, since);
+            var chest = toward - left * shift + up * (shoulders * 0.85f);
+            WrapArm(armL, foreL, handL, left, chest + up * (span * 0.15f), forward, up, span, wrap, w);
+            WrapArm(armR, foreR, handR, -left, chest - up * (span * 0.4f), forward, up, span, wrap, w);
         }
 
-        void Five(Vector3 forward, Vector3 left, Vector3 up, Vector3 at, float shoulders, float w)
+        void WrapArm(Transform arm, Transform fore, Transform hand, Vector3 side, Vector3 chest, Vector3 forward, Vector3 up, float span, float wrap, float w)
         {
-            // How far into it: drawn back, swung up to meet, held a moment, then down.
+            var wideArm = (side * 0.85f + forward * 0.3f + up * 0.4f).normalized;
+            var wideFore = (side * 0.55f + forward * 0.5f + up * 0.6f).normalized;
+            var round = chest + side * (span * 1.1f) - forward * (span * 0.2f) - arm.position;
+            round = round.sqrMagnitude > 1e-10f ? round.normalized : wideArm;
+            Aim(arm, fore, Vector3.Slerp(wideArm, (round + side * 0.35f).normalized, wrap), w);
+            var back = chest + forward * (span * 0.9f) - fore.position;
+            back = back.sqrMagnitude > 1e-10f ? back.normalized : wideFore;
+            Aim(fore, hand, Vector3.Slerp(wideFore, back, wrap), w);
+        }
+
+        void Five(Vector3 at, Vector3 forward, Vector3 left, Vector3 up, float w)
+        {
+            // How far into it: raised, swung in to meet, held a moment, then down.
             float raise = Smooth(0, WIND, since);
             float swing = Smooth(WIND, MEET, since);
             float down = Smooth(HOLD, DOWN, since);
             float k = w * raise * (1 - down);
             if (k <= 0) return;
-            // Where the hands meet: halfway between, a little over their heads.
-            var meet = (at + toward) * 0.5f + up * (shoulders * 1.45f);
-            var reach = meet - armR.position;
-            reach = reach.sqrMagnitude > 1e-10f ? reach.normalized : (forward + up).normalized;
-            // Drawn back: the elbow up and out, the hand behind it.
-            var backArm = (up * 0.7f - left * 0.55f - forward * 0.2f).normalized;
-            var backFore = (up * 0.8f - forward * 0.6f).normalized;
-            Aim(armR, foreR, Vector3.Slerp(backArm, reach, swing), k);
-            Aim(foreR, handR, Vector3.Slerp(backFore, (reach + up * 0.25f).normalized, swing), k);
+            // The hand on the same side of the pair for both (the same rule from either end), so the two meet, mirrored.
+            var line = toward - at;
+            if (line.x < 0 || (line.x == 0 && line.z < 0)) line = -line;
+            bool useLeft = Vector3.Dot(left, Vector3.Cross(up, line)) > 0;
+            var side = useLeft ? left : -left;
+            Transform arm = useLeft ? armL : armR, fore = useLeft ? foreL : foreR, hand = useLeft ? handL : handR;
+            // The upper arm out to the side and a little forward, the elbow about shoulder high...
+            Aim(arm, fore, (side * 0.6f + forward * 0.7f + up * 0.12f).normalized, k);
+            // ...and the forearm up, bent at the elbow, leaning back while raised, then in to where the two hands meet:
+            // halfway between them, as high over the elbow as the forearm and hand reach.
+            float foreLen = (hand.position - fore.position).magnitude * (1 + HAND);
+            var elbow = fore.position;
+            var mid = (at + toward) * 0.5f;
+            var flat = Vector3.ProjectOnPlane(mid - elbow, up);
+            float h = Vector3.Dot(flat, forward);
+            float v = Mathf.Sqrt(Mathf.Max(0, foreLen * foreLen - h * h));
+            var meet = elbow + forward * h + up * v;
+            var reach = (meet - elbow).normalized;
+            var cocked = (up * 0.9f - forward * 0.35f).normalized;
+            Aim(fore, hand, Vector3.Slerp(cocked, reach, swing), k);
         }
 
         static float Smooth(float a, float b, float x)

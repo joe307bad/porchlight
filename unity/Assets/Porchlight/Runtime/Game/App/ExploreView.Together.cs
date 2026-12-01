@@ -422,8 +422,23 @@ namespace Porchlight.App
             if (noticing != null && !noticing.hidden && Before(noticing.x, noticing.y, out double dn))
             {
                 int r = people.IndexOf(noticing);
-                if (r >= 0) best = (null, r, "them");
+                if (r >= 0)
+                {
+                    bestD = dn;
+                    best = (null, r, "them");
+                }
             }
+            // Whoever's following you, wherever they are about you (they walk behind you): you turn to them.
+            if (!followersAboard)
+                foreach (var f in followers)
+                {
+                    if (f.hidden) continue;
+                    double d = Numbers.Hypot(f.x - p.x, f.y - p.y);
+                    int r = people.IndexOf(f);
+                    if (r < 0 || d >= bestD) continue;
+                    bestD = d;
+                    best = (null, r, "them");
+                }
             return best;
         }
 
