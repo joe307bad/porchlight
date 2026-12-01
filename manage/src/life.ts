@@ -391,11 +391,14 @@ export const DAY_AHEAD = 4;
 
 /**
  * A person's day as the focus lists it: what they've done (trips made or not, and the times a player stopped them),
- * what's under way, and what they'll do, each a line ("8:15 AM", its mark, what and how). Everything under way is
- * kept; of the rest, the latest DAY_PAST before it and the first DAY_AHEAD after (`earlier`/`later`: how many left out).
+ * what's under way, and what they'll do, each a line ("8:15 AM", its mark, what and how), in the order they
+ * happen, under the day they're on (Today, then Tomorrow). Everything under way is kept; of the rest, the latest
+ * DAY_PAST before it and the first DAY_AHEAD after (`earlier`/`later`: how many left out).
  */
 export interface DayLine {
+  /** Its time of day; which day is `day`. */
   when: string;
+  day: 'Today' | 'Tomorrow';
   mark: string;
   text: string;
   note: string | null;
@@ -413,7 +416,8 @@ export function dayLines(day: DayView | undefined, all = false): { lines: DayLin
   const shown = all ? [...past, ...now, ...ahead] : [...past.slice(-DAY_PAST), ...now, ...ahead.slice(0, DAY_AHEAD)];
   return {
     lines: shown.map((e) => ({
-      when: `${e.tomorrow ? 'tmrw ' : ''}${e.time}`,
+      when: e.time,
+      day: e.tomorrow ? 'Tomorrow' : 'Today',
       mark: dayMark(e.status),
       text: e.mode ? `${e.what}, ${e.mode}` : e.what,
       note: e.note,

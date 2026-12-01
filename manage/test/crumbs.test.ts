@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CONGESTION, COUNTY, Memory, PAGE, TABS, backTo, crumbLabel, intoTown, onTo, onToBuilding, population, tabEntities } from '../src/crumbs.ts';
+import { COUNTY, Memory, PAGE, TABS, backTo, crumbLabel, intoTown, onTo, onToBuilding, population, tabEntities } from '../src/crumbs.ts';
 import { ENTITY_KINDS, type TownLife } from '../src/life.ts';
 
 const names = (k: string) => ({ a: 'Lanternport', b: 'Porchlight' })[k] ?? k;
@@ -44,11 +44,11 @@ test('going back drops the crumbs after it, never the county', () => {
 
 test('a town picks up as it was left: its open section, hour, how far down and who was clicked', () => {
   const m = new Memory();
-  assert.deepEqual(m.of('a'), { open: CONGESTION, ago: 0, shown: PAGE, picked: null }, 'first time: its congestion open, this hour');
+  assert.deepEqual(m.of('a'), { open: null, ago: 0, shown: PAGE, picked: null }, 'first time: every section shut, this hour');
   m.set('a', { open: 'vans' });
   m.set('a', { ago: 5, shown: PAGE * 2, picked: 'car|12' });
   assert.deepEqual(m.of('a'), { open: 'vans', ago: 5, shown: PAGE * 2, picked: 'car|12' }, 'as left');
-  assert.deepEqual(m.of('b'), { open: CONGESTION, ago: 0, shown: PAGE, picked: null }, 'each town its own');
+  assert.deepEqual(m.of('b'), { open: null, ago: 0, shown: PAGE, picked: null }, 'each town its own');
   m.set('a', { open: 'people' });
   assert.equal(m.of('a').shown, PAGE, 'another section starts at its first page');
   assert.equal(m.of('a').ago, 5, 'and keeps the hour');

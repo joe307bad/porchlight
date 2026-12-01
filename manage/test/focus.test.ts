@@ -111,6 +111,9 @@ test("a person's day lists what they've done (a player's stopping them among it)
   assert.equal(met.mark, '◆');
   assert.equal(met.note, 'while going to work; let go at 9:10 AM');
   assert.equal(d.lines[0].text, 'trip 3, by car');
-  assert.equal(d.lines[d.lines.length - 1].when, '9:00 AM');
+  assert.equal(d.lines[d.lines.length - 1].when, '9:00 AM', 'its time alone');
+  assert.equal(d.lines[0].day, 'Today');
+  const whole = dayLines({ who: '', rule: '', decides: '', entries }, true).lines;
+  assert.equal(whole[whole.length - 1].day, 'Tomorrow', "tomorrow's under Tomorrow, last");
   assert.deepEqual(dayLines(undefined), { lines: [], earlier: 0, later: 0 });
 });

@@ -25,7 +25,7 @@ export const TABS: { id: string; label: string; kinds: string[] }[] = [
   { id: 'boats', label: 'Boats', kinds: ['car:s'] },
 ];
 
-/** The congestion's section (the first, and open the first time in). */
+/** The congestion's section (the first; like the rest, shut until it's opened). */
 export const CONGESTION = 'congestion';
 
 /** The calendar's section: today, the week ahead, and the market. */
@@ -52,7 +52,7 @@ export class Memory {
   private readonly towns = new Map<string, TownMemory>();
 
   of(town: string): TownMemory {
-    return this.towns.get(town) ?? { open: CONGESTION, ago: 0, shown: PAGE, picked: null };
+    return this.towns.get(town) ?? { open: null, ago: 0, shown: PAGE, picked: null };
   }
 
   set(town: string, patch: Partial<TownMemory>): TownMemory {
