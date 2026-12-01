@@ -38,8 +38,11 @@ namespace Porchlight.Life
         /// <summary>The chance of a home slot or job slot, kept within these.</summary>
         const double P_LOW = 0.05, P_HIGH = 0.9;
         /// <summary>The trips each person remembers, for Manage's focus view (a day's worth: the busiest days have five or six).</summary>
-        /// <summary>Trips kept to say how they went (Manage's day): a whole day's and more, the busiest day being about ten.</summary>
-        const int RECENT = 24;
+        /// <summary>
+        /// Trips kept to say how they went (Manage's day): today's only, and at most this many (the busiest day is
+        /// about ten). Yesterday's go as today's first ends: kept, every person's would sit on the heap for good.
+        /// </summary>
+        const int RECENT = 16;
         /// <summary>Closer than this (tiles: 240 m), people walk.</summary>
         public const double WALK_TILES = 60;
         /// <summary>Who has a car: workers, and those at home in the day.</summary>
@@ -523,6 +526,17 @@ namespace Porchlight.Life
         public Vec2 Door(Place p) => p.border ? net.borders[p.id].at : net.access.TryGetValue(p.id, out var a) ? a.door : new Vec2(0, 0);
 
         // --- Their days -------------------------------------------------------------------------
+
+        /// <summary>Everyone's trips kept to say how they went (Person.recent), for the sim's minute STATS line.</summary>
+        public int TripsKept
+        {
+            get
+            {
+                int n = 0;
+                foreach (var p in people) n += p.recent?.Count ?? 0;
+                return n;
+            }
+        }
 
         /// <summary>
         /// What PlanDay would plan for them on `day`, without changing the plan they're following (Manage's day:
@@ -1095,9 +1109,11 @@ namespace Porchlight.Life
                 // Kept only to say how it went: its legs (and their points) aren't.
                 trip.legs.Clear();
                 trip.legs.TrimExcess();
-                if (p.recent == null) p.recent = new List<Trip>(RECENT);
+                if (p.recent == null) p.recent = new List<TripMade>(4);
+                long today = TownClock.DayOf(Now);
+                p.recent.RemoveAll(t => TownClock.DayOf(t.started) < today);
                 if (p.recent.Count >= RECENT) p.recent.RemoveAt(0);
-                p.recent.Add(trip);
+                p.recent.Add(TripMade.Of(trip));
             }
             p.where = p.at.border ? Where.OffMap : Where.Inside;
             Count(p, 1);

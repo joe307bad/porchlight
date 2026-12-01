@@ -88,6 +88,21 @@ real server (`server/test/sim.test.ts`, `sim-room.test.ts`). CI then publishes t
 worker as a self-contained binary for the box (linux-musl-arm64) into `server/sim/`,
 where the image picks it up.
 
+`--soak server/towns 40 porchlight` runs the towns (here only Porchlight) flat out from midnight
+for 40 hours of town time, as the worker runs them, and after each hour does a full collection and
+prints the heap and each town's sizes (the same as the minute's STATS line). It's for finding what
+grows. For issue #26 (beta #2's sim slowed through the day and ran out of its 192 MB heap) it showed:
+
+- **No leak.** Porchlight's heap after a full collection goes from 24 MB at night to its peak in the
+  evening, and the next day comes back to the same peak, never past it.
+- **What the day adds is mostly the trips kept for Manage's day** (`Person.recent`, about 54,000 by
+  evening in Porchlight). Kept as whole `Trip`s they were ~17 MB, and the evening's peak was 41 MB.
+  Now each is a small `TripMade`, only today's, and the peak is 34 MB. The rest is the day's
+  traffic itself.
+- **A tick costs what the hour's traffic does**: an hour of town time ran in ~8 s at night and
+  ~60 s at midday. So "slower the longer it runs" was the day getting busier (03:36 → 15:20 in
+  beta #2), with the GC working hard against a cap that seven towns' afternoon peaks didn't fit in.
+
 Settings (on the server): `SIM=off`, `SIM_COMMAND` (a worker command of your own),
 `SIM_WORKERS` (default 1), and .NET's own, such as `DOTNET_GCHeapHardLimit`
 (320 MB on the box, and `DOTNET_DbgEnableMiniDump=0`). For tests only, the worker reads `SIM_CLOCK_SHIFT_MS`: its
