@@ -34,13 +34,9 @@ export interface CountyMap {
    * (the platform's middle and the station's ground [x0, y0, width, height]); each train's place along the line (tiles from its
    * start) each second of its lap, from the clock's seconds since the epoch modulo the lap. Null (or missing) if there's none.
    */
-  rail?: {
-    length: number;
-    points: number[];
-    stations: { name: string; town: string; at: [number, number]; box: [number, number, number, number] }[];
-    /** Each train's timetable: `s` where it is each second of its lap, from (now + offset) mod lap. */
-    trains: { name: string; dir: number; lap: number; offset?: number; s: number[] }[];
-  } | null;
+  rail?: RailMap | null;
+  /** Your own line (the Home Line, round your own towns), laid out by the server's sim as your game lays it out; null if you've none. */
+  homeRail?: RailMap | null;
 }
 
 /** Who's signed in: `admin` if their address is in the server's ADMIN_EMAILS (../admin.tsx). */
@@ -139,4 +135,13 @@ export async function sendTo(character: string, town: string, x: number, y: numb
   if (res.ok) return null;
   const body = (await res.json().catch(() => null)) as { error?: string } | null;
   return body?.error ?? `Couldn't (${res.status}).`;
+}
+
+/** A railway as the county map draws it. */
+export interface RailMap {
+  length: number;
+  points: number[];
+  stations: { name: string; town: string; at: [number, number]; box: [number, number, number, number] }[];
+  /** Each train's timetable: `s` where it is each second of its lap, from (now + offset) mod lap. */
+  trains: { name: string; dir: number; lap: number; offset?: number; s: number[] }[];
 }

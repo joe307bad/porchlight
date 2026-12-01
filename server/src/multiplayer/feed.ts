@@ -61,14 +61,14 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { County, mineSlot, NORTH, type Space } from '../county.ts';
-import { railLine } from '../rail.ts';
+import { County, keySize, mineSlot, NORTH, type PlacedTown, type Space } from '../county.ts';
+import { railLine, type RailInfo } from '../rail.ts';
 import { foreignOrigin, readSession, type GameDeps } from './accounts.ts';
 import { openRooms, type CityRoom } from './CityRoom.ts';
 import { starterTowns } from './persistence.ts';
 import { SERVER_HOST } from './protocol.ts';
 import type { SimLink } from '../sim/link.ts';
-import type { SimTown, TownPark, TownZoning } from '../sim/pool.ts';
+import type { SimPool, SimTown, TownPark, TownZoning } from '../sim/pool.ts';
 
 const COUNTY = '/mp/traffic/county';
 const FEED = '/mp/traffic/feed';
@@ -172,7 +172,7 @@ function mapOf(key: string): TownMap | null {
 const round1 = (v: number) => Math.round(v * 10) / 10;
 
 /** An account's county: the towns that come with the game, and its own in their places; and what each is called. */
-async function countyOf(deps: GameDeps, accountId: string): Promise<{ county: County; names: Map<string, string> }> {
+async function countyOf(deps: GameDeps, accountId: string): Promise<{ county: County; names: Map<string, string>; placed: PlacedTown[] }> {
   const towns = await deps.persistence.listTowns(accountId);
   const names = new Map<string, string>();
   const starters = starterTowns();
@@ -184,7 +184,7 @@ async function countyOf(deps: GameDeps, accountId: string): Promise<{ county: Co
   }
   const county = new County(placed, accountId);
   names.set(county.northRoom, 'Countryside');
-  return { county, names };
+  return { county, names, placed };
 }
 
 /** A town's streets and zoning: saved for those that come with the game; for the rest, as the simulation made them. */
@@ -215,15 +215,39 @@ let railMade: CountyMapJson['rail'] | undefined;
 function railJson(): CountyMapJson['rail'] {
   if (railMade !== undefined) return railMade;
   const line = railLine();
-  if (!line) return (railMade = null);
-  const tt = line.info.timetable as { trains?: { name: string; dir: number; lap: number; offset: number; s: number[] }[] } | undefined;
-  railMade = {
-    length: line.info.length,
-    points: line.info.points.flatMap(([x, y]) => [round1(x), round1(y)]),
-    stations: line.info.stations.map((st) => ({ name: st.name, town: st.town, at: st.at, box: st.box })),
+  return (railMade = line ? railShape(line.info) : null);
+}
+
+/** A line as the traffic view draws it: its points flat and rounded, its stations, its trains' timetables. */
+export function railShape(info: RailInfo): NonNullable<CountyMapJson['rail']> {
+  const tt = info.timetable as { trains?: { name: string; dir: number; lap: number; offset: number; s: number[] }[] } | undefined;
+  return {
+    length: info.length,
+    points: info.points.flatMap(([x, y]) => [round1(x), round1(y)]),
+    stations: info.stations.map((st) => ({ name: st.name, town: st.town, at: st.at, box: st.box })),
     trains: tt?.trains ?? [],
   };
-  return railMade;
+}
+
+/** Each county's own line as the traffic view draws it, by its towns (the sim worker lays it out once). */
+const homeRails = new Map<string, Promise<CountyMapJson['rail']>>();
+
+/** The account's own line (round its own towns), from the sim worker, or null (no towns of its own, or no worker). */
+function homeRailJson(pool: SimPool | undefined, placed: PlacedTown[], names: Map<string, string>): Promise<CountyMapJson['rail']> {
+  if (!pool || !placed.some((t) => t.place.startsWith('mine'))) return Promise.resolve(null);
+  const county = placed.map((t) => ({ place: t.place, name: names.get(t.key) ?? 'A town', key: t.key, width: keySize(t.key, 'width'), height: keySize(t.key, 'height') }));
+  const key = JSON.stringify(county);
+  let made = homeRails.get(key);
+  if (!made) {
+    made = pool.homeRail(county).then((info) => (info ? railShape(info as RailInfo) : null));
+    // Not kept if it didn't come (a worker restarting): asked again next time.
+    made.then((r) => {
+      if (!r) homeRails.delete(key);
+    });
+    if (homeRails.size > 512) homeRails.clear();
+    homeRails.set(key, made);
+  }
+  return made;
 }
 
 /** A town (or the north room): its rooms here (a busy town can have two), and the simulation's run of it. */
@@ -401,7 +425,9 @@ export class TrafficFeed {
     if (account.banned) return send(403, { error: 'This account is banned.' });
 
     if (path === COUNTY) {
-      const { county, names } = await countyOf(this.deps, account.id);
+      const { county, names, placed } = await countyOf(this.deps, account.id);
+      // Your own line (round your own towns): laid out by the sim worker as your game lays it out.
+      const homeRail = await homeRailJson(this.sim?.pool, placed, names);
       // `sim`: whether this server runs its towns' life at all (without it, Manage has no lights, stop signs,
       // people in buildings or focus to show, and says so).
       return send(200, {
@@ -409,6 +435,7 @@ export class TrafficFeed {
           const t = this.sim?.pool.town(key);
           return t?.roads ? { roads: t.roads, roadNames: t.roadNames, zoning: t.zoning, parks: t.parks, roundabouts: t.roundabouts } : null;
         }),
+        homeRail,
         sim: this.sim !== null,
       });
     }

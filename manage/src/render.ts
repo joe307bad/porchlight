@@ -4,7 +4,7 @@
 // that, then everything moving, batched by colour into one path a colour, and
 // only what's in view. Pan by dragging, zoom with the wheel or a pinch.
 
-import type { CountyMap } from './api.ts';
+import type { CountyMap, RailMap } from './api.ts';
 import { REACH, STOPPED, doing, type Layer, type PlayerView, type World } from './world.ts';
 import { streetLabels, type StreetLabel } from './streets.ts';
 import { PARK, ZONES, buildingIndexAt, describe, parkArea, parkAt } from './zoning.ts';
@@ -110,9 +110,8 @@ interface StreetPaths {
   /** Each roundabout, county frame: its middle and the radius of its ring (tiles). */
   roundabouts: { x: number; y: number; r: number }[];
   highways: Path2D;
-  /** The County Loop's line, and the distance along it at each of its points (for putting the trains on it). */
-  rail: Path2D;
-  railAt: number[];
+  /** The County Loop and your own line: each one's line, and the distance along it at each of its points (for putting the trains on it). */
+  rails: { rail: RailMap; path: Path2D; at: number[]; colours: string[] }[];
   towns: CountyMap['towns'];
   spaces: Path2D;
   bounds: { x0: number; y0: number; x1: number; y1: number };
@@ -166,17 +165,23 @@ function buildPaths(map: CountyMap): StreetPaths {
   }
   const spaces = new Path2D();
   for (const s of map.spaces) spaces.rect(s.x0, s.y0, s.width, s.height);
-  const rail = new Path2D();
-  const railAt: number[] = [];
-  const rp = map.rail?.points ?? [];
-  for (let i = 0; i + 1 < rp.length; i += 2) {
-    if (i === 0) rail.moveTo(rp[0], rp[1]);
-    else rail.lineTo(rp[i], rp[i + 1]);
-    railAt.push(i === 0 ? 0 : railAt[railAt.length - 1] + Math.hypot(rp[i] - rp[i - 2], rp[i + 1] - rp[i - 1]));
+  // The County Loop's trains red and blue, your own line's green and gold (as in the game: Trains.STRIPE).
+  const rails: StreetPaths['rails'] = [];
+  for (const [r, colours] of [[map.rail, ['#c8553d', '#3d5ac8']], [map.homeRail, ['#3d8f5a', '#c89a3d']]] as const) {
+    if (!r) continue;
+    const path = new Path2D();
+    const at: number[] = [];
+    const rp = r.points;
+    for (let i = 0; i + 1 < rp.length; i += 2) {
+      if (i === 0) path.moveTo(rp[0], rp[1]);
+      else path.lineTo(rp[i], rp[i + 1]);
+      at.push(i === 0 ? 0 : at[at.length - 1] + Math.hypot(rp[i] - rp[i - 2], rp[i + 1] - rp[i - 1]));
+    }
+    rails.push({ rail: r, path, at, colours: [...colours] });
   }
   // Paths under streets, streets under main roads.
   const streets = [...byKey.values()].sort((a, b) => b.kind - a.kind || a.width - b.width);
-  return { streets, zones, parks, parkMarks, roundabouts, highways, rail, railAt, towns: map.towns, spaces, labels: streetLabels(map.towns), bounds: { x0, y0, x1, y1 } };
+  return { streets, zones, parks, parkMarks, roundabouts, highways, rails, towns: map.towns, spaces, labels: streetLabels(map.towns), bounds: { x0, y0, x1, y1 } };
 }
 
 export class MapRenderer {
@@ -765,17 +770,17 @@ export class MapRenderer {
     ctx.strokeStyle = '#3a4654';
     ctx.lineWidth = Math.max(2.4, 1.6 * px);
     ctx.stroke(this.paths.highways);
-    // The County Loop: a brown bed with pale sleepers, and each station's ground and platform.
-    if (this.map.rail) {
+    // The County Loop and your own line: a brown bed with pale sleepers, and each station's ground and platform.
+    for (const { rail, path } of this.paths.rails) {
       ctx.strokeStyle = '#6e5d4c';
       ctx.lineWidth = Math.max(5, 2.6 * px);
-      ctx.stroke(this.paths.rail);
+      ctx.stroke(path);
       ctx.setLineDash([Math.max(0.5, 1.5 * px), Math.max(1, 2.5 * px)]);
       ctx.strokeStyle = '#d8ccb6';
       ctx.lineWidth = Math.max(3.6, 1.8 * px);
-      ctx.stroke(this.paths.rail);
+      ctx.stroke(path);
       ctx.setLineDash([]);
-      for (const st of this.map.rail.stations) {
+      for (const st of rail.stations) {
         const [bx, by, bw, bh] = st.box;
         ctx.fillStyle = 'rgba(196, 189, 175, 0.35)';
         ctx.fillRect(bx, by, bw, bh);
@@ -997,14 +1002,17 @@ export class MapRenderer {
     if (this.layers.players) this.drawPlayers(ctx, view, px);
   }
 
-  /** The County Loop's two trains, where the timetable has them this second (the same clock the game's is: Shared/Rail/Timetable). */
+  /** Each line's two trains, where its timetable has them this second (the same clock the game's is: Shared/Rail/Timetable). */
   private drawTrains(ctx: CanvasRenderingContext2D, px: number): void {
-    const rail = this.map.rail;
-    if (!rail || rail.trains.length === 0) return;
-    // In the county's tiles, as the line under them is (what's drawn before may have left the screen's pixels).
+    if (this.paths.rails.length === 0) return;
+    // In the county's tiles, as the lines under them are (what's drawn before may have left the screen's pixels).
     this.toCounty(ctx);
+    for (const r of this.paths.rails) this.drawLineTrains(ctx, px, r);
+  }
+
+  private drawLineTrains(ctx: CanvasRenderingContext2D, px: number, { rail, at, colours }: StreetPaths['rails'][number]): void {
+    if (rail.trains.length === 0) return;
     const pts = rail.points;
-    const at = this.paths.railAt;
     const pointAt = (s: number): [number, number] => {
       s = ((s % rail.length) + rail.length) % rail.length;
       let lo = 0, hi = at.length - 1;
@@ -1017,7 +1025,6 @@ export class MapRenderer {
       return [pts[2 * lo] + (pts[2 * hi] - pts[2 * lo]) * f, pts[2 * lo + 1] + (pts[2 * hi + 1] - pts[2 * lo + 1]) * f];
     };
     const now = Date.now() / 1000;
-    const colours = ['#c8553d', '#3d5ac8'];
     rail.trains.forEach((t, k) => {
       if (!(t.lap > 0) || t.s.length === 0) return;
       const phase = (((now + (t.offset ?? 0)) % t.lap) + t.lap) % t.lap;

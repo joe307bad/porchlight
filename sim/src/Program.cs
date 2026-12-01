@@ -269,7 +269,12 @@ namespace Porchlight.Sim
             var q = JsonSerializer.Deserialize<AskSpec>(body);
             if (q == null) return;
             object answer = null;
-            if (towns.TryGetValue(q.town, out var town))
+            if (q.kind == "home-rail")
+            {
+                try { answer = HomeRail(q.county); }
+                catch (Exception e) { Console.Error.WriteLine("sim: home rail: " + e.Message); }
+            }
+            else if (towns.TryGetValue(q.town, out var town))
             {
                 var life = town.life;
                 if (q.kind == "car") answer = life.AboutCar(q.i);
@@ -306,6 +311,52 @@ namespace Porchlight.Sim
             public int i { get; set; }
             /// <summary>focus-*: "slot" (`i` is where it's drawn: a car's or person's place in the tick's records) or "id" (who: the town's life's own).</summary>
             public string by { get; set; }
+            /// <summary>home-rail: an account's county, every town in it.</summary>
+            public List<PlacedSpec> county { get; set; }
+        }
+
+        sealed class PlacedSpec
+        {
+            public string place { get; set; }
+            public string name { get; set; }
+            public string key { get; set; }
+            public int width { get; set; }
+            public int height { get; set; }
+        }
+
+        /// <summary>Each county's own line (by its towns), as laid out: the game lays out the same from the same towns.</summary>
+        static readonly Dictionary<string, object> homeRails = new Dictionary<string, object>();
+
+        /// <summary>
+        /// An account's own line (the Home Line, round its own towns), for Manage, as the game lays it out
+        /// (Shared/County/CountyRail.BuildHome) from the same towns, timed to meet the County Loop at the junction
+        /// (Timetable.Meet): its line, stations and both trains' timetables, as `Checks rail` writes the County Loop's.
+        /// Null with no towns of its own.
+        /// </summary>
+        static object HomeRail(List<PlacedSpec> county)
+        {
+            if (county == null || county.Count == 0) return null;
+            string key = string.Join(";", county.Select(t => $"{t.place}|{t.key}|{t.width}|{t.height}|{t.name}"));
+            if (homeRails.TryGetValue(key, out var had)) return had;
+            var placed = new List<Porchlight.County.PlacedTown>();
+            foreach (var t in county)
+                if (Enum.TryParse<Porchlight.County.Place>(t.place, true, out var p))
+                    placed.Add(new Porchlight.County.PlacedTown { place = p, name = t.name, key = t.key, width = t.width, height = t.height });
+            var map = Porchlight.County.CountyMap.Build(placed);
+            var pub = Porchlight.County.CountyRail.Build(map);
+            Porchlight.County.CountyRail.AddSpaces(map, pub);
+            var home = pub == null ? null : Porchlight.County.CountyRail.BuildHome(map);
+            object o = null;
+            if (home != null)
+            {
+                var ptt = new Porchlight.Rail.Timetable(pub);
+                var htt = new Porchlight.Rail.Timetable(home);
+                Porchlight.Rail.Timetable.Meet(ptt, htt);
+                o = home.ToJson(htt);
+            }
+            if (homeRails.Count > 256) homeRails.Clear();
+            homeRails[key] = o;
+            return o;
         }
 
         /// <summary>Every town a tenth of a second on, and what each now is sent.</summary>
