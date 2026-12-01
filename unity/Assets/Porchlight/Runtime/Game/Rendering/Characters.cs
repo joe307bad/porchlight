@@ -298,6 +298,38 @@ namespace Porchlight.Rendering
             wave.on = on;
         }
 
+        Gesture gesture;
+        bool noGesture;
+
+        /// <summary>
+        /// A hug or high five (Gesture) with someone whose feet are at `toward` (a world position), while `kind` is one;
+        /// ActKind.None eases out of it. A new one (another kind, or `restart`) starts from the beginning. An animal
+        /// has no arms for it: it just turns to them, as it's turned.
+        /// </summary>
+        public void SetGesture(ActKind kind, Vector3 toward, bool restart = false)
+        {
+            bool on = kind == ActKind.Hug || kind == ActKind.Five;
+            if (creature != null || noGesture || (!on && gesture == null)) return;
+            if (gesture == null)
+            {
+                gesture = root.AddComponent<Gesture>();
+                if (!gesture.Bind(root.transform))
+                {
+                    UnityEngine.Object.Destroy(gesture);
+                    gesture = null;
+                    noGesture = true;
+                    return;
+                }
+            }
+            if (on && (restart || !gesture.on || gesture.kind != kind)) gesture.Restart();
+            if (on) gesture.kind = kind;
+            gesture.on = on;
+            gesture.toward = toward;
+        }
+
+        /// <summary>Hands just met in a high five (this frame).</summary>
+        public bool Clapped => gesture != null && gesture.clapped;
+
         /// <summary>Hold a hose's branch in both hands, from now on; null if this one has no arms to (an animal).</summary>
         public HoseGrip GripHose()
         {

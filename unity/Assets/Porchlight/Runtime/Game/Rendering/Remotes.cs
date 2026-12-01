@@ -33,6 +33,19 @@ namespace Porchlight.Rendering
         public double t;
         /// <summary>The townsfolk in their company (Explore/Company.cs's string, in the space you're in), '' for nobody.</summary>
         public string company;
+        /// <summary>What they're doing with someone (Explore/Together.cs's Act, as the room writes it), '' for nothing.</summary>
+        public string act;
+    }
+
+    /// <summary>Someone else on foot near you, as drawn now: for asking them for a hug, and who's sat where at a picnic.</summary>
+    public struct RemoteWalker
+    {
+        public string key;
+        public string name;
+        public double x, y, heading;
+        public Act act;
+        /// <summary>On their feet and here: not in a car, not away.</summary>
+        public bool onFoot;
     }
 
     public struct RemoteDriver
@@ -206,6 +219,10 @@ namespace Porchlight.Rendering
             public int carModel = -1;
             public CarView car;
             public RemoteState state;
+            /// <summary>Their act as last posed (a change starts a hug or high five from the beginning).</summary>
+            public string posedAct = "";
+            /// <summary>How high the bench they're sat on (or getting up from) is.</summary>
+            public double seatFloor;
         }
 
         readonly Dictionary<string, Remote> remotes = new Dictionary<string, Remote>();
@@ -257,6 +274,13 @@ namespace Porchlight.Rendering
         /// <summary>Everyone (on foot too) hidden on this screen: a mission's deserted night.</summary>
         public bool HideAll;
 
+        /// <summary>A picnic's seat (its id, the seat): where, which way it faces and how high the bench is (with the ground under it); null if there's no such picnic here.</summary>
+        public Func<string, int, (Vec2 at, double heading, double floor)?> PicnicSeat;
+        /// <summary>Where you are (for someone hugging you), or null.</summary>
+        public Func<Vec2?> You;
+        /// <summary>Where one of the town's townsfolk is (by record), or null.</summary>
+        public Func<int, Vec2?> Townsperson;
+
         /// <summary>Pose everyone for this frame. `myCar`: where your car is, while you're driving.</summary>
         public void Update(double dt, Vec2? myCar, double dusk)
         {
@@ -290,8 +314,14 @@ namespace Porchlight.Rendering
                 w.heading += Interp.TurnBetween(w.heading, p.yaw);
                 bool driving = r.state.anim == Protocol.ANIM_DRIVE && r.state.car > 0;
                 bool riding = r.state.anim == Protocol.ANIM_RIDE;
+                var act = Act.Parse(r.state.act);
+                Seat(r, act, dt);
                 r.avatar.Visible = !driving && !riding && !HideAll;
-                if (r.avatar.Visible) r.avatar.Update(w, dt);
+                if (r.avatar.Visible)
+                {
+                    r.avatar.Update(w, dt);
+                    Pose(r, act);
+                }
                 PlaceCar(r, driving);
                 double height = driving ? CAR_TAG_HEIGHT : riding ? CAR_TAG_HEIGHT + TAG_STACK * (seat.TryGetValue(key, out int st) ? st : 1) : TAG_HEIGHT;
                 r.tag.Place(w.x, height + w.lift, w.y);
@@ -319,6 +349,62 @@ namespace Porchlight.Rendering
                 r.tag.Place(car.Value.x, height + r.walker.lift, car.Value.y);
                 r.tag.Visible = !HideAll && (Hidden == null || !Hidden(car.Value.x, car.Value.y));
             }
+        }
+
+        /// <summary>
+        /// Sat at a picnic: down onto its bench (easing, from where they stood), facing the table. Their own game puts
+        /// them there too, but a moment behind; the seat itself is the same on every screen.
+        /// </summary>
+        void Seat(Remote r, Act act, double dt)
+        {
+            var w = r.walker;
+            var seat = act.kind == ActKind.Sit ? PicnicSeat?.Invoke(act.picnic, act.seat) : null;
+            w.sit = Math.Max(0, Math.Min(1, w.sit + (seat != null ? dt : -dt) * 3));
+            double k = w.sit * w.sit * (3 - 2 * w.sit);
+            if (seat == null)
+            {
+                // Getting up: off the bench as they stand.
+                w.floor = r.seatFloor * k;
+                return;
+            }
+            var s = seat.Value;
+            r.seatFloor = s.floor;
+            w.x += (s.at.x - w.x) * k;
+            w.y += (s.at.y - w.y) * k;
+            w.heading += Orbit.ShortestTurn(w.heading, s.heading) * k;
+            w.floor = s.floor * k;
+            w.lift = 0;
+            w.speed = 0;
+        }
+
+        /// <summary>A hug or high five: arms round, or a hand up to meet, whoever they're with (you, someone else here, or a townsperson).</summary>
+        void Pose(Remote r, Act act)
+        {
+            Vec2? with = null;
+            if (act.IsGesture)
+            {
+                if (act.record >= 0) with = Townsperson?.Invoke(act.record);
+                else if (act.partner == me) with = You?.Invoke();
+                else if (act.partner != null && remotes.TryGetValue(act.partner, out var o)) with = new Vec2(o.walker.x, o.walker.y);
+            }
+            string now = act.IsGesture && with != null ? r.state.act : "";
+            bool restart = now != r.posedAct && now != "";
+            r.posedAct = now;
+            if (now == "") r.avatar.SetGesture(ActKind.None, Vector3.zero);
+            else r.avatar.SetGesture(act.kind, root.TransformPoint(Coords.Map(with.Value.x, with.Value.y)), restart);
+        }
+
+        /// <summary>Everyone on foot here (and those who aren't, marked so), as drawn now.</summary>
+        public List<RemoteWalker> Walkers()
+        {
+            var o = new List<RemoteWalker>();
+            foreach (var key in order)
+            {
+                var r = remotes[key];
+                bool onFoot = r.state.anim != Protocol.ANIM_DRIVE && r.state.anim != Protocol.ANIM_RIDE && r.state.car == 0 && string.IsNullOrEmpty(r.state.ride) && !r.state.away;
+                o.Add(new RemoteWalker { key = key, name = r.state.name, x = r.walker.x, y = r.walker.y, heading = r.walker.heading, act = Act.Parse(r.state.act), onFoot = onFoot });
+            }
+            return o;
         }
 
         /// <summary>Everyone here, for the tracks they leave in rain and snow (a driver's are their car's).</summary>

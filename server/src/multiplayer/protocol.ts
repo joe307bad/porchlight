@@ -18,6 +18,13 @@ export const MSG_WORLD = 'world'; // the host's traffic and townsfolk (WorldMess
 export const MSG_UNLOCK = 'unlock'; // { what }: earned; one of UNLOCKS, kept with the account
 export const MSG_MISSION_DONE = 'mission_done'; // { id }: a mission played to its end
 export const MSG_COMPANY = 'company'; // { c }: the townsfolk they've stopped or who follow them (company.ts), 10 a second while any, once when none
+// Hugs, high fives and picnics (interact.ts, docs/interactions.md):
+export const MSG_ASK = 'ask'; // { to, kind }: ask another player for a hug or a high five (GESTURES); they're sent `asked`
+export const MSG_ANSWER = 'answer'; // { from, kind, yes }: yes or no to someone's ask
+export const MSG_ACT = 'act'; // { kind, record }: a hug or high five with a townsperson in their company (no asking: they've stopped for you)
+export const MSG_PICNIC = 'picnic'; // { x, z, yaw }: lay a picnic there and sit down at it (seat 0)
+export const MSG_SIT = 'sit'; // { picnic, seat }: sit down at someone's picnic
+export const MSG_STAND = 'stand'; // {}: get up from a picnic (the last up packs it away)
 
 /** Server → client. */
 export const MSG_SPAWN = 'spawn'; // SpawnMessage, once after joining
@@ -30,6 +37,8 @@ export const MSG_GOTO = 'goto'; // GotoMessage: Manage's right-click, for this c
 export const MSG_PERF = 'perf'; // { fps, slow, worstMs, memMb?, host? }: the game's last minute (telemetry.ts)
 export const MSG_PING = 'ping'; // { t }: the room asks for a pong, every 10 s
 export const MSG_PONG = 'pong'; // { t }: the ping's t, sent straight back
+export const MSG_ASKED = 'asked'; // { from, name, kind }: another player asks you for a hug or a high five (answer within ASK_MS)
+export const MSG_ANSWERED = 'answered'; // { by, name, kind, yes }: what came of your ask (no: turned down, walked off or timed out)
 // MSG_WORLD, passed on from the host to everyone else as it comes; or, where the
 // server runs the town (sim/), the whole town to each player arriving, and then:
 export const MSG_WORLD_DELTA = 'world_delta'; // { d }: what changed since the last (sim/src/Delta.cs), 10 a second
@@ -58,6 +67,24 @@ export const ANIM_DRIVE = 4;
 /** A passenger in someone else's car. */
 export const ANIM_RIDE = 5;
 export const ANIM_MAX = 5;
+
+/**
+ * Player.act: what they're doing with someone, '' for nothing.
+ *   "hug,<session>" / "five,<session>"   hugging or high-fiving another player (both have it, each naming the other)
+ *   "hug,#<record>" / "five,#<record>"   with a townsperson in their company (the town's record, as in `company`)
+ *   "sit,<picnic>,<seat>"                 sat at a picnic (CityState.picnics' key), in seat 0-3
+ */
+export const ACT_HUG = 'hug';
+export const ACT_FIVE = 'five';
+export const ACT_SIT = 'sit';
+/** What can be asked for. */
+export const GESTURES = [ACT_HUG, ACT_FIVE];
+/** How long each lasts once it starts (ms): the room clears it then. The game's Gestures.HUG_S / FIVE_S. */
+export const GESTURE_MS: Record<string, number> = { hug: 3_000, five: 1_600 };
+/** An ask unanswered this long lapses (ms). */
+export const ASK_MS = 10_000;
+/** Seats at a picnic table (two on each bench). The game's Picnics.SEATS. */
+export const PICNIC_SEATS = 4;
 
 /** Seats in a car: the driver and three passengers. */
 export const CAR_SEATS = 4;

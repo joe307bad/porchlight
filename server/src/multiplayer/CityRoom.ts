@@ -30,6 +30,7 @@ import { cleanLook, revOf, starterTowns, type EndReason, type Snapshot } from '.
 import { describeClient, parseClient, parsePerf, SessionPerf, short, type ClientInfo } from './telemetry.ts';
 import { County, mineSlot } from '../county.ts';
 import { COMPANY_STALE_MS, encodeCompany, nearby, parseCompany, unclaimed, type CompanyEntry } from './company.ts';
+import { Interactions, type Party } from './interact.ts';
 import {
   ANIM_DRIVE,
   ANIM_IDLE,
@@ -41,6 +42,9 @@ import {
   CLOSE_SIGNED_IN_ELSEWHERE,
   CLOSE_TOWN_REBUILT,
   HOST_SILENT_MS,
+  MSG_ACT,
+  MSG_ANSWER,
+  MSG_ASK,
   MSG_CAR,
   MSG_COMPANY,
   MSG_CORRECT,
@@ -51,9 +55,12 @@ import {
   MSG_NOTICE,
   MSG_NIGHT,
   MSG_PERF,
+  MSG_PICNIC,
   MSG_PING,
   MSG_PONG,
+  MSG_SIT,
   MSG_SPAWN,
+  MSG_STAND,
   MSG_TAKE,
   MSG_TELEPORT,
   MSG_TOWN_REBUILDING,
@@ -304,6 +311,14 @@ export class CityRoom extends Room<{ state: CityState }> {
   bounds: Bounds = { width: 0, height: 0 };
   private readonly runtime = new Map<string, PlayerRuntime>();
   private readonly interest = new Interest();
+  /** Hugs, high fives and picnics (interact.ts). */
+  private readonly interactions = new Interactions({
+    party: (session) => this.party(session),
+    parties: () => this.parties(),
+    send: (session, type, message) => void this.tellSession(session, type, message),
+    picnics: () => this.state.picnics,
+    bounds: () => this.bounds,
+  });
   /** The town's race course and its parked cars, as the simulation has them (null: not known). */
   private ground: { course: CourseLine | null; parked: [number, number][] } | null = null;
   private groundAskedAt = 0;
@@ -382,6 +397,31 @@ export class CityRoom extends Room<{ state: CityState }> {
       if (!rt || !rt.track.anchored) return;
       const list = parseCompany(raw, { x: rt.player.x, z: rt.player.z }, this.bounds);
       if (list) this.setCompany(rt, list, Date.now());
+    });
+    // Hugs, high fives and picnics (interact.ts).
+    this.onMessage(MSG_ASK, (client, raw: unknown) => {
+      const p = this.admitted(client);
+      if (p) this.interactions.ask(p, raw, Date.now());
+    });
+    this.onMessage(MSG_ANSWER, (client, raw: unknown) => {
+      const p = this.admitted(client);
+      if (p) this.interactions.answer(p, raw, Date.now());
+    });
+    this.onMessage(MSG_ACT, (client, raw: unknown) => {
+      const p = this.admitted(client);
+      if (p) this.interactions.act(p, raw, Date.now());
+    });
+    this.onMessage(MSG_PICNIC, (client, raw: unknown) => {
+      const p = this.admitted(client);
+      if (p) this.interactions.lay(p, raw);
+    });
+    this.onMessage(MSG_SIT, (client, raw: unknown) => {
+      const p = this.admitted(client);
+      if (p) this.interactions.sit(p, raw);
+    });
+    this.onMessage(MSG_STAND, (client) => {
+      const p = this.admitted(client);
+      if (p) this.interactions.stand(p);
     });
     this.onMessage(MSG_TELEPORT, (client, raw: unknown) => {
       const rt = this.admit(client);
@@ -561,6 +601,7 @@ export class CityRoom extends Room<{ state: CityState }> {
       player.id = auth.characterId;
       player.name = auth.name;
       player.company = '';
+      player.act = '';
       const unlocks = earned.filter((u) => UNLOCKS.includes(u));
       const look = saved?.look ?? auth.look ?? '';
       player.appearance = look && lookAllowed(look, unlocks) ? look : '';
@@ -706,6 +747,7 @@ export class CityRoom extends Room<{ state: CityState }> {
   onDrop(client: Client): void {
     const rt = this.runtime.get(client.sessionId);
     if (!rt || rt.finished || this.shuttingDown) return; // onLeave follows straight away
+    this.interactions.left(rt.sessionId, Date.now());
     rt.client = null;
     rt.drops++;
     rt.player.away = true;
@@ -900,6 +942,22 @@ export class CityRoom extends Room<{ state: CityState }> {
     return verdict === 'ok' ? rt : null;
   }
 
+  /** A player as the interactions see them: here and placed (dropped ones too: they're `away`); null if not. */
+  private party(session: string): Party | null {
+    const rt = this.runtime.get(session);
+    return rt && !rt.finished && rt.track.anchored ? { session, player: rt.player, company: rt.company } : null;
+  }
+
+  private *parties(): Generator<Party> {
+    for (const rt of this.runtime.values()) if (!rt.finished && rt.track.anchored) yield { session: rt.sessionId, player: rt.player, company: rt.company };
+  }
+
+  /** admit(), as a party: placed, and allowed to send right now. */
+  private admitted(client: Client): Party | null {
+    const rt = this.admit(client);
+    return rt ? this.party(rt.sessionId) : null;
+  }
+
   private allFollow(): boolean {
     for (const rt of this.runtime.values()) if (!rt.follows) return false;
     return true;
@@ -921,6 +979,7 @@ export class CityRoom extends Room<{ state: CityState }> {
         rt.player.anim = ANIM_IDLE;
       }
     }
+    this.interactions.tick(now);
     this.learnGround(now);
     // Run by the server only if every game here can follow it (an older one would see the traffic stand still).
     const town = this.allFollow() ? sim()?.running(this.town, now) : null;
@@ -1021,6 +1080,7 @@ export class CityRoom extends Room<{ state: CityState }> {
     p.car = m.ride ? 0 : m.car;
     p.ride = m.ride;
     if (moved) rt.change++;
+    if (p.act) this.interactions.moved(this.party(rt.sessionId)!, at);
   }
 
   /**
@@ -1052,6 +1112,7 @@ export class CityRoom extends Room<{ state: CityState }> {
     this.place(rt, c.x, 0, c.z);
     rt.change++;
     this.correct(rt);
+    this.interactions.left(rt.sessionId, at);
   }
 
   private place(rt: PlayerRuntime, x: number, y: number, z: number): void {
@@ -1150,6 +1211,7 @@ export class CityRoom extends Room<{ state: CityState }> {
 
   /** Out of the room's state, everyone's views and the grid. Safe to call twice. */
   private forget(rt: PlayerRuntime): void {
+    this.interactions.left(rt.sessionId, Date.now());
     this.interest.remove(rt.sessionId);
     this.state.players.delete(rt.sessionId);
     this.state.cars.delete(rt.sessionId);
