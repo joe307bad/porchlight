@@ -248,6 +248,25 @@ namespace Porchlight.Life
     }
 
     /// <summary>
+    /// A trip as it went, kept to say so (Manage's day): only what that needs. The whole Trip (its places, its legs
+    /// list, its riders) was kept before, and a busy town's day of them came to ~17 MB of the sim's heap by evening.
+    /// </summary>
+    public struct TripMade
+    {
+        public int id;
+        public long started;
+        /// <summary>When it ended; -1: under way (the trip they're on, as the day lists it).</summary>
+        public long ended;
+        public Place to;
+        public Mode mode;
+        public Purpose purpose;
+        public bool made;
+        public string failed;
+
+        public static TripMade Of(Trip t) => new TripMade { id = t.id, started = t.started, ended = t.ended, to = t.to, mode = t.mode, purpose = t.purpose, made = t.made, failed = t.failed };
+    }
+
+    /// <summary>
     /// A time a player stopped them (Interrupt.cs): when, for how long they stood chatting and how long they followed
     /// the player about, and what they were doing when they were stopped. Kept for Manage's focus view.
     /// </summary>
@@ -340,7 +359,7 @@ namespace Porchlight.Life
         /// <summary>The wire slot they're drawn in, or -1.</summary>
         public int slot = -1;
         /// <summary>Their last few trips, newest last (Manage's focus view); made when the first ends.</summary>
-        public List<Trip> recent;
+        public List<TripMade> recent;
         /// <summary>The last few times a player stopped them, newest last (Manage's focus view); made at the first.</summary>
         public List<Encounter> met;
     }

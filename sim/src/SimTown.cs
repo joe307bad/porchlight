@@ -101,7 +101,7 @@ namespace Porchlight.Sim
             var l = life;
             if (l == null) return $"walkers {traffic.walkers.Count}, taken {taken.Count}";
             var a = l.stats;
-            return $"life {l.cars.Count}c/{l.people.Count}p, events {l.Pending}/{l.EventHeap}, waits {a.carWaits.Count}/{a.walkerWaits.Count}, flow {a.flow.Count}, failures {a.failures.Count}, " +
+            return $"life {l.cars.Count}c/{l.people.Count}p, events {l.Pending}/{l.EventHeap}, trips kept {l.TripsKept}, waits {a.carWaits.Count}/{a.walkerWaits.Count}, flow {a.flow.Count}, failures {a.failures.Count}, " +
                 $"walkers {traffic.walkers.Count}, taken {taken.Count}";
         }
 

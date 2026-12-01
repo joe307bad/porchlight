@@ -63,10 +63,13 @@ services:
       # until it's there, so sign-in never waits on it).
       DATABASE_URL: postgres://porchlight:${GAME_DB_PASSWORD}@postgres:5432/porchlight
       # The towns' traffic and townsfolk (sim/): one worker runs every town in
-      # every county (about 0.15 ms a town a tick on this box's cores), and its
+      # every county, about 1 ms a town a tick on this box's cores (beta #1: 7
+      # towns in 6.2-8.5 ms), more in the afternoon's traffic than at night. Its
       # heap is held to 320 MB. It was 192 MB until beta #2, which ran out five
-      # times in an hour; the box had ~620 MB free. A stopgap while what grows in
-      # it is found (the sim's minute STATS line has the heap and each town's sizes).
+      # times in an hour: seven towns' afternoon peaks didn't fit. A town's heap
+      # rises through the day and the next day peaks no higher, so it doesn't leak
+      # (sim/README.md, --soak); the minute STATS line has the heap and each
+      # town's sizes.
       SIM_WORKERS: "1"
       DOTNET_GCHeapHardLimit: "0x14000000"
       # No crash dump when it dies (out of memory took 2 min 21 s to exit while

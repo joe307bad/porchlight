@@ -301,13 +301,13 @@ namespace Porchlight.Life
                 ["note"] = "the day begins",
             });
             // What they've done today and what they're doing, as it went.
-            var made = new List<Trip>();
+            var made = new List<TripMade>();
             if (p.recent != null)
                 foreach (var t in p.recent)
                     if (TownClock.DayOf(t.started) == today) made.Add(t);
-            if (p.trip != null && TownClock.DayOf(p.trip.started) == today) made.Add(p.trip);
-            var matched = new HashSet<Trip>();
-            Dictionary<string, object> Made(Trip t) => t == p.trip
+            if (p.trip != null && TownClock.DayOf(p.trip.started) == today) made.Add(TripMade.Of(p.trip));
+            var matched = new HashSet<int>();
+            Dictionary<string, object> Made(TripMade t) => t.ended < 0
                 ? Entry(t.started, t.purpose, t.to, $"by {ModeText(t.mode)}", "now", LegsText(p))
                 : Entry(t.started, t.purpose, t.to, $"by {ModeText(t.mode)}", t.made ? "done" : "failed",
                     t.made ? $"there at {TownClock.Format(t.ended)}" : $"couldn't be made{(t.failed != null ? $": {t.failed}" : "")}");
@@ -320,11 +320,13 @@ namespace Porchlight.Life
                 var n = plan[k];
                 if (n.depart < 0) continue;
                 long due = todayStart + n.depart;
-                var record = made.Find(t => !matched.Contains(t) && t.purpose == n.purpose && t.to.Same(n.to) && t.started >= due - TownClock.MINUTE);
-                if (record != null)
+                int record = made.FindIndex(t => t.purpose == n.purpose && t.to.Same(n.to) && t.started >= due - TownClock.MINUTE);
+                while (record >= 0 && matched.Contains(record))
+                    record = made.FindIndex(record + 1, t => t.purpose == n.purpose && t.to.Same(n.to) && t.started >= due - TownClock.MINUTE);
+                if (record >= 0)
                 {
                     matched.Add(record);
-                    entries.Add(Made(record));
+                    entries.Add(Made(made[record]));
                 }
                 else if (k < done) entries.Add(Entry(due, n.purpose, n.to, null, "done"));
                 else
@@ -334,7 +336,7 @@ namespace Porchlight.Life
                 }
             }
             // Trips made that weren't in the plan (back to their day after a player let them go, say).
-            foreach (var t in made) if (!matched.Contains(t)) entries.Add(Made(t));
+            for (int k = 0; k < made.Count; k++) if (!matched.Contains(k)) entries.Add(Made(made[k]));
             entries.AddRange(upcoming);
             // The times a player stopped them today, among their trips (by when): how long chatting and following.
             if (p.met != null)
