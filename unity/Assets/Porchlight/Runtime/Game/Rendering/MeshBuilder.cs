@@ -142,9 +142,10 @@ namespace Porchlight.Rendering
             for (int k = 0; k < segments; k += 2) Quad(v(c.x, h, c.y), At(k), At(k + 1), At(k + 2), color);
         }
 
-        /// <summary>A vertical wall along a polyline offset sideways by `offset`, from h0 up to h1, facing away from the line.</summary>
-        public void Wall(IReadOnlyList<Vec2> pts, double offset, double h0, double h1, int color)
+        /// <summary>A vertical wall along a polyline offset sideways by `offset`, from h0 up to h1, facing away from the line (`inward`: towards it).</summary>
+        public void Wall(IReadOnlyList<Vec2> pts, double offset, double h0, double h1, int color, bool inward = false)
         {
+            double face = inward ? -1 : 1;
             var side = Layout.OffsetPolyline(pts, offset);
             for (int k = 1; k < side.Count; k++)
             {
@@ -152,7 +153,7 @@ namespace Porchlight.Rendering
                 var b = side[k];
                 double midx = (a.x + b.x) / 2, midy = (a.y + b.y) / 2;
                 double cx = (pts[k - 1].x + pts[k].x) / 2, cy = (pts[k - 1].y + pts[k].y) / 2;
-                Quad(v(a.x, h0, a.y), v(b.x, h0, b.y), v(b.x, h1, b.y), v(a.x, h1, a.y), color, new V3(midx - cx, 0, midy - cy));
+                Quad(v(a.x, h0, a.y), v(b.x, h0, b.y), v(b.x, h1, b.y), v(a.x, h1, a.y), color, new V3((midx - cx) * face, 0, (midy - cy) * face));
             }
         }
 
@@ -164,7 +165,9 @@ namespace Porchlight.Rendering
             var outer = Layout.OffsetPolyline(pts, offset + s * t);
             var inner = Layout.OffsetPolyline(pts, offset - s * t);
             Wall(pts, offset + s * t, h0, h1, shade);
-            Wall(pts, offset - s * t, h0, h1, color);
+            // Its inner face looks back at the line (the road it walls in): facing out like the outer one, it was
+            // seen from behind from the road, and culled, and the parapet was see-through.
+            Wall(pts, offset - s * t, h0, h1, color, inward: true);
             Ribbon(Layout.OffsetPolyline(pts, offset), thickness, h1, color);
             if (pts.Count < 2) return;
             // Its ends: each faces on along the line, so a parapet cut short is solid seen end on.

@@ -383,6 +383,8 @@ namespace Porchlight.App
             {
                 loader.Step("join");
                 HideLoader();
+                // Sent here from Manage: on to the spot now the room has placed us (before, its spawn put us back).
+                ArriveFromManage();
             }
         }
 
@@ -2866,7 +2868,7 @@ namespace Porchlight.App
         /// <summary>Taken to a spot in another town from Manage: the town's key, the spot and what's there, till it's loaded.</summary>
         (string town, Vec2 at, string label)? arriving;
 
-        /// <summary>The town loaded is the one Manage sent us to: on to the spot.</summary>
+        /// <summary>The town loaded is the one Manage sent us to, and its room has placed us: on to the spot.</summary>
         void ArriveFromManage()
         {
             if (arriving is not { } a) return;
@@ -2985,7 +2987,7 @@ namespace Porchlight.App
                 isoTown = null;
                 enteringTown = true;
                 await Explore();
-                ArriveFromManage();
+                // On to Manage's spot, if that's why: once the room's placed us (UpdateLoader).
             });
         }
 
