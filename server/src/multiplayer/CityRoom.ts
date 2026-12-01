@@ -29,6 +29,7 @@ import { played, RaceWatch, type CourseLine } from './played.ts';
 import { cleanLook, revOf, starterTowns, type EndReason, type Snapshot } from './persistence.ts';
 import { describeClient, parseClient, parsePerf, SessionPerf, short, type ClientInfo } from './telemetry.ts';
 import { County, mineSlot } from '../county.ts';
+import { isTrainRide, parseTrainRide, railLine } from '../rail.ts';
 import { COMPANY_STALE_MS, encodeCompany, nearby, parseCompany, unclaimed, type CompanyEntry } from './company.ts';
 import {
   ANIM_DRIVE,
@@ -332,6 +333,8 @@ export class CityRoom extends Room<{ state: CityState }> {
 
   /** The account whose part of the county this room's in (null: the public part, or no county). */
   countyAccount: string | null = null;
+  /** Where the room's frame starts in the county (world tiles), once the county's known. */
+  private origin: { x: number; y: number } | null = null;
 
   /**
    * The room's ground: its town, its half of each of its highways and the countryside nearest
@@ -348,6 +351,7 @@ export class CityRoom extends Room<{ state: CityState }> {
       if (!county.rooms().includes(this.town)) return;
       const home = county.home(this.town);
       this.countyAccount = found.account;
+      this.origin = county.roomOrigin(this.town);
       this.bounds = { x0: home.x0, z0: home.z0, width: home.x1 - home.x0, height: home.z1 - home.z0, owns: county.territory(this.town, TERRITORY_SLACK) };
     } catch (err) {
       console.error(`city: couldn't lay out ${this.town}'s county:`, (err as Error).message);
@@ -978,7 +982,8 @@ export class CityRoom extends Room<{ state: CityState }> {
 
   private applyMove(rt: PlayerRuntime, m: MoveMessage, at: number): void {
     // A passenger who can't ride with who they say is put back below, without a strike (a race, not a cheat).
-    const riding = !!m.ride && this.canRide(rt, m);
+    // Aboard a train they go faster than any car: held to being on the line instead.
+    const riding = !!m.ride && (isTrainRide(m.ride) ? this.onTrain(m) : this.canRide(rt, m));
     const verdict = judgeMove(rt.track, m, at, this.bounds, { riding });
     if (verdict === 'stale') return;
     if (verdict !== 'ok') {
@@ -1038,6 +1043,13 @@ export class CityRoom extends Room<{ state: CityState }> {
     let riders = 0;
     for (const other of this.runtime.values()) if (other !== rt && other.player.ride === m.ride) riders++;
     return riders < CAR_SEATS - 1;
+  }
+
+  /** Aboard a train (ride "train:<k>:<u>:<v>"), and on the line: the room's county known, and where they are within reach of it. */
+  private onTrain(m: MoveMessage): boolean {
+    const line = railLine();
+    if (!line || !this.origin || !parseTrainRide(m.ride)) return false;
+    return line.on(this.origin.x + m.x, this.origin.y + m.z);
   }
 
   private applyTeleport(rt: PlayerRuntime, x: number, z: number, at: number): void {
