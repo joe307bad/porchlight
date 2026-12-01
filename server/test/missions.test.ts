@@ -86,7 +86,7 @@ function standInTown(story: InstanceType<typeof Story>) {
   bind('clear_hints', () => {});
   bind('setting', (name: string) => oneOf('setting', name, SETTINGS));
   bind('place', (role: string, kind: string, near: string) => {
-    oneOf('kind of building', kind, ['', 'house', 'workshop', 'shop', 'office', 'hall', 'church', 'zoo']);
+    oneOf('kind of building', kind, ['', 'house', 'workshop', 'shop', 'office', 'hall', 'church', 'apartment', 'zoo']);
     assert.ok(!chases.has(role), `'${role}' is a chase`);
     if (near !== '') isPlaced(near);
     placed.add(role);

@@ -356,6 +356,8 @@ namespace Porchlight.Explore
             HouseStyle.Workshop => INDUSTRIAL.Concat(SHOPS.Take(6)).ToArray(),
             HouseStyle.Shop => SHOPS,
             HouseStyle.Office => SHOPS.Skip(6).Concat(TOWERS).ToArray(),
+            // A block of flats: the taller brick blocks (a tall one's a tower: WorldParts.ModelsFor), balconies added (Skyline).
+            HouseStyle.Apartment => SHOPS.Skip(5).ToArray(),
             HouseStyle.Hall => SHOPS.Skip(8).ToArray(),
             _ => SHOPS.Skip(10).ToArray(),
         };

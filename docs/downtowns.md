@@ -1,13 +1,18 @@
 # Downtowns: bigger centres, apartment buildings, one household a home
 
-**Status: a plan.** Nothing here is built yet.
+**Status: phases 0–4 built** (PR #36). Phase 5, raising workers towards a
+real town's, is still to come.
 
-Every town in the game is overcrowded. Its households are a normal size, but
-each house holds three or four of them. The plan below doesn't make the towns
-emptier. It moves the people into a bigger, taller downtown of apartment
-buildings, so a house holds one household and the centre looks like a city.
+Every town in the game was overcrowded. Its households were a normal size, but
+each house held three or four of them. This doesn't make the towns emptier.
+It moves the people into a bigger, taller downtown of apartment buildings, so
+a home holds one household, the centre looks like a city, and players can
+live in flats.
 
-## 1. Where things stand
+§1 is the town as it was; §2 the targets; §3 and §4 what was built; §7 how it
+came out.
+
+## 1. Where things stood
 
 ### The overcrowding
 
@@ -90,139 +95,189 @@ There are three things to notice:
 So it fits, but only if the downtown is wider, the buildings are bigger, and
 apartment buildings are as tall as office towers.
 
-## 3. The plan
+## 3. What was built
 
-Each phase is one PR, judged by a Checks mode before it merges.
+The plan was drafted in phases; they went in together, and where the build
+departed from the draft it says so.
 
 ### Phase 0: measure it
 
-- **A `households` check** (`Checks households [towns]`), from the report
-  behind the tables above. For each town it prints:
-  - people a household;
-  - households a home;
-  - people a home, for houses and for flats;
-  - the share of residents in each transect zone;
-  - floors and footprints by zone.
+- **The `households` check** (`Checks households [towns]`,
+  `Tools~/Checks/HouseholdsCheck.cs`) prints each town's people a household,
+  households a home, people a house and a flat, the share downtown, and
+  buildings by zone (floors, footprints, offices). It fails a town whose homes
+  hold more than one household, whose households average outside 2.0–2.6, or,
+  for the big three, whose population has moved more than a tenth from what
+  it was (`BEFORE`) or whose residents aren't at least half downtown.
+- **Manage** shows people a home (`landUse().peoplePerHome`) and balances
+  against the new jobs a home.
 
-  It fails a town that's outside the targets in §2. It fails today, by design,
-  and each phase moves it towards passing.
-- **Manage's town panel** shows people a home and the share of residents
-  downtown, beside its homes and jobs.
+### Phase 1: a bigger downtown with bigger lots
 
-### Phase 1: a bigger downtown with bigger lots (generator)
+- **Wider, taller centres,** by the starter towns' keys (`server/towns/`,
+  `County/CountyMap.cs`): Porchlight `downtown=0.5`, Ember Crossing 0.55,
+  Lanternport 0.7, and `towerFloors` 30, 30 and 20. `towerFloors`' slider
+  now goes to 40. Juniper Falls is unchanged.
+- **Bigger lots and buildings in T5/T6.** Instead of the draft's perimeter
+  blocks, each transect rule gets a floor for its lots and a ceiling for its
+  buildings (`TownPlan.TransectRule.lotLeast`, `buildingSide`): T6 64 tiles
+  and 10 a side, T5 40 and 8. `Lots` cuts no lot in the centre smaller than
+  that, and `Buildings` lets a building fill it. Outside T5 lots still get
+  smaller towards the middle; inside they get bigger (the `plan` check holds
+  both).
+- **The street grid stays.** Only lots and buildings change.
 
-- **Wider centres.** The big starter towns' keys get `downtown=0.45`
-  (Lanternport 0.4; Juniper Falls stays a village). `TownPlan.Zone` already
-  makes the inner half of that T6, so the core grows with it.
-- **Bigger lots in T5/T6.** Today `lotScale` gets smaller towards the middle
-  (0.7 in T5, 0.45 in T6), which suits rowhouses but not apartment blocks. In
-  T5/T6 we'd cut perimeter blocks instead: buildings round the edge of a block
-  with a courtyard in the middle, cut into a few deep lots (about a quarter of
-  a core block each, so about 8 × 10 tiles). `maxBuildingSize` gets a
-  per-zone figure, so a T6 building can fill its lot.
-- **The street grid stays.** Blocks, streets and the ring road don't move. Only
-  lots and buildings inside T5/T6 change, so road maps, the street editor's
-  skeletons and the traffic network are untouched outside the centre.
+### Phase 2: apartment buildings
 
-### Phase 2: apartment buildings (layout and art)
+- **`HouseStyle.Apartment`** (`Explore/Layout.cs`): a House-style building in
+  T5/T6 with at least `APARTMENT_TILES` (12) tiles, and any tower zoning
+  makes residential (`Layout.Flats`, after zoning). Zoning starts it as
+  residential.
+- **Heights** (`TownPlan.TowerFloors`, used by offices and apartments alike):
+  the building's own floors plus two, plus up to `towerFloors − 5` more by
+  how near the middle it is (`TownPlan.FromCentre`: 0 at the centre, 1 at
+  T5's edge; a second centre counts as at least halfway out), varied by a
+  hash so the skyline isn't a cone.
+- **The look** (Unity, `Rendering/`): an apartment of nine floors or more is
+  drawn from the tower models, a lower one from the taller brick blocks
+  (`Catalog.KindModels`), with its own floor colour and no shop sign.
+  `Skyline.AddBalconies` puts a balcony on each bay of the front, on every
+  floor above the ground: one box each, in one mesh for the town, so homes
+  read apart from offices without much to draw. Mixed-use towers and lobby
+  doors are left for later.
 
-- **A new `HouseStyle.Apartment`.** It's for a residential building in T5/T6
-  with more than one home.
-- **Heights.** Apartments rise towards `towerFloors` by the same skyline rule
-  as offices, from the centre outwards: 5–8 floors in T5 and up to
-  `towerFloors` in T6. `towerFloors`'s slider goes from 16 to 24, and
-  Porchlight and Ember Crossing take 20.
-- **Mixed-use towers.** In the T6 core some towers have shops on the ground
-  floor, offices on a few floors, and flats above. Zoning already has the
-  per-floor arithmetic for mixed use.
-- **The look.** The Unity side needs its own apartment block: balconies, a
-  repeated window rhythm, and a lobby door on the street, so homes can be told
-  apart from offices at a glance. The detail drops off with distance, because
-  WebGL has to draw a much taller skyline.
+### Phase 3: zoning counts the flats
 
-### Phase 3: zoning counts the flats (zoning)
+- **Apartments are filled at `FLAT_M2`** like any residential floor space.
+- **Jobs balance against the workers who go out** rather than all of them:
+  `Zoning.WORKERS_A_HOME = JOBS_PER_HOME = 1.2 ÷ 3.6`, about a third of a job
+  a home, so the centre isn't all turned to offices and rush hour stays the
+  rush the roads were laid out for (see phase 4). The 0.75–1.5 band is scaled
+  the same way. Only big towns are held to it: a village has no towers to
+  turn, and its school and shops take more workers than its houses send out.
+- **Parks** are 2.5 acres a thousand people (`Land.PARK_ACRES`; it was 4),
+  at 2.3 people a home. At 4, counted against the real population, parks
+  took half the houses in the big towns.
+- **Shops** (`Retail.Households`) count the centre's flats as they'll be
+  drawn (`CENTRE_FLATS`), so corner shops and supermarkets follow the people.
 
-- **Apartments are filled at `FLAT_M2`,** as residential and mixed-use upper
-  floors are today.
-- **Balance jobs against workers, not homes.** With six times the flats,
-  balancing to 1.2 jobs a home would turn the whole centre into offices.
-  Zoning balances the town's jobs to its workers instead (next phase). Towers
-  become flats or offices to fit that, using the same bid-rent order
-  (furthest from the middle become homes first).
+### Phase 4: one household a home
 
-### Phase 4: one household a home (town life)
+- **`CROWD` is gone.** `MakePeople` draws one household for each home.
+- **The mix depends on the building** (`Life/Population.cs`): a house's
+  (`HOUSE_MIX`, about 2.7 people) leans to families, a flat's (`FLAT_MIX`,
+  about 2.0) to people alone and couples; together near the Census's 2.3. The
+  `population` check holds each town to what its own split of houses and
+  flats should give (`TownLife.MixOf`).
+- **Workers are held at today's numbers:** `WORKERS_A_HOME` a home, the same
+  count as before over a home that held 3.6 households. The rest work from
+  home or have no job to go to.
+- **Cars:** at most two a house and 0.6 a flat on average (`CARS_A_HOME`,
+  `CARS_A_FLAT`), which keeps the town's cars near what they were. Car parks
+  for the centre are left for phase 5.
+- **Walkers drawn at once** go from 7% of the town to 10%
+  (`TownLife.PersonSlotsFor`): with most people in the centre, more of them
+  are on its pavements at once.
+- **A car crawling over a kink in its lane** no longer swings round on the
+  spot (`Traffic.Pose`'s `SWING`, 2 rad/s at most): the taller centre's
+  traffic found it.
 
-- **Retire `CROWD`.** Each home gets one household.
-- **The mix depends on the building.** A house draws from a mix weighted
-  towards families. A flat draws from one weighted towards people alone,
-  couples and sharers. The town's overall mix stays near the Census figures,
-  and the `population` check keeps holding it to about 2.3 people and 29%
-  alone.
-- **Workers stay at today's numbers at first.** Each building's workers are
-  set from a town-wide total equal to today's plan (1.2 × today's homes), not
-  1.2 × its new homes. That shares the same rush hour over more people, so
-  roads and junctions see what they see now. Raising workers comes in
-  phase 5, once there's capacity to carry them.
-- **Cars.** A flat gets at most one car (`CARS_A_HOME` per building type), and
-  downtown residents park in car parks rather than at the kerb. In the
-  centre, walking and the bus are more likely than driving: commutes there are
-  short, and the existing 240 m walking threshold and buses already cover
-  them.
-
-### Phase 5: let the centre work (traffic)
+### Phase 5: let the centre work (still to do)
 
 This is where workers rise towards a realistic number, in steps. Each step is
 judged by the traffic checks (congestion at the town's worst junctions at
 08:00 and 17:00). The levers, roughly in order:
 
 - **Walk to work.** Downtown residents working downtown walk, because the
-  gravity model already places jobs near homes. A bigger, denser centre makes
-  that common rather than rare.
+  gravity model already places jobs near homes.
 - **Buses.** More frequent buses on the arterials into the centre.
 - **Working from home.** About an eighth of US workers worked from home in
-  2023, per the ACS, so a share of each building's workers don't commute at
-  all.
+  2023, per the ACS.
+- **Car parks** for the centre's flats, off the kerb.
 - **The train** ([trains.md](trains.md), PR #35) for those working in another
   town.
 
 The aim is the plan's real ~1.2 workers a household, without wedging Porchlight
 or Ember Crossing. If a step wedges, it waits for the next lever.
 
-## 4. Players and live towns
+## 4. Players
 
-- **Players keep their houses.** Players only live in houses, and they still
-  only live in houses. A house's tile keeps its home wherever the generator
-  still builds a house there. Phase 1 changes lots only in T5/T6, where
-  Porchlight has 110 houses.
-- **Rehousing.** Phase 1 changes the starter towns' generation, so it bumps
-  their `layout`. The server already rehouses everyone whose house is gone to
-  the nearest free one, with a notice (`moveHouseholds`). Edited towns follow
-  the generator the same way.
-- **Players' own towns** keep their keys. They change only where the
-  generator does, which is the bigger lots and apartment buildings inside
-  their downtown. The new `downtown` and `towerFloors` defaults apply to new
-  towns.
-- **Flats for players** are left for later, with the home-building research
-  in PR #7. A flat would need its own interior and a lift, and players' homes
-  are keyed by a building tile, which a flat shares with dozens of others.
+- **Players live in flats.** A player's home is a building tile and a flat
+  number: 0 for a house, 1 up for a block's flats. A block has a flat for
+  each of zoning's homes (the `zoning` check holds them equal).
+- **The server** (`server/src/multiplayer/`): `homes` gains a `flat` column,
+  unique with the town and tile (migration `0008_flats`). A town revision's
+  house list is `[x, y]` for a house and `[x, y, flats]` for a block
+  (`HouseEntry`), written by the Checks' `towns` mode and the sim's `houses`
+  op from `Homes.Listed`. `PUT /mp/characters/:id/home` takes `{x, y, flat}`;
+  a flat that isn't there is refused ("There's no such flat there."), and so
+  is one someone else lives in.
+- **Rehousing.** When a town's houses change, everyone whose home is still
+  there stays; the rest move to the nearest free home, house or flat (ties
+  north, then west, then the lowest flat), with a notice naming the flat.
+  The starter towns' layouts changed with this, so their players were
+  rehoused this way.
+- **The game** (`UI/FrontDoor.cs` `HousePicker`): free houses show green and
+  blocks with a flat free blue. Choosing a block takes its lowest free flat,
+  or your own if it has room; its status says how many of its flats are
+  free. A character lives in "flat N", directions go to the block's door, and
+  a town that has lost your flat asks you to choose another home.
+- **Interiors.** A flat uses its building's door and rooms for now; its own
+  interior and a lift come with the home-building research (PR #7).
 
 ## 5. Risks
 
 - **Rush hour.** This is the biggest risk, and it's why phase 4 holds workers
-  at today's numbers and phase 5 raises them in measured steps.
-- **Drawing cost.** A skyline of 15–20-floor towers is far more geometry in
-  WebGL. The apartment block needs levels of detail from the start.
+  at today's numbers and phase 5 raises them in measured steps. Cars are
+  capped near today's, but a busier centre still makes Ember Crossing's
+  trips slower (see §7).
+- **Drawing cost.** A skyline of 20–30-floor towers is more geometry in
+  WebGL. The towers are the same stock models stretched taller, and the
+  balconies one mesh; walkers drawn rise to 10% of the town.
 - **Box size.** The sim's cost follows people, not floors, so it shouldn't
   grow: the number of people stays about the same. The 2 GB box is
   re-measured after phase 4 all the same.
 - **The second centre.** Big towns' second centres are T5 at most. They get
   mid-rise apartments too, and their towers stay half as tall.
 
-## 6. Open questions
+## 6. Decisions
 
-- **Population:** hold Porchlight at about 15,000, or let the bigger downtown
-  take it to 20,000 or more?
-- **Height:** is 20 floors right for Porchlight's core, or should it go
-  higher?
-- **Player flats:** do players get to live in flats in the first version, or
-  later?
+- **Population:** held. Porchlight, Ember Crossing and Lanternport stay
+  within a tenth of what they had (the `households` check holds them to it).
+  Juniper Falls, a village of houses, shrinks to a household a house.
+- **Height:** as many floors as the centre needs to house the town: 30 in
+  Porchlight's and Ember Crossing's cores, 20 in Lanternport's.
+- **Player flats:** in the first version, and in every town.
+
+## 7. How it came out
+
+The starter towns, from the `households` check:
+
+| Town | Homes | Residents (before) | People a household | Households a home | People a house / flat | Downtown (T5/T6) |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| Porchlight | 7,240 | 14,894 (15,567) | 2.06 | 1.00 | 2.7 / 2.0 | 87% |
+| Ember Crossing | 7,338 | 14,932 (15,033) | 2.03 | 1.00 | 2.7 / 2.0 | 91% |
+| Lanternport | 1,734 | 3,520 (3,509) | 2.03 | 1.00 | 3.1 / 2.0 | 94% |
+| Juniper Falls | 145 | 318 (1,060) | 2.19 | 1.00 | 2.6 / 1.8 | 19% |
+
+Porchlight by zone:
+
+| Zone | Buildings | Homes | Residents | Share | Floors (avg / max) | Footprint (avg tiles) |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| T4, houses | 561 | 561 | 1,495 | 10% | 1.5 / 3 | 7 |
+| T4, flats | 33 | 221 | 425 | 3% | 3.3 / 5 | 14 |
+| T5, houses | 40 | 40 | 109 | 1% | 1.6 / 3 | 7 |
+| T5, flats | 206 | 4,478 | 8,976 | 60% | 7.6 / 16 | 18 |
+| T6, flats | 26 | 1,940 | 3,889 | 26% | 15.6 / 22 | 30 |
+| T6, offices | 6 | (1,950 jobs) | | | 19.5 / 26 | |
+
+Households average a little over 2, under the national 2.3, because nine in
+ten live in flats, as in a real city centre. The suburbs are smaller: the
+wider downtown took in what was T4.
+
+Traffic (`traffic-day`): Ember Crossing has 5,545 cars (4,831 before). Its
+centre is busier, though: at the peak 687 cars are on the road (405 before),
+and a drive takes 14.4 minutes on average (9.9). More of its people walk,
+and they wait longer at crossings, so its walkers peak at 9% of the town (6%
+before). Porchlight peaks at 540 cars and 7% walking. Both pass, and phase 5
+is where the centre's traffic gets its own levers.

@@ -715,46 +715,56 @@ for tests, and for towns where parking isn't the point.
 The population is made from the town's zoning (`Zoning.cs`), household by
 household (`Population.cs`).
 
-**Households.** Each building with homes is filled with households drawn
-from a fixed mix, seeded by the town and the building, until it holds its
-people: three times the plan's 2.5 a home (`CROWD`). The mix is rounded
-from the Census Bureau's *America's Families and Living Arrangements: 2023*
-(the shares are rounded, not checked line by line):
+**Households.** Every home holds one household ([downtowns.md](downtowns.md)):
+a house's is drawn from a mix weighted to families, a flat's from one weighted
+to people living alone and couples, seeded by the town and the building. The
+kinds and the national mix are rounded from the Census Bureau's *America's
+Families and Living Arrangements: 2023* (the shares are rounded, not checked
+line by line):
 
-| Household | Share | Members |
-| --- | --- | --- |
-| single | 18% | one adult |
-| single retiree | 11% | one retiree |
-| couple | 17% | two adults |
-| retired couple | 12% | two retirees |
-| family with one child | 11% | two adults, a child |
-| family with two children | 10% | two adults, two children |
-| family with three children | 6% | two adults, three children |
-| single parent | 8% | an adult, one or two children |
-| sharers | 7% | two or three adults |
+| Household | National share | In a house | In a flat | Members |
+| --- | --- | --- | --- | --- |
+| single | 18% | 8% | 26% | one adult |
+| single retiree | 11% | 6% | 12% | one retiree |
+| couple | 17% | 14% | 22% | two adults |
+| retired couple | 12% | 14% | 9% | two retirees |
+| family with one child | 11% | 14% | 10% | two adults, a child |
+| family with two children | 10% | 16% | 7% | two adults, two children |
+| family with three children | 6% | 10% | 3% | two adults, three children |
+| single parent | 8% | 10% | 7% | an adult, one or two children |
+| sharers | 7% | 8% | 4% | two or three adults |
 
-That's about 2.3 people a household and 29% living alone, near the
-national figures. Every member has a role (adult, retiree, child) and an
-age (20–64, 65–90, 0–17). Filling each building to zoning's figure keeps
-the totals where zoning has them, so no rebalancing (PopulationSim's
-[T29](city-research.md#references)) is needed. `TownLife.households` lists
-them; each person has their `household`, `role` and `age`.
+The national mix is about 2.3 people a household with 29% living alone. A
+house's mix comes to about 2.7 people and a flat's to about 2.0; in the US
+about 2.6 live in a detached house and 1.9 in a flat in a block (ACS table
+B25033, rounded). A town of mostly flats has smaller households and more
+people alone than the national mix, as a real city does; the `population`
+check holds each town to what its own split of houses and flats should give.
+Every member has a role (adult, retiree, child) and an age (20–64, 65–90,
+0–17). A household a home keeps the totals where zoning has them, so no
+rebalancing (PopulationSim's [T29](city-research.md#references)) is needed.
+`TownLife.households` lists them; each person has their `household`, `role`
+and `age`.
 
-- **Workers** are the building's working-age adults, as many as the plan's
-  1.2 a home, picked in a seeded order. The plan's workers and jobs are kept
-  so the rushes are what the roads were laid out for; the extra people's
-  trips (to the shops, school and visiting) come through the day, mostly on
-  foot. Tripling workers and jobs as well was tried: rush hour tripled and
-  Ember Crossing and Porchlight wedged, without the streets looking much
-  busier in between.
+Until [downtowns](downtowns.md) every building held three times zoning's 2.5
+people a home (`CROWD`), so a house held three or four households.
+
+- **Workers** are the building's working-age adults, as many as zoning's
+  `WORKERS_A_HOME` (1.2 ÷ 3.6, about a third of a household's 1.2 workers),
+  picked in a seeded order. That's the rush the roads were laid out for, from
+  when a home held 3.6 households; the others work from home or have no job
+  to go to. The rest of the people make their trips through the day (to the
+  shops, school and visiting), mostly on foot. Tripling workers and jobs was
+  tried: rush hour tripled and Ember Crossing and Porchlight wedged, without
+  the streets looking much busier in between.
 - **Children** of 5 to 17 go to school (`Student`), the nearest school.
 - Everyone else is at home in the day (`AtHome`): younger children,
   retirees, and the working-age adults who aren't the building's workers.
-- A building has at most **2 cars a home** (`CARS_A_HOME`): workers' come
-  first, then adults and retirees at home in the day share what's left.
-  Children don't drive.
+- A building has at most **2 cars a house and 1 a flat** (`CARS_A_HOME`,
+  `CARS_A_FLAT`): workers' come first, then adults and retirees at home in
+  the day share what's left. Children don't drive.
 
-**How many work where.** As before households: people = 1.2 × the larger
+**How many work where.** People = 1.2 × the larger
 of workers and jobs, and the chances of a home in town and a job in town are
 the workers and the jobs over that, clamped to 0.05–0.9. That fixes how many
 residents work in town, how many work out of it, how many commuters come in

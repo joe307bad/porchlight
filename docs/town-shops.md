@@ -72,9 +72,10 @@ about 0.05.
 
 Each neighbourhood already has a park block near its middle (PR #18). Once
 the buildings stand, the buildings stage keeps more blocks green
-(`LandStage.MoreParks`) until the town has **4 acres of park for every 1,000
-residents** (`LandStage.PARK_ACRES`). The residents are counted from the
-buildings as zoning will count them, at 2.5 a household, less those on any
+(`LandStage.MoreParks`) until the town has **2.5 acres of park for every 1,000
+residents** (`LandStage.PARK_ACRES`; 4 before [downtowns](downtowns.md), when
+at 4 the parks took half the houses of a town of flats). The residents are
+counted from the buildings as zoning will count them, at 2.3 a household, less those on any
 block turned to park. The blocks furthest from any park go first. Each must be
 of a park's size, have homes on it, lie outside the centre (T5 and T6) and the
 industrial wedge, and never hold the plaza or the church. Its buildings are

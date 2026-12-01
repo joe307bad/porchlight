@@ -48,10 +48,13 @@ export function parkAt(t: Pick<Town, 'parks'>, x: number, y: number): Park | nul
   return null;
 }
 
-/** A balanced town (Zoning.JOBS_PER_HOME): a job for every working resident, about 1.2 a household. */
-export const JOBS_PER_HOME = 1.2;
-/** The band planners count as balanced, jobs a household (US EPA EnviroAtlas). */
-export const BALANCED = { low: 0.75, high: 1.5 };
+/**
+ * A balanced town (Zoning.JOBS_PER_HOME): a job for every resident who goes out to work at the rush, a
+ * household's 1.2 workers over 3.6 (the rush the roads were laid out for: docs/downtowns.md).
+ */
+export const JOBS_PER_HOME = 1.2 / 3.6;
+/** The band planners count as balanced (US EPA EnviroAtlas, 0.75-1.5 a worker), here jobs a home (Zoning.BALANCED_LOW/HIGH). */
+export const BALANCED = { low: 0.75 * JOBS_PER_HOME, high: 1.5 * JOBS_PER_HOME };
 
 export interface LandUse {
   buildings: number;
@@ -65,6 +68,8 @@ export interface LandUse {
   jobs: number;
   residents: number;
   workers: number;
+  /** One household a home (docs/downtowns.md): about 2.3. */
+  peoplePerHome: number;
   jobsPerHome: number;
   balance: 'balanced' | 'too few jobs' | 'too many jobs';
 }
@@ -88,6 +93,7 @@ export function landUse(t: Pick<Town, 'zoning' | 'buildings'>): LandUse | null {
     jobs,
     residents,
     workers,
+    peoplePerHome: homes ? residents / homes : 0,
     jobsPerHome,
     balance: jobsPerHome < BALANCED.low ? 'too few jobs' : jobsPerHome > BALANCED.high ? 'too many jobs' : 'balanced',
   };

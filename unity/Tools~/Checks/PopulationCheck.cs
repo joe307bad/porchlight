@@ -40,8 +40,15 @@ static class PopulationCheck
             var residents = life.people.Where(p => !p.home.border).ToList();
             Console.WriteLine($"     {name}: {hs.Count} households, {size:0.00} people each; {100 * alone:0}% alone; " +
                 string.Join(", ", byKind.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key} {kv.Value}")));
-            Expect(hs.Count > 0 && Math.Abs(size - 2.3) < 0.25, $"{name}: households average about 2.3 people ({size:0.00})");
-            Expect(Math.Abs(alone - 0.29) < 0.06, $"{name}: about 29% live alone ({100 * alone:0}%)");
+            // What the mixes make of this town's houses and flats (a house's mix, a flat's: Population.cs), near the
+            // national figures (about 2.3 people, 29% alone) in a town of both, smaller and more alone in one of flats.
+            var homesOf = life.zoning.buildings.ToDictionary(b => b.buildingId, b => b.homes);
+            double inFlats = hs.Count == 0 ? 0 : hs.Count(h => homesOf.GetValueOrDefault(life.people[h.members[0]].home.id) > 1) / (double)hs.Count;
+            var (houseSize, houseAlone) = TownLife.MixOf(false);
+            var (flatSize, flatAlone) = TownLife.MixOf(true);
+            double wantSize = inFlats * flatSize + (1 - inFlats) * houseSize, wantAlone = inFlats * flatAlone + (1 - inFlats) * houseAlone;
+            Expect(hs.Count > 0 && Math.Abs(size - wantSize) < 0.25 && size >= 1.9 && size <= 2.8, $"{name}: households average about {wantSize:0.00} people, {100 * inFlats:0}% of them in flats ({size:0.00})");
+            Expect(Math.Abs(alone - wantAlone) < 0.06, $"{name}: about {100 * wantAlone:0}% live alone ({100 * alone:0}%)");
             Expect(once && seen.Count == residents.Count, $"{name}: everyone who lives in town is in one household, once ({seen.Count} of {residents.Count})");
             int kidsAtSchool = residents.Count(p => p.kind == PersonKind.Student);
             bool schoolAge = residents.Where(p => p.kind == PersonKind.Student).All(p => p.role == Role.Child && p.age >= 5);
@@ -75,7 +82,8 @@ static class PopulationCheck
             Expect(inTown.Count == 0 || model <= random * 1.02, $"{name}: the gravity model's commutes are no longer than random ones ({model:0} against {random:0} tiles)");
             // Doubly constrained: those working out of town go out by the gates nearest them, more than by chance.
             var outs = workers.Where(p => !p.home.border && p.work.border).ToList();
-            if (outs.Count > 0 && life.net.borders.Count > 1)
+            // (Only with enough of them to say: a village has a handful working out of town, and three people's gates are chance.)
+            if (outs.Count >= 20 && life.net.borders.Count > 1)
             {
                 double ToGate(Person p, int g) => Geo.Dist(life.Door(p.home), life.net.borders[g].at);
                 double chosen = outs.Average(p => ToGate(p, p.work.id));

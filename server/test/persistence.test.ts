@@ -105,7 +105,7 @@ test('towns: three at most, and houses: one account, two people, free again when
   await p.claimHome(me.id, b.id, 5, 6);
   await p.claimHome(me.id, a.id, 5, 6); // already there
   await assert.rejects(p.claimHome(me.id, c.id, 5, 6), /already has 2/);
-  assert.deepEqual((await p.character(me.id, a.id))?.home?.house, { x: 5, y: 6 });
+  assert.deepEqual((await p.character(me.id, a.id))?.home?.house, { x: 5, y: 6, flat: 0 });
   assert.equal((await p.character(me.id, a.id))?.home?.townName, 'One');
   const homes = await p.listHomes(me.id, made[0].id);
   assert.deepEqual(homes.map((h) => [h.x, h.y, h.mine, h.residents.length]), [[5, 6, true, 2]]);
@@ -175,7 +175,7 @@ test('regenerating a town that comes with the game gives everyone a new house, h
 
   // The same again: nothing moves.
   await p.settleStarterTown(town);
-  assert.deepEqual((await p.character(me.id, a.id))?.home?.house, { x: 1, y: 1 });
+  assert.deepEqual((await p.character(me.id, a.id))?.home?.house, { x: 1, y: 1, flat: 0 });
   assert.equal((await p.loadState(a.id))?.town, town.key);
 
   // Regenerated, under a new key: same town, new houses, and nobody standing anywhere.
@@ -223,7 +223,7 @@ test('the street editor: drafts, a commit (revision, key, households rehoused, n
   const done = await p.commit({ townId: row.id, key: town.key, skeleton, houses: [[2, 2], [5, 5]], message: 'East', by: editor.id });
   const key = withRev(town.key, 1);
   assert.deepEqual(done, { key, rev: 1, rehoused: 1, moved: [c.id] });
-  assert.deepEqual((await p.character(me.id, c.id))?.home?.house, { x: 2, y: 2 });
+  assert.deepEqual((await p.character(me.id, c.id))?.home?.house, { x: 2, y: 2, flat: 0 });
   assert.equal((await p.townOf(town.key))?.key, key);
   assert.deepEqual(await p.skeletonOf(key), { rev: 1, skeleton, createdBy: null });
   assert.equal(await p.skeletonOf(town.key), null);
@@ -243,7 +243,7 @@ test('the street editor: drafts, a commit (revision, key, households rehoused, n
   // On starting again with the same file, the edit stays.
   await p.settleStarterTown(town);
   assert.equal((await p.townOf(town.key))?.key, key);
-  assert.deepEqual((await p.character(me.id, c.id))?.home?.house, { x: 5, y: 5 });
+  assert.deepEqual((await p.character(me.id, c.id))?.home?.house, { x: 5, y: 5, flat: 0 });
   // The file's key changed: the edit carries over to it, skeleton and all.
   const moved = { ...town, key: `${town.key}&width=128` };
   await p.settleStarterTown(moved);

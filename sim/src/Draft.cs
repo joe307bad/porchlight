@@ -412,12 +412,8 @@ namespace Porchlight.Sim
             return false;
         }
 
-        /// <summary>The houses people can live in (Homes.All, with this layout) by the tile each goes by.</summary>
-        static List<Building> HousesOf(TownModel model, IsoLayout layout)
-        {
-            var built = new HashSet<int>(layout.houses.Select(h => h.buildingId));
-            return model.buildings.Where(b => b.kind == BuildingKind.House && b.tiles.Count > 0 && built.Contains(b.id)).ToList();
-        }
+        /// <summary>The buildings people can live in (Homes.Listed, with this layout), houses and blocks of flats.</summary>
+        static List<Building> HousesOf(TownModel model, IsoLayout layout) => Homes.Listed(model, layout).Select(h => h.building).ToList();
 
         static Summary Summarise(TownModel model, IsoLayout layout)
         {
@@ -689,7 +685,8 @@ namespace Porchlight.Sim
             var sw = Stopwatch.StartNew();
             string key = KeyOf(req);
             var model = Grow(key, SkeletonOf(req), false, out _, out _);
-            var houses = HousesOf(model, Layout.Build(model)).Select(b => { var a = Homes.Anchor(b); return new[] { a.x, a.y }; }).ToList();
+            // A house as [x, y]; a block of flats as [x, y, flats].
+            var houses = Homes.Listed(model, Layout.Build(model)).Select(h => { var a = Homes.Anchor(h.building); return h.flats > 1 ? new[] { a.x, a.y, h.flats } : new[] { a.x, a.y }; }).ToList();
             Log($"houses {key}: {houses.Count} in {sw.ElapsedMilliseconds} ms");
             return new Dictionary<string, object> { ["id"] = IdOf(id), ["ok"] = true, ["houses"] = houses };
         }

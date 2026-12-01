@@ -298,12 +298,12 @@ test('towns: three each and delete one to make another, and houses for two', asy
   await assert.rejects(client('neighbour').joinOrCreate('city', { town: made[0].key, width: 128, height: 128, character: other.id }), /someone else/);
 
   const moved = await home('mayor', a.id, 5, 6);
-  assert.deepEqual(moved.json.home, { townId: made[0].id, townName: 'One', townKey: made[0].key, house: { x: 5, y: 6 } });
+  assert.deepEqual(moved.json.home, { townId: made[0].id, townName: 'One', townKey: made[0].key, house: { x: 5, y: 6, flat: 0 } });
   assert.equal((await home('mayor', b.id, 5, 6)).status, 200); // two to a house
   assert.equal((await home('mayor', c.id, 5, 6)).status, 409); // not three
   assert.equal((await home('neighbour', other.id, 5, 6)).status, 409); // not in that town
   assert.equal((await home('mayor', a.id, -1, 6)).status, 400);
-  assert.deepEqual((await api('mayor', 'GET', `/mp/towns/${made[0].id}/homes`)).json.homes, [{ x: 5, y: 6, mine: true, residents: ['A', 'B'] }]);
+  assert.deepEqual((await api('mayor', 'GET', `/mp/towns/${made[0].id}/homes`)).json.homes, [{ x: 5, y: 6, flat: 0, mine: true, residents: ['A', 'B'] }]);
   assert.equal((await api('mayor', 'GET', '/mp/towns')).json.towns.find((t: { id: string }) => t.id === made[0].id).residents, 3);
   // The character's list says where they live.
   const mine = (await api('mayor', 'GET', '/mp/characters')).json.characters;
@@ -734,7 +734,7 @@ test('a house in a town that comes with the game is claimed by the one tile it g
   const id = (await api('settler', 'GET', '/mp/towns')).json.towns.find((t: { key: string }) => t.key === start.key).id;
   const me = (await api('settler', 'POST', '/mp/characters', { name: 'Settler' })).json;
   await api('settler', 'PUT', `/mp/characters/${me.id}/town`, { town: id });
-  const [x, y] = start.houses[0];
+  const [x, y] = start.houses.find((h) => h.length === 2)!;
   const taken = new Set(start.houses.map((h) => h.join()));
   const beside = [[x + 1, y], [x, y + 1], [x + 1, y + 1], [x - 1, y]].find((t) => t[0] >= 0 && !taken.has(t.join()))!;
   assert.equal((await api('settler', 'PUT', `/mp/characters/${me.id}/home`, { x: beside[0], y: beside[1] })).status, 404);

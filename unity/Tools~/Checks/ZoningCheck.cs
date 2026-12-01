@@ -27,7 +27,9 @@ static class ZoningCheck
             var layout = Layout.Build(model);
             var z = Zoning.Plan(model, layout);
             Report(name, z);
-            fails.AddRange(Check(name, model, layout, z, balanced: true));
+            // A big town balances by turning towers to flats; a village of houses has no towers to turn, and its
+            // school and shops take more workers than go out to work from its houses (docs/downtowns.md).
+            fails.AddRange(Check(name, model, layout, z, balanced: TownPlan.IsBig(model)));
             fails.AddRange(ShopsCheck.Check(name, model, layout, z, strict: true));
         }
         if (keys.Length == 0)
@@ -61,8 +63,15 @@ static class ZoningCheck
         if (z.buildings.Count != layout.houses.Count(h => h.tiles != null && h.tiles.Count > 0))
             yield return $"{name}: {z.buildings.Count} buildings zoned of {layout.houses.Count}";
         var byId = z.buildings.ToDictionary(b => b.buildingId);
-        foreach (var house in Homes.All(model))
+        foreach (var (house, flats) in Homes.Listed(model, layout))
+        {
             if (byId.TryGetValue(house.id, out var b) && b.homes < 1) yield return $"{name}: house {house.id} ({b.zone}) has no home in it";
+            // A block of flats has a home for each of zoning's (docs/downtowns.md): the flats people can move into are the flats there are.
+            else if (b != null && flats > 1 && flats != b.homes) yield return $"{name}: building {house.id} has {flats} flats to live in, but zoning gives it {b.homes} homes";
+        }
+        foreach (var h in layout.houses)
+            if (h.style == HouseStyle.Apartment && byId.TryGetValue(h.buildingId, out var zb) && zb.zone != Zone.Residential)
+                yield return $"{name}: building {h.buildingId} is drawn as flats but zoned {zb.zone}";
         foreach (var b in z.buildings)
         {
             if (b.homes < 0 || b.jobs < 0) yield return $"{name}: building {b.buildingId} has {b.homes} homes, {b.jobs} jobs";

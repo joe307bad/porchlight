@@ -97,6 +97,7 @@ namespace Porchlight.Rendering
         IEnumerable<int> AddSkyline(Rng rng)
         {
             var glow = new MeshBuilder(palette);
+            var balconies = new MeshBuilder(palette);
             double windHeading = rng.Range(0, Math.PI * 2);
             int n = 0;
             foreach (var p in placedPieces)
@@ -114,12 +115,50 @@ namespace Porchlight.Rendering
                     case HouseStyle.Hall:
                         if (p.k == p.split / 2) AddCupola(p);
                         break;
+                    case HouseStyle.Apartment:
+                        AddBalconies(p, balconies);
+                        break;
                 }
                 AddRoofKit(p, glow, rng, id);
                 AddShopSign(p, glow, id);
                 if (p.k == 0) AddFlag(p, windHeading, rng);
             }
             if (!glow.Empty) glow.Build("lit signs", still, false);
+            if (!balconies.Empty) balconies.Build("balconies", still);
+        }
+
+        /// <summary>A balcony's width along a front, how far it stands out, its slab and rail's height (tiles), and the bays a front's cut into.</summary>
+        const double BALCONY_WIDE = 0.34, BALCONY_DEEP = 0.13, BALCONY_HIGH = 0.09, BALCONY_BAY = 0.8;
+        /// <summary>What a block's balconies are painted: concrete, white, a dark rail.</summary>
+        static readonly int[] BALCONY_COLOURS = { 0xd8d4cc, 0xf1efe9, 0x5a6168, 0xb9b2a6 };
+
+        /// <summary>
+        /// A block of flats' balconies, so it reads as homes and not offices: one to each bay of its front on every
+        /// floor above the ground, a slab and its rail in one, out over the street.
+        /// </summary>
+        void AddBalconies(Placed p, MeshBuilder mb)
+        {
+            int floors = p.house.floors;
+            if (floors < 3 || p.len < BALCONY_BAY) return;
+            double bottom = HeightOf(p.shell.transform, 0f), top = HeightOf(p.shell.transform, (float)p.model.size.y);
+            double storey = (top - bottom) / (floors + 0.4);
+            double front = p.depth / 2 - Porchlight.Gen.BuildingsStage.DRAWN_INSET;
+            double span = p.len - 0.3;
+            int bays = Math.Max(1, (int)Math.Floor(span / BALCONY_BAY));
+            double step = span / bays;
+            int colour = BALCONY_COLOURS[(int)(Layout.Hash(p.house.buildingId, 91) * BALCONY_COLOURS.Length)];
+            for (int f = 1; f < floors; f++)
+            {
+                double h = bottom + f * storey;
+                if (h + BALCONY_HIGH > top - 0.2) break;
+                for (int b = 0; b < bays; b++)
+                {
+                    double lat = -span / 2 + (b + 0.5) * step;
+                    var a = p.Point(lat - BALCONY_WIDE / 2, front);
+                    var c = p.Point(lat + BALCONY_WIDE / 2, front + BALCONY_DEEP);
+                    mb.Box(Math.Min(a.x, c.x), Math.Min(a.y, c.y), Math.Max(a.x, c.x), Math.Max(a.y, c.y), h, h + BALCONY_HIGH, colour);
+                }
+            }
         }
 
         /// <summary>A church's steeple, at its front left corner: a square tower to over its roof, then the belfry and spire.</summary>
@@ -270,7 +309,7 @@ namespace Porchlight.Rendering
         /// </summary>
         void AddShopSign(Placed p, MeshBuilder glow, int id)
         {
-            if (p.house.style == HouseStyle.House || p.house.style == HouseStyle.Church) return;
+            if (p.house.style == HouseStyle.House || p.house.style == HouseStyle.Church || p.house.style == HouseStyle.Apartment) return;
             var f = ShopAt(p);
             if (f == null || Layout.Hash(id, 82) >= (p.house.kind == BuildingKind.Shop ? 0.9 : 0.7)) return;
             if (p.house.kind != BuildingKind.Shop && p.k != 0) return;

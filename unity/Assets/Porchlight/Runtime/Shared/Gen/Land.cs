@@ -36,10 +36,14 @@ namespace Porchlight.Gen
         public const double WEDGE_TOWN = TownPlan.BIG_TOWN;
         /// <summary>The wedge's half angle (radians: 25°) and where it starts (a share of the radius).</summary>
         public const double WEDGE_HALF = 25 * Math.PI / 180, WEDGE_FROM = 0.55;
-        /// <summary>Park land kept in town: acres a thousand residents (an acre is about 253 tiles of 4 m).</summary>
-        public const double PARK_ACRES = 4, ACRE_TILES = 4046.86 / 16;
-        /// <summary>People a household, as zoning counts them.</summary>
-        public const double PEOPLE_A_HOME = 2.5;
+        /// <summary>
+        /// Park land kept in town: acres a thousand residents (an acre is about 253 tiles of 4 m). 2.5, not the 4 it
+        /// was when a home held three households: the parks come out of the suburbs' blocks (never the centre's), and
+        /// at 4 they took half the houses of a town whose people mostly live in flats (docs/downtowns.md).
+        /// </summary>
+        public const double PARK_ACRES = 2.5, ACRE_TILES = 4046.86 / 16;
+        /// <summary>People a household, as zoning counts them (Zoning.PEOPLE_A_HOME).</summary>
+        public const double PEOPLE_A_HOME = 2.3;
         /// <summary>A car park has at least this many tiles (a dozen bays), and at most this many.</summary>
         public const int CAR_PARK_MIN = 12, CAR_PARK_MAX = 60;
         /// <summary>The fewest bays a car park has, in a town of small lots.</summary>

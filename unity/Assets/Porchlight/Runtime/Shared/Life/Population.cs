@@ -1,15 +1,17 @@
 // Who lives here, household by household, and where they work (docs/town-life.md §6).
 //
-// Households. Every home zoning makes is filled with households drawn from a fixed
-// mix of the kinds American households come in (single, couple, families with one
-// to three children, a single parent, sharers, retirees alone or as a couple),
-// seeded by the town and the building, until the building has its people (zoning's
-// 2.5 a home, times CROWD). Each member has a role and an age: a child of 5-17 goes
-// to school, a younger one and a retiree are at home in the day, and the building's
-// workers (zoning's 1.2 a home, which the roads were laid out for) are its
+// Households. Every home zoning makes holds one household (docs/downtowns.md): a
+// house's drawn from a mix of the kinds American households in houses come in, a
+// flat's from the mix in flats (more living alone, fewer families), the two coming
+// to about the national mix (single, couple, families with one to three children, a
+// single parent, sharers, retirees alone or as a couple) in a town about two thirds
+// flats. Seeded by the town and the building. Each member has a role and an age: a
+// child of 5-17 goes to school, a younger one and a retiree are at home in the day,
+// and the building's
+// workers (zoning's WORKERS_A_HOME: those who go out to work at the rush) are its
 // households' working-age adults; the other adults are at home in the day too.
-// Filling each building to zoning's figure keeps the totals where zoning has them,
-// so no rebalancing (PopulationSim's) is needed.
+// A household a home keeps the totals where zoning has them, so no rebalancing
+// (PopulationSim's) is needed.
 //
 // Jobs, by a doubly-constrained gravity model (NCHRP Report 716 §4.5): the town in
 // zones of ZONE tiles a side, and its gates as zones for the towns beyond. A worker
@@ -36,6 +38,7 @@ namespace Porchlight.Life
         /// America's Families and Living Arrangements: 2023 (CPS): about 29% live alone (a third of them 65 or
         /// over), about a quarter are couples on their own, about a quarter couples with children under 18, and
         /// a twelfth single parents. The shares are rounded, not checked line by line. About 2.3 people a household.
+        /// What a house and a flat are drawn from (HOUSE_MIX, FLAT_MIX) come to about this in a town of houses and flats.
         /// </summary>
         static readonly (string name, int percent, int adults, int retirees, int childrenMin, int childrenMax)[] HOUSEHOLDS =
         {
@@ -49,6 +52,29 @@ namespace Porchlight.Life
             ("single parent", 8, 1, 0, 1, 2),
             ("sharers", 7, 2, 0, 0, 0),
         };
+        /// <summary>
+        /// HOUSEHOLDS' kinds, percent, in a house and in a flat. Flats hold more people alone and fewer families (in
+        /// the US about 1.9 people live in a flat in a block, 2.6 or so in a detached house: ACS table B25033, rounded,
+        /// not checked line by line); here a house comes to about 2.7 and a flat 2.0.
+        /// </summary>
+        static readonly int[] HOUSE_MIX = { 8, 6, 14, 14, 14, 16, 10, 10, 8 };
+        static readonly int[] FLAT_MIX = { 26, 12, 22, 9, 10, 7, 3, 7, 4 };
+
+        /// <summary>The people a household drawn for a house (or a flat) has on average, and the share of them living alone.</summary>
+        public static (double size, double alone) MixOf(bool flat)
+        {
+            var mix = flat ? FLAT_MIX : HOUSE_MIX;
+            double size = 0, alone = 0;
+            for (int k = 0; k < HOUSEHOLDS.Length; k++)
+            {
+                var h = HOUSEHOLDS[k];
+                double adults = h.name == "sharers" ? 2.5 : h.adults;
+                size += mix[k] / 100.0 * (adults + h.retirees + (h.childrenMin + h.childrenMax) / 2.0);
+                if (adults + h.retirees == 1 && h.childrenMax == 0) alone += mix[k] / 100.0;
+            }
+            return (size, alone);
+        }
+
         /// <summary>School age: children this old go to school.</summary>
         const int SCHOOL_FROM = 5;
         /// <summary>The gravity model's zones (tiles a side).</summary>
@@ -80,20 +106,20 @@ namespace Porchlight.Life
         }
 
         /// <summary>
-        /// Building `b`'s households: drawn from the mix until there are `residents` people, each with roles and
-        /// ages; its first `workers` working-age adults (in a seeded order) are its workers.
+        /// Building `b`'s households: one for each of its `homes` (a house's mix for a house, a flat's for each flat),
+        /// each with roles and ages; its first `workers` working-age adults (in a seeded order) are its workers.
         /// </summary>
-        List<(string kind, List<Member> members)> Households(int b, int residents, int workers)
+        List<(string kind, List<Member> members)> Households(int b, int homes, int workers)
         {
             var rng = new Rng($"{seed}::households::{b}");
             var o = new List<(string, List<Member>)>();
-            int people = 0;
-            while (people < residents)
+            var mix = homes > 1 ? FLAT_MIX : HOUSE_MIX;
+            for (int home = 0; home < homes; home++)
             {
                 int roll = rng.Int(0, 99), k = 0;
-                while (k < HOUSEHOLDS.Length - 1 && roll >= HOUSEHOLDS[k].percent)
+                while (k < HOUSEHOLDS.Length - 1 && roll >= mix[k])
                 {
-                    roll -= HOUSEHOLDS[k].percent;
+                    roll -= mix[k];
                     k++;
                 }
                 var h = HOUSEHOLDS[k];
@@ -104,7 +130,6 @@ namespace Porchlight.Life
                 int children = rng.Int(h.childrenMin, h.childrenMax);
                 for (int i = 0; i < children; i++) members.Add(new Member { role = Role.Child, age = rng.Int(0, 17) });
                 o.Add((h.name, members));
-                people += members.Count;
             }
             // The workers: working-age adults, in a seeded order.
             var adultsAt = new List<(int h, int m)>();

@@ -220,7 +220,12 @@ static class TownPlanCheck
             {
                 if (zoneCount[z] < 3 || zoneCount[y] < 3) continue;
                 if (zoneDist[y] / zoneCount[y] >= zoneDist[z] / zoneCount[z]) yield return $"{name}: T{y} blocks are no nearer a centre than T{z} ones";
-                if (zoneLots[z] >= 10 && zoneLots[y] >= 10 && zoneLot[y] / zoneLots[y] >= zoneLot[z] / zoneLots[z]) yield return $"{name}: T{y}'s lots ({zoneLot[y] / zoneLots[y]:0.0} tiles) are no smaller than T{z}'s ({zoneLot[z] / zoneLots[z]:0.0})";
+                // Narrower lots nearer the middle, out to the centre; in the centre (T5, T6), lots big enough for a block
+                // of flats or a tower, bigger again in the core (TransectRule.lotLeast; docs/downtowns.md).
+                if (zoneLots[z] < 10 || zoneLots[y] < 10) continue;
+                double inner = zoneLot[y] / zoneLots[y], outer = zoneLot[z] / zoneLots[z];
+                if (y <= 4 && inner >= outer) yield return $"{name}: T{y}'s lots ({inner:0.0} tiles) are no smaller than T{z}'s ({outer:0.0})";
+                if (y >= 5 && inner <= outer) yield return $"{name}: T{y}'s lots ({inner:0.0} tiles) are no bigger than T{z}'s ({outer:0.0})";
             }
         var corner = new HashSet<int>(m.neighbourhoods.SelectMany(n => n.cornerShopIds).Concat(m.services.highStreet).Concat(m.services.cornerStores));
         var front = Parcels.Ground(m);
@@ -308,10 +313,11 @@ static class TownPlanCheck
             for (int k = 0; k < m.blocks.Count; k++)
                 if (Geo.Dist(mids[k], S) < R * TownPlan.SECOND_REACH * m.@params.downtown && m.blocks[k].transect == Transect.T5 && TownPlan.TransectAt(alone, mids[k]) < Transect.T5) lifted++;
             foreach (var house in layout.houses)
-                if (house.style == HouseStyle.Office && Geo.Dist(new Vec2(house.x + 0.5, house.y + 0.5), S) < R * TownPlan.SECOND_REACH * m.@params.downtown && TownPlan.TransectAt(alone, new Vec2(house.x + 0.5, house.y + 0.5)) < Transect.T5) offices++;
-            second += $" ({lifted} T5 blocks, {offices} offices)";
+                if ((house.style == HouseStyle.Office || house.style == HouseStyle.Apartment) && Geo.Dist(new Vec2(house.x + 0.5, house.y + 0.5), S) < R * TownPlan.SECOND_REACH * m.@params.downtown && TownPlan.TransectAt(alone, new Vec2(house.x + 0.5, house.y + 0.5)) < Transect.T5) offices++;
+            second += $" ({lifted} T5 blocks, {offices} towers)";
             if (lifted == 0) yield return $"{name}: the second centre makes no block round it T5";
-            if (m.@params.towerShare > 0 && offices == 0) yield return $"{name}: no offices round the second centre";
+            // Towers: offices, or (zoning's balance turning the outer ones to homes) blocks of flats.
+            if (m.@params.towerShare > 0 && offices == 0) yield return $"{name}: no towers round the second centre";
         }
 
         Console.WriteLine($"{name,-15} {(ring > 0 ? $"{ring * 4:0}m" : "-"),5} {second,-24} {shares.arterial,4:P0} {shares.collector,4:P0} {shares.local,5:P0}  {m.neighbourhoods.Count} ({parks}, {schools}, {withCorners}; {bounded} bounded)  {eraCount[0]}/{eraCount[1]}/{eraCount[2]}  {zoneCount[3]}/{zoneCount[4]}/{zoneCount[5]}/{zoneCount[6]}  {coreSize}  {CulsPer(0):0.00}, {CulsPer(2):0.00}");

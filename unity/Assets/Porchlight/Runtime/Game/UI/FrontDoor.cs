@@ -304,7 +304,7 @@ namespace Porchlight.App
             }
             var button = forMenu.AddRow(El.Btn(c.name, null, Play, "picker-play", "semibold", "press"), Play);
             middle.Add(button);
-            string where = c.home == null ? "Hasn’t chosen a town yet" : c.home.hasHouse ? $"Lives in {c.home.townName}" : $"In {c.home.townName}, choosing a house";
+            string where = c.home == null ? "Hasn’t chosen a town yet" : c.home.hasHouse ? (c.home.flat > 0 ? $"Lives in flat {c.home.flat}, {c.home.townName}" : $"Lives in {c.home.townName}") : $"In {c.home.townName}, choosing a home";
             middle.Add(El.Text(where, "picker-detail"));
             row.Add(middle);
             void Move() => move(c);
@@ -351,7 +351,7 @@ namespace Porchlight.App
                 row.Add(middle);
                 list.Add(row);
             }
-            string alone = c.home == null ? "Choose a town" : c.home.hasHouse ? $"Go home to {c.home.townName}" : $"Choose a house in {c.home.townName}";
+            string alone = c.home == null ? "Choose a town" : c.home.hasHouse ? $"Go home to {c.home.townName}" : $"Choose a home in {c.home.townName}";
             card.Add(thisMenu.Add(El.Btn(alone, null, goOn, "picker-editor", "semibold", "press"), goOn));
             var leave = El.Link("Back", back);
             leave.style.marginTop = 10;
@@ -497,19 +497,24 @@ namespace Porchlight.App
     }
 
     /// <summary>
-    /// Choosing a house on the town's own map: free ones in green (and your own
-    /// with a room spare), taken ones in red. Click one, or with the controller, LB
-    /// and RB step through the free ones and A moves in.
+    /// Choosing a home on the town's own map: free houses in green (and your own
+    /// with a room spare), blocks of flats with a flat free in blue, taken ones in
+    /// red. Click one, or with the controller, LB and RB step through the free ones
+    /// and A moves in. A block's flat is the lowest free one, or your own with room
+    /// (docs/downtowns.md).
     /// </summary>
     public sealed class HousePicker
     {
         static readonly Color FREE = new Color(0.27f, 0.72f, 0.36f, 0.75f);
+        static readonly Color FLATS = new Color(0.25f, 0.55f, 0.85f, 0.75f);
         static readonly Color TAKEN = new Color(0.78f, 0.25f, 0.2f, 0.75f);
         static readonly Color CHOSEN = new Color(1f, 0.8f, 0.15f, 0.95f);
 
         readonly BlueprintView map;
-        readonly List<Building> houses;
-        readonly Dictionary<int, HomeRow> lived = new Dictionary<int, HomeRow>();
+        readonly List<Building> houses = new List<Building>();
+        /// <summary>Each building's flats (0: a house), and who lives in it, by flat.</summary>
+        readonly Dictionary<int, int> flats = new Dictionary<int, int>();
+        readonly Dictionary<int, Dictionary<int, HomeRow>> lived = new Dictionary<int, Dictionary<int, HomeRow>>();
         readonly List<Building> free = new List<Building>();
         readonly VisualElement panel;
         readonly Label status, error;
@@ -517,29 +522,38 @@ namespace Porchlight.App
         readonly PadMenu menu = new PadMenu();
         readonly Func<double> random;
         Building chosen;
+        int chosenFlat;
 
-        public HousePicker(VisualElement root, BlueprintView map, TownModel model, string who, string townName, List<HomeRow> homes, string note, Func<double> random, Action<int, int> move, Action back)
+        public HousePicker(VisualElement root, BlueprintView map, TownModel model, string who, string townName, List<HomeRow> homes, string note, Func<double> random, Action<int, int, int> move, Action back)
         {
             this.map = map;
             this.random = random;
-            houses = Homes.All(model);
+            foreach (var (b, n) in Homes.Listed(model, Layout.Build(model)))
+            {
+                houses.Add(b);
+                flats[b.id] = n;
+            }
             foreach (var home in homes)
-                if (Homes.At(houses, home.x, home.y) is Building b) lived[b.id] = home;
+                if (Homes.At(houses, home.x, home.y) is Building b)
+                {
+                    if (!lived.TryGetValue(b.id, out var byFlat)) lived[b.id] = byFlat = new Dictionary<int, HomeRow>();
+                    byFlat[home.flat] = home;
+                }
             foreach (var b in houses)
-                if (Choosable(b)) free.Add(b);
+                if (FlatFor(b) >= 0) free.Add(b);
 
             panel = El.Box("card", "house-panel");
-            panel.Add(El.Text($"Choose {who}’s house in {townName}", "picker-title", "bold"));
+            panel.Add(El.Text($"Choose {who}’s home in {townName}", "picker-title", "bold"));
             if (note != null)
             {
                 var n = El.Text(note, "picker-error");
                 n.style.whiteSpace = WhiteSpace.Normal;
                 panel.Add(n);
             }
-            var hint = El.Text("Click a green house. Drag to move the map, scroll to zoom.", "picker-hint");
+            var hint = El.Text("Click a green house or a blue block of flats. Drag to move the map, scroll to zoom.", "picker-hint");
             hint.style.whiteSpace = WhiteSpace.Normal;
             panel.Add(hint);
-            status = El.Text($"{free.Count} free", "house-status");
+            status = El.Text(FreeText(), "house-status");
             status.style.whiteSpace = WhiteSpace.Normal;
             panel.Add(status);
             void MoveIn()
@@ -547,7 +561,7 @@ namespace Porchlight.App
                 if (chosen == null) return;
                 var at = Homes.Anchor(chosen);
                 moveIn.SetEnabled(false);
-                move(at.x, at.y);
+                move(at.x, at.y, chosenFlat);
             }
             void Surprise()
             {
@@ -572,15 +586,48 @@ namespace Porchlight.App
             Paint();
         }
 
-        bool Choosable(Building b) => !lived.TryGetValue(b.id, out var home) || (home.mine && home.residents.Count < Homes.MAX_RESIDENTS);
+        string FreeText()
+        {
+            int blocks = 0;
+            foreach (var b in free) if (flats[b.id] > 1) blocks++;
+            return blocks == 0 ? $"{free.Count} free" : $"{free.Count - blocks} houses and {blocks} blocks of flats free";
+        }
+
+        HomeRow Row(Building b, int flat) => lived.TryGetValue(b.id, out var byFlat) && byFlat.TryGetValue(flat, out var row) ? row : null;
+
+        static bool Room(HomeRow row) => row == null || (row.mine && row.residents.Count < Homes.MAX_RESIDENTS);
+
+        /// <summary>The flat to move into here: a house's 0, a block's flat of your own with room or its lowest free one; −1 if none.</summary>
+        int FlatFor(Building b)
+        {
+            int n = flats[b.id];
+            if (n <= 1) return Room(Row(b, 0)) ? 0 : -1;
+            if (lived.TryGetValue(b.id, out var byFlat))
+                foreach (var kv in byFlat)
+                    if (kv.Value.mine && Room(kv.Value)) return kv.Key;
+            for (int f = 1; f <= n; f++)
+                if (Row(b, f) == null) return f;
+            return -1;
+        }
 
         string Describe(Building b)
         {
-            if (!lived.TryGetValue(b.id, out var home)) return "Free";
+            int n = flats[b.id];
+            if (n > 1)
+            {
+                int taken = lived.TryGetValue(b.id, out var byFlat) ? byFlat.Count : 0;
+                string block = $"A block of {n} flats, {n - taken} free";
+                int flat = FlatFor(b);
+                var mine = flat >= 0 ? Row(b, flat) : null;
+                if (mine != null) return $"{block}: {string.Join(" and ", mine.residents)} {(mine.residents.Count == 1 ? "lives" : "live")} in flat {flat}, with room for one more";
+                return flat >= 0 ? $"{block}: flat {flat} is yours to move into" : $"{block}: they’re all taken";
+            }
+            var home = Row(b, 0);
+            if (home == null) return "Free";
             string names = string.Join(" and ", home.residents);
             string they = home.residents.Count == 1 ? "lives" : "live";
             if (!home.mine) return $"{names} {they} here";
-            return Choosable(b) ? $"{names} {they} here, with room for one more" : $"{names} {they} here, and it’s full";
+            return Room(home) ? $"{names} {they} here, with room for one more" : $"{names} {they} here, and it’s full";
         }
 
         void Paint()
@@ -588,14 +635,15 @@ namespace Porchlight.App
             map.highlights.Clear();
             foreach (var b in houses)
             {
-                map.highlights.Add((b.footprint, b == chosen ? CHOSEN : Choosable(b) ? FREE : TAKEN));
+                map.highlights.Add((b.footprint, b == chosen ? CHOSEN : FlatFor(b) < 0 ? TAKEN : flats[b.id] > 1 ? FLATS : FREE));
             }
             map.Redraw();
         }
 
         void Choose(Building b)
         {
-            chosen = Choosable(b) ? b : null;
+            chosenFlat = FlatFor(b);
+            chosen = chosenFlat >= 0 ? b : null;
             status.text = Describe(b);
             moveIn.SetEnabled(chosen != null);
             error.AddToClassList("hidden");
@@ -617,11 +665,11 @@ namespace Porchlight.App
             if (chosen != null) return;
             if (world == null)
             {
-                status.text = $"{free.Count} free";
+                status.text = FreeText();
                 return;
             }
             var (x, y) = Tile(world.Value);
-            status.text = Homes.At(houses, x, y) is Building b ? Describe(b) : $"{free.Count} free";
+            status.text = Homes.At(houses, x, y) is Building b ? Describe(b) : FreeText();
         }
 
         public void Update(PadState pad, bool connected)

@@ -173,7 +173,8 @@ namespace Porchlight.Gen
                     tiles.Add(t);
                 }
                 var pieces = new List<List<int>>();
-                double maxSize = Math.Max(1.5 * p.lotMinSize, p.lotMaxSize * TownPlan.Rules(block.transect).lotScale);
+                var lotRule = TownPlan.Rules(block.transect);
+                double maxSize = Math.Max(lotRule.lotLeast, Math.Max(1.5 * p.lotMinSize, p.lotMaxSize * lotRule.lotScale));
                 var blockRng = Rng.Local(model.seed, Regions.Stream(model, "lots", Geo.PolygonCentroid(block.polygon)), Signature.OfPolygon(block.polygon));
                 foreach (var comp in Parcels.Components(tiles, w)) Split(comp, w, maxSize, blockRng, pieces);
                 // Where a building may stand: clear of the sidewalks by the least yard its zone allows.
