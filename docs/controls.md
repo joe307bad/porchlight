@@ -15,12 +15,17 @@ How the keys and the controller turn into movement, on foot and at the wheel. Th
 | Hug (someone in reach, or yes to their ask) | H | X |
 | High five (likewise) | 5 | Y |
 | Picnic: lay one and sit, sit at one, get up | P (G gets up too) | B, with no car in reach |
+| On / off your skateboard or bike | R | Hold the right stick in |
+| Push harder, pedal harder (riding) | Shift | RT |
+| Kickflip (board), hop (bike) | Space | A |
 
 **On foot, push where you want to go as the screen shows it, in either camera.** Overhead, the camera's heading is held from the moment you start moving, so a camera turn mid-walk doesn't turn you. In the close camera the frame is the camera's own. **Running** (2 tiles/s or more, which the arrows always are), the camera keeps behind you whichever way you go (`Orbit.FootFollow`, `RUN_FOLLOW`), so holding ← or → turns you round, about 145° a second, with no Q / E. Only running straight back at it (more than 120° round) leaves it put, so ↓ still runs at the camera. **Walking** (a light push of the stick), it comes round only as you walk away from it (`FOOT_FOLLOW`, scaled by how directly away you're walking), so a slow sideways push strafes. While auto-walking it follows wherever the walk goes. The right stick and Q / E turn it.
 
-**Tab (or a click of the right stick) swings the camera round behind you**, on foot, at the wheel or aboard a train (`ExploreView.CameraBehind`). Overhead it eases round to straight behind the way you face, not to the nearest of the twelve stops (F still turns it to the stop looking down the street); in the close camera it's the same swing behind you, or straight behind the car. While the big map is open, Tab is the map's: the town or the county.
+**Tab (or a click of the right stick) swings the camera round behind you** (held in a moment, the stick gets you on or off your ride instead), on foot, at the wheel or aboard a train (`ExploreView.CameraBehind`). Overhead it eases round to straight behind the way you face, not to the nearest of the twelve stops (F still turns it to the stop looking down the street); in the close camera it's the same swing behind you, or straight behind the car. While the big map is open, Tab is the map's: the town or the county.
 
-**At the wheel, steering is car-relative in both cameras**: left turns the car left.
+**At the wheel, steering is car-relative in both cameras**: left turns the car left. A car's top speed is 11 tiles/s, and boost takes it to 17.7.
+
+**Riding a skateboard or a bike** (once `wheels` is unlocked: `docs/skateboards-and-bikes.md`), push where you want to go as on foot. The ride turns toward that direction as fast as its speed allows, and pushing back against it brakes. A board cruises at 7 tiles/s and a bike at 8; Shift (or RT) pushes or pedals harder, to 9.4 and 10.5. Let go and you coast to a stop.
 
 **Hugs, high fives and picnics** borrow the pad's X (centre the camera), Y (night) and B (car) only while there's one to be had: someone in reach to hug, an ask to answer, a picnic seat beside you or room to lay one, and no car in reach for B. Otherwise those buttons do what they always did. [interactions.md](interactions.md) has the rest.
 

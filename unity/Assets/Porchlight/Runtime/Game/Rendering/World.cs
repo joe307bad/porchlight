@@ -8,7 +8,7 @@
 // street fronts split into rows), their doors opening onto furnished rooms
 // behind see-through windows, fenced yards with sheds and vegetable beds, trees,
 // street lamps, street name signs, parked cars and the plaza fountain, and
-// (WorldPorts) the airport and the docks, and (WorldZoo) the zoo.
+// (WorldPorts) the airport and the docks, (WorldZoo) the zoo, and (WorldSkatePark) the skate park.
 // One-of-a-kind geometry is combined by static batching; the many copies of
 // the same models are drawn with GPU instancing. The
 // map's (x, y) is Coords.Map's (x, -z).
@@ -191,7 +191,8 @@ namespace Porchlight.Rendering
             names = prepared?.names ?? StreetNaming.Name(model, layout.roads);
             plannedSigns = prepared?.signs;
             parkKit = prepared?.parks ?? Parks.Plan(model, layout);
-            parkClear = Parks.KeptClear(model, parkKit);
+            skatePark = SkatePark.Find(model);
+            parkClear = Parks.KeptClear(model, parkKit, skatePark);
             root = new GameObject("town");
             standing[root.transform] = this;
             still = new GameObject("still").transform;
@@ -323,6 +324,8 @@ namespace Porchlight.Rendering
             yield return "airport";
             AddZoo();
             yield return "zoo";
+            AddSkatePark();
+            yield return "skatepark";
             AddDocks();
             yield return "ports";
             yield return "sheds";

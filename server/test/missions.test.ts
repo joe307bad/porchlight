@@ -27,14 +27,16 @@ const BLOCKS = [
   'dot', 'look', 'put_you', 'chase', 'countdown', 'standby', 'unlock', 'your_car', 'fire', 'turret',
   'course', 'stopwatch', 'stopwatch_time', 'record', 'town_record', 'town_record_holder',
   'bin', 'get_out', 'take_bin', 'dump', 'return_bin', 'get_in', 'load_back', 'take_from_back',
-  'your_plane', 'ring', 'land', 'chimney', 'tree', 'guide_station', 'train_doors', 'train_name',
+  'your_plane', 'ring', 'land', 'chimney', 'tree', 'guide_station', 'train_doors', 'train_name', 'your_ride', 'tricks',
 ];
-const WAITS = ['talk', 'parked', 'idle', 'inside', 'outside', 'caught', 'doused', 'out', 'countdown', 'finished', 'ring', 'landed', 'chimney', 'gift', 'aboard', 'boarded', 'alighted', 'wait'];
+const WAITS = ['talk', 'parked', 'idle', 'inside', 'outside', 'caught', 'doused', 'out', 'countdown', 'finished', 'ring', 'landed', 'chimney', 'gift', 'aboard', 'boarded', 'alighted', 'riding', 'wait'];
 const SETTINGS = [
   'talk_reach', 'talk_reach_car', 'park_reach', 'park_speed', 'park_angle', 'car_reach', 'walk_speed',
   'your_pace', 'chase_speed', 'chase_speed_car', 'pull_up', 'officer_speed', 'officer_reach', 'ring', 'catch_reach', 'catch_time',
-  'douse_time', 'water_speed', 'aim_speed',
+  'douse_time', 'water_speed', 'aim_speed', 'chase_speed_ride',
 ];
+// The skateboards and bikes a mission can lend you (Catalog.RIDES).
+const RIDES = /^rides\/(skateboard-(classic|cruiser|longboard|mini)|bike-(cruiser|bmx|road|city))$/;
 // What a person (or you) can look like: the game's characters, the firefighter, Santa and the animals.
 const LOOKS = /^(people\/(character-[\w-]+|policeman-a-4-1|firefighter|santa)|animals\/animal-(penguin|lion|tiger|elephant|giraffe|panda|polar|monkey|koala|parrot))$/;
 // The planes a mission can give you (Catalog.PLANES).
@@ -62,7 +64,7 @@ function standInTown(story: InstanceType<typeof Story>) {
   const landed = new Map<string, 'roof' | 'kerb'>();
   const trees = new Map<string, boolean>();
   const sky = { plane: '', where: 'ground' as 'seat' | 'ground' | 'chimney', downAt: '', landing: '', landingAt: '' as '' | 'roof' | 'kerb', climbing: '', climbWay: '', rings, landed, trees, ringsFlown: 0, gifts: 0 };
-  const town = { cargo: 0, load: 0, delivered: 0, bins, aboard, emptied: 0, out: 0, names: new Map<string, string>(), log: [] as string[], present, marked, placed, chases, standing, burning, courses, unlocked: [] as string[], look: '', clock: false, turret: '', car: '', stopwatch: '', stopwatchRole: '', mine: 0, best: 0, holder: '', kept: [] as number[], sky, rail: { guided: '', doors: false, aboard: false, rides: 0 } };
+  const town = { cargo: 0, load: 0, delivered: 0, bins, aboard, emptied: 0, out: 0, names: new Map<string, string>(), log: [] as string[], present, marked, placed, chases, standing, burning, courses, unlocked: [] as string[], look: '', clock: false, turret: '', car: '', ride: '', tricks: 0, stopwatch: '', stopwatchRole: '', mine: 0, best: 0, holder: '', kept: [] as number[], sky, rail: { guided: '', doors: false, aboard: false, rides: 0 } };
   const oneOf = (what: string, value: string, known: string[]) => {
     if (!known.includes(value)) throw new Error(`no such ${what} '${value}' (${known.join(', ')})`);
   };
@@ -86,7 +88,7 @@ function standInTown(story: InstanceType<typeof Story>) {
   bind('clear_hints', () => {});
   bind('setting', (name: string) => oneOf('setting', name, SETTINGS));
   bind('place', (role: string, kind: string, near: string) => {
-    oneOf('kind of building', kind, ['', 'house', 'workshop', 'shop', 'office', 'hall', 'church', 'zoo']);
+    oneOf('kind of building', kind, ['', 'house', 'workshop', 'shop', 'office', 'hall', 'church', 'zoo', 'skate_shop', 'skatepark']);
     assert.ok(!chases.has(role), `'${role}' is a chase`);
     if (near !== '') isPlaced(near);
     placed.add(role);
@@ -302,8 +304,17 @@ function standInTown(story: InstanceType<typeof Story>) {
     standing.add(role);
   });
   bind('unlock', (what: string) => {
-    oneOf('unlock', what, ['animals', 'firefighter', 'sprint', 'feast', 'christmas', 'train']);
+    oneOf('unlock', what, ['animals', 'firefighter', 'sprint', 'feast', 'christmas', 'train', 'wheels']);
     town.unlocked.push(what);
+  });
+  bind('your_ride', (ride: string) => {
+    assert.ok(ride === '' || RIDES.test(ride), `no such ride '${ride}'`);
+    town.ride = ride;
+  });
+  // Each time it's asked, one more trick landed (as if you'd just landed one), and only on a ride.
+  bind('tricks', () => {
+    assert.ok(town.ride !== '', 'tricks with no ride (call your_ride first)');
+    return ++town.tricks;
   });
   bind('your_car', (car: string) => {
     assert.ok(car === '' || /^cars\//.test(car), `no such car '${car}'`);
@@ -771,4 +782,42 @@ test('a mission without tags is named after its file', () => {
   const m = compileMission('plain', 'Hello.\n-> END\n');
   assert.equal(m.title, 'plain');
   assert.equal(m.summary, '');
+});
+
+test('drop in: into the skate shop, a board lent, three tricks, a parcel delivered, wheels unlocked and on to the skate park', async () => {
+  const mission = await new MissionStore(DEFAULT_MISSIONS_DIR).get('drop-in');
+  assert.ok(mission?.story, mission?.error ?? '');
+  assert.equal(mission.title, 'Drop in');
+  assert.equal(mission.unlocks, 'wheels');
+  const story = new Story(mission.story);
+  story.allowExternalFunctionFallbacks = false;
+  const town = standInTown(story);
+  const waits: string[] = [];
+  const lines: string[] = [];
+  for (let guard = 0; guard < 500 && (story.canContinue || story.currentChoices.length > 0); guard++) {
+    while (story.canContinue) lines.push(story.Continue()!.trim());
+    if (story.currentChoices.length === 0) break;
+    const choices = story.currentChoices as { text: string; index: number }[];
+    // The board; the parcel delivered in time (never the countdown).
+    const pick = choices.find((c) => c.text === 'A skateboard.') ?? choices.find((c) => c.text !== '@countdown') ?? choices[0];
+    if (pick.text.startsWith('@')) {
+      const [wait, role] = pick.text.slice(1).split(' ');
+      if (wait === 'talk') assert.ok(town.present.has(role), `@talk ${role} with no one there`);
+      if (wait === 'inside') assert.ok(town.placed.has(role), `@inside ${role} with no such place`);
+      waits.push(`@${wait}`);
+    }
+    story.ChooseChoiceIndex(pick.index);
+  }
+  assert.equal(story.canContinue, false);
+  assert.equal(story.currentChoices.length, 0);
+  // In at the shop's door, the owner, the tricks (one more each time they're counted), the parcel, back, the park.
+  assert.deepEqual(waits, ['@inside', '@talk', '@wait', '@wait', '@talk', '@inside', '@inside']);
+  assert.ok(town.log.includes('place(shop, skate_shop, , 0, 999, false)'));
+  assert.ok(town.log.includes('your_ride(rides/skateboard-classic)'));
+  assert.ok(town.log.includes('place(park, skatepark, , 0, 999, false)'));
+  // The board lent back at the end, the clock off, wheels yours for good.
+  assert.equal(town.ride, '');
+  assert.equal(town.clock, false);
+  assert.deepEqual(town.unlocked, ['wheels']);
+  assert.ok(lines.includes('Ramps, a half pipe and a dirt track, all yours. Drop in!'), lines.join('\n'));
 });

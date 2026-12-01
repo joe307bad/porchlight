@@ -185,9 +185,10 @@ namespace Porchlight.Explore
         /// `firefighter`, to be the firefighter, and to have the fire engine in the car box;
         /// `sprint`, to sprint faster on foot (Marathon Runner); `feast`, Thanksgiving dinner on every
         /// house's dining table (Turkey run); `christmas`, a Christmas tree with presents under it in most
-        /// houses (Deliver the Presents).
+        /// houses (Deliver the Presents); `wheels`, skateboards and bikes to ride (the ride box) and the skate park's gate
+        /// open to you (Drop in).
         /// </summary>
-        public static readonly string[] UNLOCKS = { "animals", "firefighter", "sprint", "feast", "christmas", "train" };
+        public static readonly string[] UNLOCKS = { "animals", "firefighter", "sprint", "feast", "christmas", "train", "wheels" };
 
         /// <summary>The car models the car box offers with these unlocks (indices into CARS): every car, the fire engine once unlocked.</summary>
         public static int[] GarageCars(ICollection<string> unlocks) =>
@@ -263,7 +264,7 @@ namespace Porchlight.Explore
             // What shops show in their windows and keep inside, by display (Tools~/storefronts/displays.py).
             "displayMannequin", "displayClothesRack", "displayBreadShelf", "displayCakeTable", "displayProduceCrates",
             "displayTvWall", "displayGadgetTable", "displayEasel", "displayPlinth", "displayBookTable",
-            "displayCafeTable", "displayMenuBoard", "displayGoodsShelf",
+            "displayCafeTable", "displayMenuBoard", "displayGoodsShelf", "displayDeckRack", "displayBike",
         };
 
         public static readonly string[] FURNISHINGS = FURNITURE.Select(n => $"furniture/{n}").ToArray();
@@ -341,13 +342,60 @@ namespace Porchlight.Explore
         /// <summary>What's drawn for a park piece while its own model isn't there: the room plans' bench and bin, or nothing.</summary>
         public static string ParkStandIn(ParkKit k) => k == ParkKit.Bench ? "furniture/bench" : k == ParkKit.Bin ? "furniture/trashcan" : null;
 
+        /// <summary>
+        /// Skateboards and bikes (Tools~/rides: built to the people's size, with the nodes Rendering/WheelsRig.cs
+        /// turns: the wheels, a board's deck for its kickflip, a bike's fork, crank and pedals). Ridden once
+        /// `wheels` is unlocked (Drop in); the skate shop lends you one before that.
+        /// </summary>
+        public static readonly string[] RIDES =
+        {
+            "rides/skateboard-classic", "rides/skateboard-cruiser", "rides/skateboard-longboard", "rides/skateboard-mini",
+            "rides/bike-cruiser", "rides/bike-bmx", "rides/bike-road", "rides/bike-city",
+        };
+        /// <summary>The skate shop's wall of decks (its window and room).</summary>
+        public const string DECK_RACK = "rides/deck-rack";
+
+        public static bool IsRide(string model) => System.Array.IndexOf(RIDES, model) >= 0;
+        public static bool IsBoard(string model) => IsRide(model) && model.StartsWith("rides/skateboard-");
+
+        /// <summary>A ride's name as the ride box says it ("Bike bmx" as "BMX bike", "Skateboard classic" as "Classic skateboard").</summary>
+        public static string RideName(string model)
+        {
+            string n = model.Substring(model.LastIndexOf('/') + 1);
+            return n switch
+            {
+                "skateboard-classic" => "Classic skateboard",
+                "skateboard-cruiser" => "Cruiser board",
+                "skateboard-longboard" => "Longboard",
+                "skateboard-mini" => "Mini board",
+                "bike-cruiser" => "Beach cruiser",
+                "bike-bmx" => "BMX bike",
+                "bike-road" => "Road bike",
+                "bike-city" => "City bike",
+                _ => n,
+            };
+        }
+
+        /// <summary>The rides you can choose with these unlocks: all of them once `wheels` is unlocked, none before.</summary>
+        public static string[] GarageRides(ICollection<string> unlocks) => unlocks.Contains("wheels") ? RIDES : new string[0];
+
+        /// <summary>The skate park's pieces (Tools~/skatepark), by RampKind, in its order: drawn a tile to a model unit.</summary>
+        public static readonly string[] SKATEPARK =
+        {
+            "skatepark/quarter-pipe", "skatepark/half-pipe", "skatepark/kicker", "skatepark/bank", "skatepark/funbox", "skatepark/ledge", "skatepark/rail",
+            "skatepark/start-hill", "skatepark/rollers", "skatepark/tabletop", "skatepark/double", "skatepark/berm",
+            "skatepark/gate", "skatepark/sign", "skatepark/floodlight",
+        };
+
+        public static string SkateParkModel(RampKind k) => SKATEPARK[(int)k];
+
         /// <summary>Models the library builds only if their files are there (the parks' kit, made apart from the code).</summary>
         public static bool IsOptional(string name) => System.Array.IndexOf(PARK_KIT, name) >= 0;
 
         /// <summary>Every static model the town loads.</summary>
         public static IEnumerable<string> Statics =>
             new[] { HOUSES, SHOPS, TOWERS, INDUSTRIAL, CARS, TREES, FALL_TREES, PINES, PALMS, BUSHES, FLOWERS, CROPS, ROCKS, BOULDERS,
-                WILDS, TENTS, CAMPFIRES, GARDEN_EXTRAS, STATUES, PARASOLS, PROPS, BINS, new[] { FROZEN_TURKEY }, FEAST, CHRISTMAS, new[] { TRAFFIC_SIGNAL, STOP_SIGN, STREET_LIGHT }, PARK_KIT, DRESSING, FURNISHINGS }.SelectMany(x => x).Distinct();
+                WILDS, TENTS, CAMPFIRES, GARDEN_EXTRAS, STATUES, PARASOLS, PROPS, BINS, new[] { FROZEN_TURKEY }, FEAST, CHRISTMAS, new[] { TRAFFIC_SIGNAL, STOP_SIGN, STREET_LIGHT }, PARK_KIT, DRESSING, FURNISHINGS, RIDES, new[] { DECK_RACK }, SKATEPARK }.SelectMany(x => x).Distinct();
 
         /// <summary>Which model families suit each kind of building ("office" is a style, not a blueprint kind).</summary>
         public static string[] KindModels(HouseStyle style) => style switch

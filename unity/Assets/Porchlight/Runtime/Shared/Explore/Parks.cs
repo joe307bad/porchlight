@@ -237,8 +237,11 @@ namespace Porchlight.Explore
         public static IEnumerable<string> PlanSteps(TownModel model, IsoLayout layout, Action<List<ParkPiece>> done)
         {
             var o = new List<ParkPiece>();
+            // The park made into the skate park (SkatePark.cs) has its own kit.
+            int skate = SkatePark.Find(model)?.blockId ?? -1;
             foreach (var p in All(model))
             {
+                if (p.blockId == skate) continue;
                 o.AddRange(Furnish(model, layout, p));
                 yield return "/park";
             }
@@ -247,13 +250,18 @@ namespace Porchlight.Explore
 
         /// <summary>
         /// The tiles in which no tree, bush or flower may be planted, so none stands within TREE_GAP_M of a piece:
-        /// those whose spot for one (its middle, give or take TREE_JITTER) comes that near.
+        /// those whose spot for one (its middle, give or take TREE_JITTER) comes that near; and the skate park's yard.
         /// </summary>
-        public static HashSet<int> KeptClear(TownModel model, List<ParkPiece> pieces)
+        public static HashSet<int> KeptClear(TownModel model, List<ParkPiece> pieces, SkatePark skate = null)
         {
             int w = model.width, h = model.height;
             double gap = Tiles(TREE_GAP_M);
             var o = new HashSet<int>();
+            // The skate park's yard, and a tile round it: nothing planted (its fence runs along the yard's edge).
+            if (skate != null)
+                for (int y = skate.y0 - 1; y <= skate.y1; y++)
+                    for (int x = skate.x0 - 1; x <= skate.x1; x++)
+                        if (Grid.InBounds(x, y, w, h)) o.Add(Grid.Index(x, y, w));
             foreach (var piece in pieces)
             {
                 var corners = piece.Corners();

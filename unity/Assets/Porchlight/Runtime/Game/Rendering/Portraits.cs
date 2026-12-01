@@ -184,6 +184,27 @@ namespace Porchlight.Rendering
             return carStills;
         }
 
+        /// <summary>A still of each ride (Catalog.RIDES, in its order), filmed as the cars are, each drawn as long as a car.</summary>
+        public Texture2D[] RideStills()
+        {
+            if (rideStills != null) return rideStills;
+            rideStills = new Texture2D[Catalog.RIDES.Length];
+            for (int i = 0; i < rideStills.Length; i++)
+            {
+                var at = new Vector3(i * STILL_SPACING, 0, 75);
+                var m = library.Get(Catalog.RIDES[i]);
+                double s = 0.9 / Math.Max(1e-3, Math.Max(m.size.x, m.size.z));
+                var go = Props.Place(m, StillsRoot(), at.x, -at.z, 0.6, s, s, s, castShadows: false);
+                OnLayer(go);
+                rideStills[i] = Still("ride " + i, out var film);
+                Film(film, at + new Vector3(0, 0.15f, 0), 0.15f, 2.1f, stills.transform);
+                Light(at, stills.transform);
+            }
+            return rideStills;
+        }
+
+        Texture2D[] rideStills;
+
         /// <summary>A still, blank (the cameras' background) until it's filmed, and the render texture it's filmed into.</summary>
         Texture2D Still(string name, out RenderTexture film)
         {

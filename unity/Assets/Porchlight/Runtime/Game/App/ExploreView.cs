@@ -33,7 +33,7 @@ namespace Porchlight.App
 {
     public enum CameraMode { Iso, Close }
 
-    public enum PadAction { Car, Night, NewCharacter, Menu, Center, Characters, Cars, ChooserPick, ChooserClose, BackToMap }
+    public enum PadAction { Car, Night, NewCharacter, Menu, Center, Characters, Cars, Rides, ChooserPick, ChooserClose, BackToMap }
 
     /// <summary>The local player as the network sees them. Ground is (x, z); y is height.</summary>
     public struct LocalState
@@ -41,6 +41,8 @@ namespace Porchlight.App
         public double x, y, z, yaw, speed;
         public int car;
         public string ride;
+        /// <summary>The skateboard or bike they're on (Catalog.RIDES), or null on foot.</summary>
+        public string wheels;
         /// <summary>When this position was worked out (ms on this client's clock).</summary>
         public double at;
     }
@@ -140,6 +142,10 @@ namespace Porchlight.App
         const double CAR_REACH = 1.0;
         const double DRIVING_CHASE = 1.7;
         const double PAD_SWING_RATE = 2.4;
+        /// <summary>How long the right stick's click is held to get on or off your ride (a tap swings the camera behind you).</summary>
+        const double RIDE_HOLD = 0.35;
+        double rightStickHeld;
+        bool rightStickUsed;
         const double PAD_ZOOM_RATE = 1.4;
         /// <summary>How fast a turn of the close camera (right stick, Q / E) comes in, on foot.</summary>
         const double FOOT_SWING = 8;
@@ -174,6 +180,10 @@ namespace Porchlight.App
         public TownWorld world;
         RemotePlayers remotes;
         string riding;
+        /// <summary>A mission had you last frame (Scripted): once it lets go, you're back on the ground.</summary>
+        bool wasScripted;
+        /// <summary>The skate park's ground (its ramps' heights), for walking and riding on it; cleared with the town.</summary>
+        Wheels.Ground parkGround;
         /// <summary>
         /// The character driving the car we're riding in: driving into the next room of the county they
         /// get a new key there (a new session), and this is how we find them again.
@@ -484,6 +494,7 @@ namespace Porchlight.App
             lastSpot = null;
             player = null;
             playerAvatar = null;
+            parkGround = null;
             world = new TownWorld(model, library, stepwise: true, inCounty: InCounty);
             remotes = new RemotePlayers(world.root.transform, library) { OnTrain = tag => RemoteOnTrain?.Invoke(tag) };
             WireTogether();
@@ -742,6 +753,7 @@ namespace Porchlight.App
             sky.Shift(-scene);
 
             world = next;
+            parkGround = null;
             remotes = new RemotePlayers(world.root.transform, library) { OnTrain = tag => RemoteOnTrain?.Invoke(tag) };
             ShiftTogether(dx, dy);
             WireTogether();
@@ -1070,7 +1082,7 @@ namespace Porchlight.App
             string rideKey = riding != null && !ride.Lost ? riding : "";
             string train = TrainTag?.Invoke();
             if (!string.IsNullOrEmpty(train)) rideKey = train;
-            return new LocalState { x = p.x, y = p.lift, z = p.y, yaw = p.heading, speed = p.speed, car = car, ride = rideKey, at = simAt };
+            return new LocalState { x = p.x, y = p.lift, z = p.y, yaw = p.heading, speed = p.speed, car = car, ride = rideKey, wheels = p.wheels?.model, at = simAt };
         }
 
         public void ApplySpawn(double[] at, string look)
@@ -2138,8 +2150,57 @@ namespace Porchlight.App
             if (RidingAloft || OnTrain) return false;
             if (riding != null) LeaveRide();
             else if (driving != null) GetOut();
-            else GetIn();
+            else
+            {
+                // Off your board or bike to get in (it's yours still: R, or the right stick held in, gets you back on).
+                if (player?.wheels != null && player.lift <= 0) player.Ride(null);
+                GetIn();
+            }
             return InCar != was;
+        }
+
+        /// <summary>
+        /// Your skateboard or bike (one of Catalog.RIDES, chosen in the ride box, or lent you by a mission), or null:
+        /// none. Changed while you're on one, you're on the new one.
+        /// </summary>
+        public string RideModel
+        {
+            get => rideModel;
+            set
+            {
+                rideModel = value;
+                if (player?.wheels != null && player.wheels.model != value) player.Ride(value);
+            }
+        }
+        string rideModel;
+
+        /// <summary>On your skateboard or bike.</summary>
+        public bool OnWheels => player?.wheels != null;
+
+        /// <summary>Tricks you've landed riding (kickflips, hops, air off the park's ramps), all told: a mission counts them.</summary>
+        public int TricksLanded { get; private set; }
+        int tricksSeen;
+
+        /// <summary>The `wheels` unlock: the skate park's gate stands open.</summary>
+        public bool WheelsUnlocked { get; set; }
+
+        /// <summary>
+        /// On your ride, or off it (on your feet where you are). Only on foot, out of the rooms, on the ground, with a
+        /// ride to get on. True if it changed.
+        /// </summary>
+        public bool ToggleRide()
+        {
+            var p = player;
+            if (p == null || InCar || p.lift > 0 || p.IsAuto) return false;
+            if (p.wheels != null)
+            {
+                p.Ride(null);
+                return true;
+            }
+            if (rideModel == null || room != null || Scripted?.Invoke() != null) return false;
+            p.Ride(rideModel);
+            tricksSeen = 0;
+            return true;
         }
 
         enum PickKind { Own, Parked, Traffic, Ride }
@@ -2600,6 +2661,11 @@ namespace Porchlight.App
                 if (!repeat) PicnicPress(true);
                 return;
             }
+            if (code == Key.R)
+            {
+                if (!repeat) ToggleRide();
+                return;
+            }
             if (code == Key.Space)
             {
                 space = true;
@@ -2703,7 +2769,7 @@ namespace Porchlight.App
             {
                 // A grid of characters or cars is open: LB and RB step through them (and switch grids), A picks, B closes.
                 padState = PadState.Idle;
-                var chooser = new[] { (Button.LB, PadAction.Characters), (Button.RB, PadAction.Cars), (Button.A, PadAction.ChooserPick), (Button.B, PadAction.ChooserClose), (Button.Menu, PadAction.ChooserClose) };
+                var chooser = new[] { (Button.LB, PadAction.Characters), (Button.RB, PadAction.Cars), (Button.X, PadAction.Rides), (Button.A, PadAction.ChooserPick), (Button.B, PadAction.ChooserClose), (Button.Menu, PadAction.ChooserClose) };
                 foreach (var (b, action) in chooser) if (s.Pressed(b)) OnPadAction?.Invoke(action);
                 return;
             }
@@ -2711,7 +2777,18 @@ namespace Porchlight.App
             // The one place the pad's buttons are given their jobs (RT / LT, A held to boost and RT to sprint are read in Tick).
             if (s.Pressed(Button.A) && !(OnPadA?.Invoke() ?? false)) Jump();
             if (s.Pressed(Button.LeftStick)) sprintLatch = true;
-            if (s.Pressed(Button.RightStick)) CameraBehind();
+            // The right stick's click: a tap swings the camera round behind you, held a moment it gets you on or off your ride.
+            if (s.Held(Button.RightStick))
+            {
+                rightStickHeld += dt;
+                if (!rightStickUsed && rightStickHeld >= RIDE_HOLD) { rightStickUsed = true; ToggleRide(); }
+            }
+            else
+            {
+                if (rightStickHeld > 0 && !rightStickUsed) CameraBehind();
+                rightStickHeld = 0;
+                rightStickUsed = false;
+            }
             var actions = new[] { (Button.B, PadAction.Car), (Button.X, PadAction.Center), (Button.Y, PadAction.Night), (Button.View, PadAction.NewCharacter) };
             // X, Y and B go to a hug, a high five or a picnic when there's one to be had (ExploreView.Together.cs).
             foreach (var (b, action) in actions) if (s.Pressed(b) && !PadTogether(b)) OnPadAction?.Invoke(action);
@@ -2790,7 +2867,7 @@ namespace Porchlight.App
             var p = player;
             // A mission moving you on foot; back on the ground (and in sight) once it's done.
             var scripted = p != null && driving == null && riding == null ? Scripted?.Invoke() : null;
-            if (p != null && scripted == null && (p.floor != 0 || p.sit != 0 || scriptHidden))
+            if (p != null && scripted == null && wasScripted)
             {
                 p.floor = 0;
                 p.sit = 0;
@@ -2798,6 +2875,9 @@ namespace Porchlight.App
             }
             // Hugs, high fives and picnics (ExploreView.Together.cs): what you're doing, sat down or getting up.
             if (scripted == null && riding == null && driving == null) UpdateTogether(dt);
+            wasScripted = scripted != null;
+            // Lent a ride, or riding when a mission takes you over: off it.
+            if (p != null && p.wheels != null && (scripted != null || driving != null || riding != null)) p.Ride(null);
             steering = held.Count > 0 || pad.move.x != 0 || pad.move.y != 0;
             if (!steering)
             {
@@ -2865,9 +2945,18 @@ namespace Porchlight.App
                 // Walked for (aboard a train), till you move yourself.
                 if (WalkFor != null && steering) WalkFor = null;
                 if (p != null && WalkFor != null) push = WalkFor();
-                if (p != null && OnFoot != null && OnFoot(push, dt)) { }
-                else p?.Update(push, dt, world.model, open, world.solids, walkPaved);
+                parkGround ??= world.skatePark != null ? world.skatePark.Surface : (Wheels.Ground)null;
+                // Aboard a train, it walks you (off your ride: you carry it on).
+                if (p != null && OnFoot != null && OnFoot(push, dt)) { if (p.wheels != null) p.Ride(null); }
+                else p?.Update(push, dt, world.model, open, world.solids, walkPaved, parkGround);
+                if (p?.wheels != null)
+                {
+                    if (p.wheels.tricks > tricksSeen) TricksLanded += p.wheels.tricks - tricksSeen;
+                    tricksSeen = p.wheels.tricks;
+                }
             }
+            world.SetSkateGate(WheelsUnlocked);
+            world.SwingSkateGate((float)dt);
             UpdateDoors(dt);
             UpdateRoom();
             UpdateCompany(dt);
@@ -3002,6 +3091,8 @@ namespace Porchlight.App
             }
             if (now != null)
             {
+                // Indoors on foot: off your board or bike at the door.
+                if (p?.wheels != null) p.Ride(null);
                 world.SetShellVisible(now.Value, false);
                 world.InteriorOf(now.Value).CastShadows(true);
                 ShowRoom(now.Value, true);
@@ -3100,7 +3191,7 @@ namespace Porchlight.App
                 bool shown = !InCar && !scriptHidden;
                 if (shown && !playerAvatar.Visible) playerAvatar.SnapYaw(p.heading);
                 playerAvatar.Visible = shown;
-                playerAvatar.Update(p, dt);
+                playerAvatar.Update(p, dt, RideState.Of(p.wheels));
             }
             for (int i = 0; i < cars.Count; i++)
             {

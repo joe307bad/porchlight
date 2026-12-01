@@ -130,8 +130,10 @@ namespace Porchlight.Explore
                 if (seg > 0) way.RemoveRange(0, seg);
             }
 
-            bool boost = top > Vehicle.TOP_SPEED;
-            double flatOut = Vehicle.TOP_SPEED * (boost ? Vehicle.BOOST_SPEED : 1);
+            // Chasers are tuned to a car's old top speed (5.2): past it, they boost, and go as they always did
+            // (`top` over the old boosted 8.84, of a boosted car's flat out); under it, at `top` itself.
+            bool boost = top > Vehicle.OLD_TOP_SPEED;
+            double flatOut = boost ? Vehicle.OLD_TOP_SPEED * Vehicle.BOOST_SPEED : Vehicle.TOP_SPEED;
             if (backing > 0)
             {
                 backing -= dt;

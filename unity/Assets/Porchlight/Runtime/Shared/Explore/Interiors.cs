@@ -334,6 +334,8 @@ namespace Porchlight.Explore
             [Display.Books] = (new[] { "displayBookTable", "displayBookTable" }, new[] { "displayBookTable" }),
             [Display.Restaurant] = (new[] { "displayMenuBoard", "displayCafeTable" }, new[] { "displayCafeTable", "displayCafeTable" }),
             [Display.General] = (new[] { "displayGoodsShelf", "displayProduceCrates" }, new[] { "displayGoodsShelf", "displayGoodsShelf" }),
+            // The skate shop: a wall of decks and a bike on its stand (Tools~/rides).
+            [Display.Skate] = (new[] { "displayBike", "displayDeckRack" }, new[] { "displayDeckRack", "displayBike", "displayDeckRack" }),
         };
 
         /// <summary>

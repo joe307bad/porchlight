@@ -621,10 +621,12 @@ namespace Porchlight.Sim
             // Each building, with its name if it's a business (Explore/Storefronts.cs) and the editor's word on it
             // (Skeleton.buildings, matched as the sim and the game match them: Gen/BuildingEdits.cs).
             var edits = BuildingEdits.Match(skeleton, model.buildings);
+            // The town's skate shop, as the game has it (BuildingEdits.NamesOf).
+            int skateShop = BuildingEdits.SkateShop(model, edits);
             var buildings = model.buildings.Where(b => b.footprint != null && b.footprint.Count >= 3).Select(b =>
             {
                 edits.TryGetValue(b.id, out var bo);
-                Trade? trade = bo?.trade != null && Enum.TryParse<Trade>(bo.trade, out var t) ? t : (Trade?)null;
+                Trade? trade = bo?.trade != null && Enum.TryParse<Trade>(bo.trade, out var t) ? t : b.id == skateShop ? Trade.Skate : (Trade?)null;
                 var shop = Storefronts.Of(model.seed, b.id, 0, b.kind, bo?.name, trade);
                 var o = new Dictionary<string, object>
                 {

@@ -31,10 +31,12 @@ namespace Porchlight.Explore
         Bistro, Phones, Cameras, Framer, Bridal, Vintage,
         // Not a shop's choice: what the building is.
         Supermarket, Petrol, Clinic, FireStation, School, TownHall, Garage,
+        // Boards and bikes (and every town has one: BuildingEdits.SkateShop).
+        Skate,
     }
 
     /// <summary>What's dressed in a shop's window and inside it (the game's window displays: Blender's display kit).</summary>
-    public enum Display { Clothes, Food, Electronics, Art, Books, Restaurant, General }
+    public enum Display { Clothes, Food, Electronics, Art, Books, Restaurant, General, Skate }
 
     public enum SignShape { Rect, Rounded, Arch, Notched, Oval, Banner, Shield, Pill }
     public enum SignEdge { Plain, Border, Double, Shadow, Scalloped, Bulbs }
@@ -118,6 +120,7 @@ namespace Porchlight.Explore
             [Trade.Pharmacy] = T(Display.General, "Pharmacy", 1.5, new[] { "Pharmacy", "Drugstore", "Chemist" }, new[] { "sans", "tall", "serif" }, "Prescriptions filled", "Open late"),
             [Trade.Records] = T(Display.Electronics, "Record shop", 1.5, new[] { "Records", "Vinyl", "Music" }, new[] { "round", "fat", "block" }, "Vinyl & tapes", "Listen in store"),
             [Trade.Pizza] = T(Display.Restaurant, "Pizzeria", 2, new[] { "Pizza", "Pizzeria", "Slice" }, new[] { "script", "round", "block" }, "Hot slices", "Wood-fired pizza"),
+            [Trade.Skate] = T(Display.Skate, "Skate shop", 0.3, new[] { "Skate", "Boards", "Grind", "Skate Co.", "Wheels & Decks" }, new[] { "block", "round", "tall" }, "Decks, trucks & wheels", "Bikes too", "Ride on"),
             [Trade.Bikes] = T(Display.General, "Bike shop", 1, new[] { "Bikes", "Cycles", "Wheels" }, new[] { "tall", "slab", "round" }, "Repairs & rentals", "Ride on"),
             [Trade.Tailor] = T(Display.Clothes, "Tailor", 1.5, new[] { "Tailor", "Tailoring", "Alterations" }, new[] { "serif", "script", "fat" }, "Made to measure", "Suits & alterations"),
             [Trade.Grocer] = T(Display.Food, "Grocer", 3, new[] { "Grocer", "Market", "Produce" }, new[] { "slab", "sans", "script" }, "Fresh produce", "Local & seasonal"),

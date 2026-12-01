@@ -11,7 +11,31 @@ What was asked for:
 5. Once the mission's done, you choose your board or bike like a car. The mission starts with walking into a skate shop.
 6. Once the mission's done, a skate park on the outskirts of town opens to you, with a dirt track and ramps (see [The skate park](#the-skate-park)).
 
-Nothing here is built yet. Each section says what exists today (with the files), what's proposed, and what it touches. [Phasing](#phasing) splits the work into PRs, and [Open questions](#open-questions) lists what's still to decide.
+It's built: [As built](#as-built) says where each part ended up and where it differs from the proposal. The sections after it are the original design, kept for the reasoning.
+
+## As built
+
+| Part | Where | Notes |
+| --- | --- | --- |
+| Speeds | `Explore/Driving.cs`, `Explore/Wheels.cs` | Cars' top speed is 11 tiles/s (was 5.2), boost 17.7 as before. A board cruises at 7 and pushes to 9.4 flat out (Shift or RT), a bike 8 and 10.5. The fastest sprint is 6.1 (8.2 with Marathon). Turning at 11 is between the old top speed's and boost's (`SteeringCheck`). |
+| Riding | `Explore/Wheels.cs`, `Player.Ride`/`Player.wheels` (`Actors.cs`) | A mode of being on foot. A board is pushed (a push every half second or so when below cruise, harder with Shift); a bike is pedalled. Both coast and brake (push the other way). Space on a board is an ollie with a kickflip; on a bike, a hop. A flip or hop landed, or air off a ramp, is a trick (`Wheels.tricks`). |
+| Ramps | `Wheels.Step`, `SkatePark.Surface` | The ground's height comes from the park's pieces. Going up a slope slows you (`RAMP_G`), going down speeds you up, and a quarter pipe rolls you back down backwards. Where the slope you're climbing breaks (a lip, a kicker's end, a crest), you leave the ground with the speed you had. Off a steep face you go straight up and land back where you left, fakie. On foot you walk up and down slopes but not up a wall, and step off a deck's edge into a fall. |
+| Models | `Tools~/rides/rides.py`, `Tools~/skatepark/skatepark.py` → `Models/rides`, `Models/skatepark`, `Models/furniture/display{DeckRack,Bike}` | Four boards, four bikes, a deck rack. Fifteen park pieces at one unit a tile, each profile written once in the script and printed as samples. `Tools~/skatepark/profiles.json` keeps those samples, and the `skatepark` check compares them with the game's surface (they match to the thousandth). |
+| Poses | `Rendering/RidePose.cs` | The ride sits under the person's body, scaled as the people are. Its wheels turn with the ground gone by, a board's deck rolls in a kickflip, a bike's fork steers and its cranks go round. Over the Animator's standing pose, two-bone reaches put the feet over a board's trucks (side-on, knees bent, arms out; a push drops the back foot and sweeps it back) or on a bike's pedals, with the hips on the saddle and the hands on the grips. The ride tips with the slope and leans into turns. |
+| Other players | `Protocol.ANIM_WHEELS` (6 + the ride's index in `Catalog.RIDES`) | Others see you on your ride, its wheels turning and leaning as you turn. Your pushes and flips are only drawn on your own screen. |
+| Skate shop | `Trade.Skate`, `Display.Skate` (`Storefronts.cs`, `Interiors.cs`); `BuildingEdits.SkateShop` | Every town has one. It's one of the high street's shops, picked from the town's seed (any shop if there's no high street), unless an editor gave that building a trade of their own; an editor's own skate shop is the town's. It's folded into the shop overrides (`NamesOf`), so the game, Manage and the draft worker all agree, and generated towns don't change. Its window has a bike on a stand and a rack of decks. |
+| Skate park | `Explore/SkatePark.cs`, `Rendering/WorldSkatePark.cs` | Derived from the town model the way `Parks.cs` is (not a generator stage), so saved towns don't change. It's the biggest grass rectangle among the parks furthest out. The gate goes on the long side with a road or path near it. Inside: a dirt loop round two berms with a start hill (and rollers, tabletops and a double where it's long enough), and a concrete plaza laid out greedily with clearance (half pipe, quarter pipe, kicker, bank, funbox, ledge, rail). Then a sign and four floodlights. That park gets none of the usual benches, and no trees are planted in its yard. |
+| Fence and gate | `WorldSkatePark.cs`, `ExploreView.WheelsUnlocked` | The park is always there and always fenced. The gate is a `Solids.Door`, shut until you've unlocked `wheels`, decided on each client from its own unlocks. Then its leaves swing open. |
+| Mission | `server/missions/drop-in.ink` | Walk into the skate shop; choose a board or a bike (`your_ride`); land three tricks (`tricks()`); ride a parcel across town against the clock; back to the shop for `unlock("wheels")`; ride out to the park (`place(…, "skatepark", …)`, `@inside park`). |
+| Choosing | Ride box (`ExploreOverlay`, `PorchlightApp.ChooseRide`, `Portraits.RideStills`) | A third garage box once `wheels` is unlocked. Your choice is kept on the device. R, or the right stick held in a moment, gets you on and off (a tap of it swings the camera behind you). On a pad, X with a chooser open opens the rides. You come off at a building's door, and to get in a car. |
+
+Differences from the design below:
+
+- **The park isn't a generator stage.** Deriving it from the existing parks keeps every saved town and its fingerprint as it was. The yard is a park's grass, so no levelling is needed.
+- **A park that's always visible.** Before the unlock you see the park through a shut gate, rather than a plain yard. That answers the open question about what players without `wheels` see.
+- **No `"gate"` guide target.** The park's gate is its role's `door`, like the zoo's, so `guide("park", "door", …)` leads there.
+- **No `@trick` wait.** `tricks()` returns how many tricks you've landed since the mission began, and a story loops on `@wait` until it's enough. `@riding` waits for you to be on a ride.
+- **Board or bike in the shop.** The bike is lent as a BMX and the board as the classic. The mission doesn't place them on the shop floor.
 
 ## What exists today
 
