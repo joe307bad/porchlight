@@ -26,7 +26,7 @@ namespace Porchlight.Rendering
         /// <summary>A hug's sway (radians either way, and how fast) and how far it leans in (radians).</summary>
         const float SWAY = 0.09f, SWAY_RATE = 2.2f, LEAN = 0.12f;
         /// <summary>A hug: arms flung wide this long (s) before they wrap; each steps this much of their shoulders' half-span to their own left; the head turned and tipped by these (a share of the way to sideways).</summary>
-        const float OPEN = 0.3f, SHIFT = 1.25f, HEAD_TURN = 0.45f, HEAD_TIP = 0.3f;
+        const float OPEN = 0.3f, SHIFT = 0.75f, HEAD_TURN = 0.45f, HEAD_TIP = 0.3f;
         /// <summary>The hand beyond the wrist, as a share of the forearm (the kit's: 0.21 to 0.3).</summary>
         const float HAND = 0.6f;
 
