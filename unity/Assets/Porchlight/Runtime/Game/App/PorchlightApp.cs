@@ -3344,7 +3344,8 @@ namespace Porchlight.App
             county.Trains.DoorsFor = _ => trainDoors ?? Unlocks.Contains("train");
             county.Trains.Alighted = (k, st) =>
             {
-                if (mission != null) mission.alightings++;
+                // Off at any stop but the one you got on at, before it left: a ride, however far.
+                if (mission != null && county.Trains.Rode) mission.alightings++;
             };
         }
 

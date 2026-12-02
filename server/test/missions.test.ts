@@ -692,7 +692,7 @@ test('the marathon runs the course once, keeps the time, and says how it went', 
   assert.ok(lines.includes('Your best here is still 11:40.00.'), lines.join('\n'));
 });
 
-test('all aboard shows you the way to the station, opens the doors to you, and unlocks the train once you ride to the next stop', async () => {
+test('all aboard shows you the way to the station, opens the doors to you, and unlocks the train once you ride to another stop', async () => {
   const mission = await new MissionStore(DEFAULT_MISSIONS_DIR).get('all-aboard');
   assert.ok(mission?.story);
   assert.equal(mission.unlocks, 'train');

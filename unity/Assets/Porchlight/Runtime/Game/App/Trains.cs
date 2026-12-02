@@ -93,6 +93,8 @@ namespace Porchlight.App
         /// <summary>Told when you get on (the train, RailRide.Global) and off (it, and the station you got off at on its line).</summary>
         public Action<int> Boarded;
         public Action<int, int> Alighted;
+        /// <summary>The train you're aboard has pulled out of a station since you got on (so getting off now is a ride, not a hop on and off).</summary>
+        public bool Rode { get; private set; }
 
         readonly ExploreView view;
         readonly CountyDrive county;
@@ -432,6 +434,7 @@ namespace Porchlight.App
                 view.Platform = null;
                 fenceStation = -2;
                 Place(lv, now);
+                Rode = false;
                 Boarded?.Invoke(lv.Global(lv.ride.train));
             }
         }
@@ -444,6 +447,7 @@ namespace Porchlight.App
             long now = Moment;
             int k = lv.ride.train;
             var ts = lv.timetable.State(k, now);
+            if (ts.standing < 0) Rode = true;
             // Off only into the station's ground once it's the space you're in (built, and the view moved into it).
             var active = county.Active;
             var (inLine, inSt) = StationIn(active);
@@ -478,6 +482,7 @@ namespace Porchlight.App
             view.Platform = null;
             fenceStation = -2;
             Place(lv, Moment);
+            Rode = false;
             Boarded?.Invoke(lv.Global(lv.ride.train));
         }
 

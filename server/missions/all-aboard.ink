@@ -1,11 +1,11 @@
 # title: All aboard
-# summary: The County Loop runs round the inside of the county, past a station at every town, two trains on it, one each way. Walk out to this town's station, get on, ride to the next stop and get off. Until you have, the doors won't open for you.
+# summary: The County Loop runs round the inside of the county, past a station at every town, two trains on it, one each way. Walk out to this town's station, get on, ride to any other stop and get off. Until you have, the doors won't open for you.
 # unlocks: train
 # least: 30
 # travels: yes
 
 // Everything this mission is lives in this file: the way to the station, the
-// doors opening for you, a ride to the next stop and what it earns. The
+// doors opening for you, a ride to another stop and what it earns. The
 // railway itself (its line round the county, its stations and the two trains'
 // timetable) is the game's, laid out from the county (docs/trains.md); this
 // story only says when its doors are open to you. `# travels: yes`: it takes
@@ -38,9 +38,9 @@ The doors only open for regulars. Ride it once and you're one.
 === aboard ===
 ~ train = train_name()
 ~ guide("", "", "")
-~ objective("Ride to the next stop")
+~ objective("Ride to another stop")
 ~ clear_hints()
-~ hint("always", "", "Walk about if you like. The doors open at the next stop: out through one to get off.")
+~ hint("always", "", "Walk about if you like. The doors open at every stop: out through one at any of them to get off.")
 You're aboard the {train}. Mind the doors.
 + [@alighted] -> off
 
