@@ -88,9 +88,93 @@ namespace Porchlight.Rendering
         public float Overcast;
         static readonly Color Overcasting = new Color(0.62f, 0.66f, 0.7f);
 
+        /// <summary>
+        /// Out in the open country (the county, away from any town: CountyDrive says so), where there's nothing to
+        /// close the view in: the close camera sees the fields and hills out to OPEN_FAR, not the town's FOG_FAR,
+        /// and the haze it fades into is a touch greyer than the sky, so the land meets the sky at a horizon.
+        /// </summary>
+        public static bool OpenCountry;
+        /// <summary>The open country's fog (tiles): where it starts and where it's thick.</summary>
+        const float OPEN_NEAR = 120, OPEN_FAR = 650;
+        /// <summary>How far into the open view it is (eased, so it doesn't snap on the way out of a town).</summary>
+        float open;
+        /// <summary>
+        /// A ring round the camera, just inside its far plane, standing from the ground up to the camera's own height
+        /// (the horizon): past the far plane there's only the camera's background (the sky's colour), so a look that
+        /// skims the fields out past it would see sky below the horizon. Every such look meets the ring first. It's the
+        /// haze the land fades into (with the fog on), or the far fields' own green (without it, looking down from above).
+        /// </summary>
+        GameObject horizon;
+        Material horizonMaterial;
+        static readonly int HorizonColor = Shader.PropertyToID("_BaseColor");
+        /// <summary>The far fields' green, lit by day (the countryside's grass, CountyDrive.GRASS, as it looks out there).</summary>
+        static readonly Color FarFields = new Color(0.47f, 0.64f, 0.36f);
+
+        void Horizon(float o)
+        {
+            bool want = o > 0.01f && !camera.orthographic;
+            if (!want)
+            {
+                if (horizon != null) horizon.SetActive(false);
+                return;
+            }
+            if (horizon == null)
+            {
+                const int SEGMENTS = 64;
+                var verts = new List<Vector3>();
+                var tris = new List<int>();
+                for (int i = 0; i <= SEGMENTS; i++)
+                {
+                    float a = 2 * Mathf.PI * i / SEGMENTS;
+                    var dir = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
+                    verts.Add(dir);
+                    verts.Add(dir + Vector3.up);
+                }
+                for (int i = 0; i < SEGMENTS; i++)
+                {
+                    int v = 2 * i;
+                    // Both ways round: seen from inside.
+                    tris.AddRange(new[] { v, v + 1, v + 2, v + 2, v + 1, v + 3 });
+                    tris.AddRange(new[] { v, v + 2, v + 1, v + 2, v + 3, v + 1 });
+                }
+                var mesh = new Mesh { name = "horizon" };
+                mesh.SetVertices(verts);
+                mesh.SetTriangles(tris, 0);
+                mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 4);
+                horizon = new GameObject("horizon");
+                horizon.transform.SetParent(root.transform, false);
+                horizon.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var r = horizon.AddComponent<MeshRenderer>();
+                horizonMaterial = new Material(Materials.Unlit(Color.white)) { name = "horizon" };
+                r.sharedMaterial = horizonMaterial;
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = false;
+            }
+            horizon.SetActive(true);
+            float radius = camera.farClipPlane * 0.93f;
+            var at = camera.transform.position;
+            // From just under the countryside's ground (y 0) up to the camera's eye: the horizon, seen from there.
+            const float FOOT = -0.5f;
+            horizon.transform.position = new Vector3(at.x, FOOT, at.z);
+            horizon.transform.rotation = Quaternion.identity;
+            horizon.transform.localScale = new Vector3(radius, Mathf.Max(1, at.y - FOOT), radius);
+        }
+
         public void Update(double dusk, bool night, bool fog, double fogNear, double fogFar, Vector3 focus,
             IReadOnlyList<Lamp> lamps, IReadOnlyList<double> levels, Vector3? roomLight)
         {
+            open = Mathf.MoveTowards(open, OpenCountry && roomLight == null ? 1 : 0, Time.deltaTime * 0.5f);
+            float o = open * open * (3 - 2 * open);
+            if (o > 0)
+            {
+                fogNear = Mathf.Lerp((float)fogNear, OPEN_NEAR, o);
+                fogFar = Mathf.Lerp((float)fogFar, OPEN_FAR, o);
+                // The camera's placed (and its far plane set for a town) already: out to the fog's end, and past it a
+                // little, so nothing's cut off before it's gone in the haze. Looking down from above, the same.
+                float reach = camera.orthographic ? Mathf.Lerp(camera.farClipPlane, 2 * OPEN_FAR, o) : (float)fogFar + 60;
+                camera.farClipPlane = Mathf.Max(camera.farClipPlane, reach);
+            }
+            Horizon(o);
             float d = (float)dusk;
             var sky = Color.Lerp(DaySky, NightSky, d);
             // Under cloud (rain, snow): a grey sky and a weaker sun.
@@ -103,9 +187,12 @@ namespace Porchlight.Rendering
             RenderSettings.ambientEquatorColor = Color.Lerp(DayHorizon, NightHorizon, d);
             RenderSettings.ambientGroundColor = Color.Lerp(DayGround, NightGround, d);
             RenderSettings.fog = fog;
-            RenderSettings.fogColor = sky;
+            // Out in the country the far fields fade to a paler, greyer haze than the sky over them.
+            RenderSettings.fogColor = Color.Lerp(sky, Color.Lerp(Color.Lerp(DayHorizon, NightHorizon, d), sky, 0.45f), 0.6f * o);
             RenderSettings.fogStartDistance = (float)fogNear;
             RenderSettings.fogEndDistance = (float)fogFar;
+            if (horizon != null && horizon.activeSelf)
+                horizonMaterial.SetColor(HorizonColor, fog ? RenderSettings.fogColor : Color.Lerp(FarFields, sky, 0.3f) * Mathf.Lerp(1, 0.35f, d));
 
             heavens.Update(d, night, fog, (float)fogNear, focus, roomLight != null);
 
@@ -134,6 +221,8 @@ namespace Porchlight.Rendering
         public void Dispose()
         {
             heavens.Dispose();
+            if (horizon != null) UnityEngine.Object.Destroy(horizon.GetComponent<MeshFilter>().sharedMesh);
+            if (horizonMaterial != null) UnityEngine.Object.Destroy(horizonMaterial);
             UnityEngine.Object.Destroy(root);
         }
     }

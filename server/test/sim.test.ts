@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findWorker, SimPool, type SimTown } from '../src/sim/pool.ts';
 import { STARTER_TOWNS } from '../src/multiplayer/persistence.ts';
+import { PRIVATE_LINE } from '../src/county.ts';
 
 // The towns run at mid-morning (10:30 county time, UTC-5) whenever this runs: at night the streets are all but
 // empty, and there'd be no car to stand in front of or take. The worker's clock is shifted forward to it.
@@ -445,6 +446,29 @@ test('towns split between workers are each run once', { skip, timeout: 60_000 },
       return seen.size === keys.length;
     }, 40_000);
     assert.deepEqual([...seen].sort(), [...keys].sort());
+  } finally {
+    pool.close();
+  }
+});
+
+test("an account's own line: laid out round its own towns as the game lays it out, timed to the County Loop", { skip, timeout: 60_000 }, async () => {
+  const pool = new SimPool(worker!, 1);
+  pool.log = () => {};
+  pool.start();
+  try {
+    const size = { width: 128, height: 128 };
+    const county = STARTER_TOWNS.map((t) => ({ place: t.place, name: t.name, key: t.key, ...size }));
+    // With none of its own: no line.
+    assert.equal(await pool.homeRail(county), null);
+    const mine = [...county, { place: 'mine2', name: 'Hollow', key: 'seed=hollow&width=160&height=144', width: 160, height: 144 }];
+    const line = (await pool.homeRail(mine)) as { name: string; length: number; points: [number, number][]; stations: { name: string; junction: boolean }[]; timetable: { trains: { name: string; lap: number; offset: number }[] } } | null;
+    assert.ok(line, 'a line');
+    assert.equal(line.name, 'Home Line');
+    assert.ok(line.length > 500);
+    assert.deepEqual(line.stations.map((s) => s.name).sort(), ['Hollow', 'North Junction']);
+    assert.deepEqual(line.timetable.trains.map((t) => t.name), ['Hearthside', 'Homeward']);
+    // All on the private side.
+    assert.ok(line.points.every(([, y]) => y < PRIVATE_LINE));
   } finally {
     pool.close();
   }

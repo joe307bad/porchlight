@@ -124,6 +124,7 @@ namespace Porchlight.UI
             ("Get in or out", new[] { "B" }, new[] { "G" }),
             ("Day or night", new[] { "Y" }, new[] { "N" }),
             ("Turn the camera", new[] { "RS", "DL", "DR" }, new[] { "Q", "E" }),
+            ("Swing the camera round behind you", new[] { "RS" }, new[] { "Tab" }),
             ("Tilt the camera", new[] { "RS" }, new[] { "Z", "X" }),
             ("Zoom", new[] { "DU", "DD" }, new[] { "Scroll" }),
             ("Camera behind you", new[] { "X" }, new[] { "V" }),

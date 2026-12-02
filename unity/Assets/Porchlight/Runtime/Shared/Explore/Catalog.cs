@@ -187,7 +187,7 @@ namespace Porchlight.Explore
         /// house's dining table (Turkey run); `christmas`, a Christmas tree with presents under it in most
         /// houses (Deliver the Presents).
         /// </summary>
-        public static readonly string[] UNLOCKS = { "animals", "firefighter", "sprint", "feast", "christmas" };
+        public static readonly string[] UNLOCKS = { "animals", "firefighter", "sprint", "feast", "christmas", "train" };
 
         /// <summary>The car models the car box offers with these unlocks (indices into CARS): every car, the fire engine once unlocked.</summary>
         public static int[] GarageCars(ICollection<string> unlocks) =>

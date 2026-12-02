@@ -722,6 +722,7 @@ namespace Porchlight.Rendering
                 {
                     int i = Grid.Index(x, y, w);
                     if (model.foreign != null && model.foreign[i] != 0) continue; // the next stretch's to plant
+                    if (model.bare != null && model.bare[i]) continue; // the way to a station, and its ground
                     byte use = layout.use[i];
                     byte terrain = tiles.terrain[i];
                     if (tiles.overlay[i] != Overlay.NONE) continue;

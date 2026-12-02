@@ -28,7 +28,8 @@ import { ARRIVE_GRACE_SECONDS, MAX_SPEED, RateLimit, Strikes, clampToBounds, cre
 import { played, RaceWatch, type CourseLine } from './played.ts';
 import { cleanLook, revOf, starterTowns, type EndReason, type Snapshot } from './persistence.ts';
 import { describeClient, parseClient, parsePerf, SessionPerf, short, type ClientInfo } from './telemetry.ts';
-import { County, mineSlot } from '../county.ts';
+import { County, mineSlot, PRIVATE_LINE } from '../county.ts';
+import { isHomeTrain, isTrainRide, parseTrainRide, railLine } from '../rail.ts';
 import { COMPANY_STALE_MS, encodeCompany, nearby, parseCompany, unclaimed, type CompanyEntry } from './company.ts';
 import { Interactions, type Party } from './interact.ts';
 import {
@@ -265,6 +266,12 @@ export interface WatchedPlayer {
 }
 /** How far past its ground (tiles) a room still takes a move: the moment between crossing over and joining the next room. */
 const TERRITORY_SLACK = 16;
+/**
+ * Aboard a train, how far past its ground a room still takes a move. A train covers ground faster than any car, so
+ * the moment between crossing over and the next room taking you over (settling, then joining) carries a rider well past
+ * TERRITORY_SLACK; they're held to the line instead (onTrain).
+ */
+const TRAIN_TERRITORY_SLACK = 240;
 
 /** An account made or deleted a town: the rooms in its part of the county work out their ground again. */
 export function countyChanged(account: string): void {
@@ -309,6 +316,8 @@ export class CityRoom extends Room<{ state: CityState }> {
   /** The host's latest traffic and townsfolk, as the game packed them (WorldSync.cs), and when it came (ms). */
   world: { cars: Uint8Array; people: Uint8Array; at: number } | null = null;
   bounds: Bounds = { width: 0, height: 0 };
+  /** The bounds a train's rider is held to (TRAIN_TERRITORY_SLACK), once the county's known. */
+  trainBounds: Bounds | null = null;
   private readonly runtime = new Map<string, PlayerRuntime>();
   private readonly interest = new Interest();
   /** Hugs, high fives and picnics (interact.ts). */
@@ -347,6 +356,8 @@ export class CityRoom extends Room<{ state: CityState }> {
 
   /** The account whose part of the county this room's in (null: the public part, or no county). */
   countyAccount: string | null = null;
+  /** Where the room's frame starts in the county (world tiles), once the county's known. */
+  private origin: { x: number; y: number } | null = null;
 
   /**
    * The room's ground: its town, its half of each of its highways and the countryside nearest
@@ -363,7 +374,9 @@ export class CityRoom extends Room<{ state: CityState }> {
       if (!county.rooms().includes(this.town)) return;
       const home = county.home(this.town);
       this.countyAccount = found.account;
+      this.origin = county.roomOrigin(this.town);
       this.bounds = { x0: home.x0, z0: home.z0, width: home.x1 - home.x0, height: home.z1 - home.z0, owns: county.territory(this.town, TERRITORY_SLACK) };
+      this.trainBounds = { ...this.bounds, owns: county.territory(this.town, TRAIN_TERRITORY_SLACK) };
     } catch (err) {
       console.error(`city: couldn't lay out ${this.town}'s county:`, (err as Error).message);
     }
@@ -1037,8 +1050,10 @@ export class CityRoom extends Room<{ state: CityState }> {
 
   private applyMove(rt: PlayerRuntime, m: MoveMessage, at: number): void {
     // A passenger who can't ride with who they say is put back below, without a strike (a race, not a cheat).
-    const riding = !!m.ride && this.canRide(rt, m);
-    const verdict = judgeMove(rt.track, m, at, this.bounds, { riding });
+    // Aboard a train they go faster than any car: held to being on the line instead.
+    const train = !!m.ride && isTrainRide(m.ride);
+    const riding = !!m.ride && (train ? this.onTrain(m) : this.canRide(rt, m));
+    const verdict = judgeMove(rt.track, m, at, train && riding && this.trainBounds ? this.trainBounds : this.bounds, { riding });
     if (verdict === 'stale') return;
     if (verdict !== 'ok') {
       // Back to the last good spot (or, before there is one, the nearest spot in town).
@@ -1098,6 +1113,20 @@ export class CityRoom extends Room<{ state: CityState }> {
     let riders = 0;
     for (const other of this.runtime.values()) if (other !== rt && other.player.ride === m.ride) riders++;
     return riders < CAR_SEATS - 1;
+  }
+
+  /**
+   * Aboard a train (ride "train:<k>:<u>:<v>"), and on its line: the room's county known, and where they are within reach
+   * of the County Loop (its trains), or on the private side (your own line's: laid out from your own towns, not known here).
+   */
+  private onTrain(m: MoveMessage): boolean {
+    const ride = parseTrainRide(m.ride);
+    if (!ride || !this.origin) return false;
+    const x = this.origin.x + m.x;
+    const y = this.origin.y + m.z;
+    if (isHomeTrain(ride.train)) return y < PRIVATE_LINE;
+    const line = railLine();
+    return !!line && line.on(x, y);
   }
 
   private applyTeleport(rt: PlayerRuntime, x: number, z: number, at: number): void {

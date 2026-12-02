@@ -664,6 +664,7 @@ namespace Porchlight.App
                 return (st.seed, st.@params);
             })
             { OnSpace = DroveInto, Heading = TripNextTown, Log = m => Debug.Log("smoke drive: " + m) };
+            WireTrains();
             overlay?.SetCounty(plan, county.Terrain, WhereInCounty, TripWay, null);
             double t0 = platform.Now();
             while (platform.Now() < t0 + 4000) await Task.Yield();
@@ -2082,7 +2083,8 @@ namespace Porchlight.App
                 iso.Update();
                 if (county != null)
                 {
-                    county.Paused = mission != null || missionStarting != null;
+                    // A mission holds you in the space you're in, unless it takes you out of town (on the train).
+                    county.Paused = mission != null && !mission.script.Travels || missionStarting != null;
                     county.Update();
                     overlay?.SetLoading(county.Waiting);
                 }
@@ -2515,6 +2517,7 @@ namespace Porchlight.App
                     return (st.seed, st.@params);
                 })
                 { Net = net, Frame = netFrame, OnSpace = DroveInto, Heading = TripNextTown, Log = m => Debug.Log("county: " + m) };
+                WireTrains();
                 county.EnterRoom();
                 ShowWhere();
                 // Joining someone out at the junction: out to them now.
@@ -3343,6 +3346,49 @@ namespace Porchlight.App
                 }, "look");
         }
 
+        /// <summary>A mission's say over the trains' doors (open or shut to you), or null: open once "train" is unlocked (All aboard).</summary>
+        bool? trainDoors;
+
+        /// <summary>The county's trains: their doors open to you by the unlock, or as a mission says.</summary>
+        void WireTrains()
+        {
+            if (county?.Trains == null) return;
+            county.Trains.DoorsFor = _ => trainDoors ?? Unlocks.Contains("train");
+            county.Trains.Alighted = (k, st) =>
+            {
+                // Off at any stop but the one you got on at, before it left: a ride, however far.
+                if (mission != null && county.Trains.Rode) mission.alightings++;
+            };
+        }
+
+        /// <summary>The train you're aboard (-1: none).</summary>
+        int TrainAboard() => county?.Trains != null ? county.Trains.TrainAboard : -1;
+
+        /// <summary>This town's station, for a mission's guide_station: the foot of its crossing, in the terms of the space you're in as you go.</summary>
+        (Func<Vec2?> at, string name)? StationHere()
+        {
+            var trains = county?.Trains;
+            if (trains == null) return null;
+            // Every line's: a town of your own has its station on your own line.
+            var stations = trains.lines.SelectMany(l => l.line.stations).ToList();
+            // By the town's place in the county, not its key: a town's key changes with its revision (&rev=), the line's
+            // stations keep the one it was laid out from. The town you're in, or (out of town) the space you're in's.
+            var active = county.Active;
+            var town = county.map.spaces.Find(sp => sp.kind == SpaceKind.Town && sp.townKey == TownKey);
+            Place? place = town?.place ?? (active != null && (active.kind == SpaceKind.Town || active.kind == SpaceKind.Station) ? active.place : (Place?)null);
+            var st = place != null ? stations.Find(x => x.town == place.Value) : null;
+            // A town off the line (a private one): the nearest station to you, so the way's always somewhere.
+            if (st == null)
+            {
+                var you = iso?.PlayerPosition;
+                if (active == null || you == null || stations.Count == 0) return null;
+                var w = active.ToWorld(you.Value);
+                st = stations.OrderBy(x => Geo.Dist(x.at, w)).First();
+            }
+            var foot = Porchlight.Rail.RailRide.CrossingFoot(st);
+            return (() => county?.Active is { } here ? here.ToLocal(foot) : (Vec2?)null, st.name + " station");
+        }
+
         /// <summary>Dev mode's unlocks: blank each time, and gone with the page.</summary>
         readonly HashSet<string> devUnlocks = new HashSet<string>();
 
@@ -3563,7 +3609,15 @@ namespace Porchlight.App
                     string town = TownKey;
                     try
                     {
-                        mission = new MissionPlay(id, info.title, story, iso, ModelLibrary.Instance, input, times) { OnUnlock = Unlock, OnRecord = seconds => KeepTime(town, id, seconds) };
+                        mission = new MissionPlay(id, info.title, story, iso, ModelLibrary.Instance, input, times)
+                        {
+                            OnUnlock = Unlock, OnRecord = seconds => KeepTime(town, id, seconds),
+                            OnTrainDoors = open => trainDoors = open, Station = StationHere, TrainAboard = TrainAboard,
+                            TrainNameOf = g => county?.Trains?.NameOf(g) ?? "",
+                            CanWalkAboard = () => county?.Trains?.CanWalkAboard ?? false,
+                            WalkingAboard = () => county?.Trains?.WalkingAboard ?? false,
+                            WalkAboard = () => county?.Trains?.WalkAboard() ?? false,
+                        };
                     }
                     catch (Exception e)
                     {

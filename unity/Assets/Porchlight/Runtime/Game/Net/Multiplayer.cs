@@ -614,7 +614,8 @@ namespace Porchlight.App
         /// <summary>Walk / run / jump, for the anim byte (others' clients mostly work it out from the motion).</summary>
         static int AnimOf(LocalState s)
         {
-            if (!string.IsNullOrEmpty(s.ride)) return Protocol.ANIM_RIDE;
+            // Aboard a train you walk about (its tag's only for the room: Remotes puts you aboard by it).
+            if (!string.IsNullOrEmpty(s.ride) && !s.ride.StartsWith("train:")) return Protocol.ANIM_RIDE;
             if (s.car != 0) return Protocol.ANIM_DRIVE;
             if (s.y > 0) return Protocol.ANIM_JUMP;
             if (s.speed > 2.5) return Protocol.ANIM_RUN;

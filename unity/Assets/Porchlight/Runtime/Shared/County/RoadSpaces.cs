@@ -18,6 +18,8 @@ namespace Porchlight.County
         const double OVERLAP = 10;
         /// <summary>A stretch draws (and plants) its ground this far either side of its road (tiles); the countryside the rest.</summary>
         const double DRAWN = CountyTerrain.FLAT - 2;
+        /// <summary>A highway's ground is open grass this far out from a station's (towards the road), to walk over to it from the verge.</summary>
+        const double FORECOURT_REACH = 10;
 
         /// <summary>A road space's town: grass, its roads, and which tiles the next stretch draws.</summary>
         public static TownModel Build(CountyMap map, Space s)
@@ -63,6 +65,128 @@ namespace Porchlight.County
                     }
             }
             for (int i = 0; i < into.Length; i++) if (into[i] > reach) into[i] = double.PositiveInfinity;
+        }
+
+        /// <summary>
+        /// A station's ground (Rail.RailLine.stations): its forecourt between the highway's verge and the line, open to walk
+        /// on; the tracks and past them the countryside's (the railway's drawn over it, and no one walks there); the island
+        /// platform and the crossing over the near track to it open again (its fences, RailRide.PlatformFence, keep you off
+        /// the track). Where the highway draws its verge, the highway's.
+        /// </summary>
+        /// <summary>How far a station's path keeps from its highway's middle (tiles): just off the highway's verge, on the station's ground.</summary>
+        public const double PATH_FROM = DRAWN + 2.5;
+
+        /// <summary>
+        /// A station's path (its space's own tiles): from its town's edge, beside the highway just off its verge, along to
+        /// the foot of the crossing over to the platform. Null if it has none (no line).
+        /// </summary>
+        public static List<Vec2> StationPath(CountyMap map, Space s)
+        {
+            var st = map.StationOf(s);
+            if (st == null) return null;
+            var hw = map.highways[st.highway];
+            var foot = Porchlight.Rail.RailRide.CrossingFoot(st);
+            int town = Porchlight.Rail.RailRide.TownEnd(st);
+            var toTown = Geo.Scale(st.along, town);
+            // Over towards the highway until just off its verge, then along beside it to the station's edge at the town.
+            // (Stepped, and kept a tile inside the station's ground: the highway may bend away from it.)
+            bool Inside(Vec2 p) => p.x >= s.x0 + 0.75 && p.y >= s.y0 + 0.75 && p.x <= s.x0 + s.width - 0.75 && p.y <= s.y0 + s.height - 0.75;
+            var beside = foot;
+            for (double o = 0.5; o < 60; o += 0.5)
+            {
+                var p = Geo.Add(foot, Geo.Scale(st.toRoad, o));
+                if (!Inside(p) || CountyMap.Nearest(hw, p).dist < PATH_FROM) break;
+                beside = p;
+            }
+            var end = beside;
+            for (double t = 0.5; t < 400; t += 0.5)
+            {
+                var p = Geo.Add(beside, Geo.Scale(toTown, t));
+                // Keeping off the highway's verge where it winds nearer.
+                var near = CountyMap.Nearest(hw, p);
+                if (near.dist < PATH_FROM) p = Geo.Add(p, Geo.Scale(st.toRoad, -(PATH_FROM - near.dist)));
+                // To the town's edge (the ground's edge that way): kept inside it every other way.
+                double ex = Math.Max(s.x0, Math.Min(s.x0 + s.width, p.x)), ey = Math.Max(s.y0, Math.Min(s.y0 + s.height, p.y));
+                bool past = toTown.x > 0.5 ? p.x > s.x0 + s.width : toTown.x < -0.5 ? p.x < s.x0 : toTown.y > 0.5 ? p.y > s.y0 + s.height : p.y < s.y0;
+                if (past) { end = new Vec2(ex, ey); break; }
+                if (!Inside(p) && !(toTown.x > 0.5 ? p.x > s.x0 + s.width - 0.75 : toTown.x < -0.5 ? p.x < s.x0 + 0.75 : toTown.y > 0.5 ? p.y > s.y0 + s.height - 0.75 : p.y < s.y0 + 0.75)) break;
+                end = p;
+            }
+            var pts = new List<Vec2> { s.ToLocal(end), s.ToLocal(beside), s.ToLocal(foot) };
+            // At the town's edge exactly, so it meets the town's ground.
+            var e = pts[0];
+            pts[0] = new Vec2(Math.Max(0, Math.Min(s.width, e.x)), Math.Max(0, Math.Min(s.height, e.y)));
+            if (Geo.Dist(pts[0], pts[1]) < 1) pts.RemoveAt(0);
+            return pts.Count >= 2 ? pts : null;
+        }
+
+        static IEnumerable<string> Station(CountyMap map, Space s, TownModel m)
+        {
+            var line = map.LineOf(s);
+            var st = map.StationOf(s);
+            m.foreign = new byte[s.width * s.height];
+            if (st == null)
+            {
+                for (int i = 0; i < m.foreign.Length; i++) m.foreign[i] = TownModel.COUNTRYSIDE;
+                yield break;
+            }
+            var hw = map.highways[st.highway];
+            // The line's points near the station: the nearest of these is the nearest of all.
+            var near = new List<(Vec2 a, Vec2 b, double s0)>();
+            for (int i = 1; i < line.points.Count; i++)
+            {
+                var a = line.points[i - 1];
+                if (a.x < s.x0 - 20 || a.y < s.y0 - 20 || a.x > s.x0 + s.width + 20 || a.y > s.y0 + s.height + 20) continue;
+                near.Add((a, line.points[i], line.at[i - 1]));
+            }
+            int nearSide = Porchlight.Rail.RailRide.NearSide(st);
+            double h = Porchlight.Rail.RailLine.PLATFORM / 2;
+            int town = Porchlight.Rail.RailRide.TownEnd(st);
+            var right = new Vec2(-st.along.y, st.along.x);
+            for (int y = 0; y < s.height; y++)
+            {
+                if (y % ROWS_A_STEP == ROWS_A_STEP - 1) yield return "/tiles";
+                for (int x = 0; x < s.width; x++)
+                {
+                    int i = y * s.width + x;
+                    var w = s.ToWorld(new Vec2(x + 0.5, y + 0.5));
+                    if (CountyMap.Nearest(hw, w).dist <= DRAWN)
+                    {
+                        m.foreign[i] = 1;
+                        continue;
+                    }
+                    // On the platform's straight: along it (t) and out towards the forecourt (l).
+                    var d = Geo.Sub(w, st.at);
+                    double t = Geo.Dot(d, st.along), l = Geo.Dot(d, right) * nearSide;
+                    bool platform = Math.Abs(t) <= h + 0.5 && Math.Abs(l) <= Porchlight.Rail.RailRide.HALF_WIDTH + 1;
+                    double ct = town * (h - Porchlight.Rail.RailRide.CROSSING / 2);
+                    bool crossing = Math.Abs(t - ct) <= Porchlight.Rail.RailRide.CROSSING / 2 + 0.5 && l >= 0 && l <= Porchlight.Rail.RailRide.CROSSING_OUT + 1;
+                    if (platform || crossing) continue;
+                    // Elsewhere: the tracks, and the far side of them, aren't the station's to walk.
+                    double best = double.PositiveInfinity, side = 0;
+                    foreach (var (a, b, _) in near)
+                    {
+                        var c = Geo.ClosestOnSegment(w, a, b);
+                        double dist = Geo.Dist(w, c.point);
+                        if (dist < best)
+                        {
+                            best = dist;
+                            var dir = Geo.Sub(b, a);
+                            side = Geo.Cross(dir, Geo.Sub(w, a));
+                        }
+                    }
+                    // Cross > 0: right of the clockwise way (y south).
+                    bool forecourtSide = Math.Sign(side) == nearSide;
+                    if (best <= Porchlight.Rail.RailLine.TRACK + 1.6 || !forecourtSide) m.foreign[i] = TownModel.COUNTRYSIDE;
+                }
+            }
+            // Nothing planted on a station's ground: its forecourt, path and platform are always clear.
+            m.bare = new bool[s.width * s.height];
+            for (int i = 0; i < m.bare.Length; i++) m.bare[i] = true;
+            var mid = s.ToLocal(Porchlight.Rail.RailRide.CrossingFoot(st));
+            m.center = mid;
+            m.downtown = mid;
+            m.spawn = mid;
         }
 
         /// <summary>The same, a share at a time (for the web, which has no threads), then `done` with it.</summary>
@@ -137,8 +261,32 @@ namespace Porchlight.County
                     bool overlap = other.x0 < s.x0 + s.width && s.x0 < other.x0 + other.width && other.y0 < s.y0 + s.height && s.y0 < other.y0 + other.height;
                     if (overlap) ends.Add(other);
                 }
+                // Between the verge and a station's ground (where the road winds away from it): open grass to walk over to it.
+                var forecourts = new List<(double x0, double y0, double x1, double y1)>();
+                foreach (var e in ends)
+                {
+                    var est = map.StationOf(e);
+                    if (est == null) continue;
+                    var to = est.toRoad;
+                    double fx0 = e.x0, fy0 = e.y0, fx1 = e.x0 + e.width, fy1 = e.y0 + e.height;
+                    if (to.x > 0.5) fx1 += FORECOURT_REACH; else if (to.x < -0.5) fx0 -= FORECOURT_REACH;
+                    if (to.y > 0.5) fy1 += FORECOURT_REACH; else if (to.y < -0.5) fy0 -= FORECOURT_REACH;
+                    forecourts.Add((fx0, fy0, fx1, fy1));
+                }
+                bool Forecourt(int i)
+                {
+                    var w = s.ToWorld(new Vec2(i % s.width + 0.5, i / s.width + 0.5));
+                    foreach (var (fx0, fy0, fx1, fy1) in forecourts) if (w.x >= fx0 && w.y >= fy0 && w.x <= fx1 && w.y <= fy1) return true;
+                    return false;
+                }
                 var verge = Geo.SimplifyRDP(line, 0.05, (a, b) => true);
                 m.foreign = new byte[s.width * s.height];
+                // Nothing planted between the road and a station's ground, so the way over to it is always clear.
+                if (forecourts.Count > 0)
+                {
+                    m.bare = new bool[s.width * s.height];
+                    for (int i = 0; i < m.bare.Length; i++) m.bare[i] = Forecourt(i);
+                }
                 int count = s.width * s.height;
                 // Whose each tile is: a town's, junction's or plot's at the ends; else the countryside's off the verge.
                 var ended = new bool[count];
@@ -175,7 +323,7 @@ namespace Porchlight.County
                         bool theirs = ended[i];
                         if (!theirs && toVerge[i] > DRAWN)
                         {
-                            m.foreign[i] = TownModel.COUNTRYSIDE;
+                            if (forecourts.Count == 0 || !Forecourt(i)) m.foreign[i] = TownModel.COUNTRYSIDE;
                             continue;
                         }
                         if (!theirs && toRoad != null)
@@ -197,6 +345,17 @@ namespace Porchlight.County
                     }
                 }
             }
+            else if (s.kind == SpaceKind.Station)
+            {
+                foreach (var part in Station(map, s, m)) yield return part;
+                // A path from the town's edge, beside the highway, to the crossing over to the platform.
+                var way = StationPath(map, s);
+                if (way != null)
+                {
+                    int a = Node(way[0]), b = Node(way[way.Count - 1]);
+                    g.edges.Add(new RoadEdge { id = g.edges.Count, from = a, to = b, kind = RoadKind.Path, points = way });
+                }
+            }
             else
             {
                 // A crossroads (or a bend, or a T) through the middle.
@@ -211,7 +370,7 @@ namespace Porchlight.County
                 m.downtown = mid;
             }
             m.roads = RoadGraphOps.Compact(g);
-            m.spawn = m.center;
+            if (s.kind != SpaceKind.Station) m.spawn = m.center;
             yield return "/roads";
             m = new RasterizeStage().Run(m, Rng.Stage(seed, "rasterize"));
             if (s.kind == SpaceKind.Highway)

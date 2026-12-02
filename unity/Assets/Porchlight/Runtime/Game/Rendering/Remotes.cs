@@ -270,6 +270,8 @@ namespace Porchlight.Rendering
 
         /// <summary>Where cars aren't drawn on this screen (a race course you're running), or null: a driver there, car and tag, and anyone riding with them.</summary>
         public Func<double, double, bool> Hidden;
+        /// <summary>Where someone aboard a train is (their ride "train:k:u:v": the space's terms, the way they face, the floor's height), from the trains here, or null.</summary>
+        public Func<string, (Vec2 at, double heading, double floor)?> OnTrain;
 
         /// <summary>Everyone (on foot too) hidden on this screen: a mission's deserted night.</summary>
         public bool HideAll;
@@ -312,6 +314,17 @@ namespace Porchlight.Rendering
                 w.y = p.z;
                 w.lift = p.y > 0.004 ? p.y : 0;
                 w.heading += Interp.TurnBetween(w.heading, p.yaw);
+                // Aboard a train: where this client has the train (what they send lags it, at its speed, by a train's length).
+                var aboard = OnTrain != null && r.state.ride != null && r.state.ride.StartsWith("train:") ? OnTrain(r.state.ride) : null;
+                if (aboard != null)
+                {
+                    w.x = aboard.Value.at.x;
+                    w.y = aboard.Value.at.y;
+                    w.heading = aboard.Value.heading;
+                    w.floor = aboard.Value.floor;
+                    w.speed = r.state.anim == Protocol.ANIM_RUN ? 4 : r.state.anim == Protocol.ANIM_WALK ? 2 : 0;
+                }
+                else w.floor = 0;
                 bool driving = r.state.anim == Protocol.ANIM_DRIVE && r.state.car > 0;
                 bool riding = r.state.anim == Protocol.ANIM_RIDE;
                 var act = Act.Parse(r.state.act);

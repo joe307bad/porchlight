@@ -22,6 +22,8 @@ const IN_TOWNS = 1, IN_PLAYERS = 2, IN_TAKEN = 3, IN_ASK = 4, IN_COMPANY = 5;
 const OUT_READY = 1, OUT_TICK = 2, OUT_LOOKS = 3, OUT_STATS = 4, OUT_LIFE = 5, OUT_ANSWER = 6;
 /** How long an ASK waits for its ANSWER (ms). */
 const ASK_MS = 2_000;
+/** How long a home-rail ask waits (ms). */
+const HOME_RAIL_MS = 15_000;
 const RECORD = 7;
 const RESTART_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
 
@@ -357,6 +359,28 @@ export class SimPool {
         resolve(answer);
       });
       this.workers[this.workerOf(town.id)].send(IN_ASK, json({ ask, town: town.id, kind, i, by }));
+    });
+  }
+
+  /**
+   * An account's own line (the Home Line, round its own towns), laid out by a worker as the game lays it out from
+   * the same towns (every town in the county: place, name, key and size). Null if it has none, or no answer.
+   */
+  homeRail(county: { place: string; name: string; key: string; width: number; height: number }[]): Promise<unknown> {
+    if (this.workers.length === 0) return Promise.resolve(null);
+    const ask = this.nextAsk++;
+    return new Promise((resolve) => {
+      // Longer than a town's asks: the first for a county lays the lines out (half a second or so).
+      const timer = setTimeout(() => {
+        this.asks.delete(ask);
+        resolve(null);
+      }, HOME_RAIL_MS);
+      timer.unref?.();
+      this.asks.set(ask, (answer) => {
+        clearTimeout(timer);
+        resolve(answer);
+      });
+      this.workers[0].send(IN_ASK, json({ ask, town: -1, kind: 'home-rail', i: 0, county }));
     });
   }
 

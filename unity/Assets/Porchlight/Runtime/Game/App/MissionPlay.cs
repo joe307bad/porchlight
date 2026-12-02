@@ -288,6 +288,48 @@ namespace Porchlight.App
         DriveGrid grid;
         /// <summary>The story's unlock (Catalog.UNLOCKS): the app keeps it.</summary>
         public Action<string> OnUnlock;
+
+        // The County Loop (set by the app, which has the county's trains) -----------------------------------
+
+        /// <summary>The trains' doors open (true) or shut (false) to you as the mission says; null once it's over (back to the unlock).</summary>
+        public Action<bool?> OnTrainDoors;
+        /// <summary>This town's station: where its way in starts (this space's terms, as it moves with you) and its name; null if there's none.</summary>
+        public Func<(Func<Vec2?> at, string name)?> Station;
+        /// <summary>The train you're aboard (RailRide.Global; -1: none), and a train's name.</summary>
+        public Func<int> TrainAboard;
+        public Func<int, string> TrainNameOf;
+        /// <summary>
+        /// Walking you aboard (Trains.Walk), while the story waits for you to board: could you be (at a station, a train in), are
+        /// you being, and start it (true if it did). Enter (or A) starts it.
+        /// </summary>
+        public Func<bool> CanWalkAboard, WalkingAboard, WalkAboard;
+        /// <summary>How many times you've got off a train (the app counts): @alighted is met once it's more than when @boarded was.</summary>
+        public int alightings;
+        int alightedBefore = int.MaxValue;
+
+        public void TrainDoors(bool open) => OnTrainDoors?.Invoke(open);
+
+        /// <summary>guide_station's label, while the way there waits for the railway (the county not built yet): tried again each frame.</summary>
+        string stationPending;
+
+        public string GuideStation(string label)
+        {
+            var st = Station?.Invoke();
+            if (st == null)
+            {
+                stationPending = label ?? "";
+                return "the station";
+            }
+            stationPending = null;
+            view.Guide(st.Value.at, string.IsNullOrEmpty(label) ? st.Value.name : label);
+            return st.Value.name;
+        }
+
+        public string TrainName()
+        {
+            int k = TrainAboard?.Invoke() ?? -1;
+            return k >= 0 ? TrainNameOf?.Invoke(k) ?? "" : "";
+        }
         /// <summary>A time the story keeps (record): the app sends it to the server, for this town.</summary>
         public Action<double> OnRecord;
         readonly Times times;
@@ -475,6 +517,7 @@ namespace Porchlight.App
         /// <summary>Over: everyone it put in the town, its marks and what rides on your car go, and the view is as it was.</summary>
         public void Dispose()
         {
+            OnTrainDoors?.Invoke(null);
             foreach (var p in people) DisposePerson(p);
             people.Clear();
             foreach (var r in roles.Values) ClearMark(r);
@@ -1259,6 +1302,7 @@ namespace Porchlight.App
 
         public void Guide(string role, string to, string label)
         {
+            stationPending = null;
             if (string.IsNullOrEmpty(role))
             {
                 view.Guide(null, null);
@@ -1637,6 +1681,13 @@ namespace Porchlight.App
         {
             if (wait == "countdown") return clock != null && clock.left <= 0;
             if (wait == "aboard") return view.DrivingMyCar;
+            if (wait == "boarded")
+            {
+                if ((TrainAboard?.Invoke() ?? -1) < 0) return false;
+                alightedBefore = alightings;
+                return true;
+            }
+            if (wait == "alighted") return alightings > alightedBefore;
             if (wait == "finished") return races.TryGetValue(role ?? "", out var race) && race.run.Finished;
             if (wait == "out") return fight.Out(role);
             if (wait == "doused") return fight.TakeDoused(role);
@@ -2220,6 +2271,8 @@ namespace Porchlight.App
         /// <summary>Talk to whoever's in reach (Enter, or the pad's A), else up to the turret if there's one: true if either.</summary>
         public bool TryTalk()
         {
+            // Waiting to board with a train in: Enter walks you aboard, before talking to whoever's about on the platform.
+            if (TryWalkAboard()) return true;
             if (TryJump()) return true;
             if (TryGift()) return true;
             var r = TalkTarget();
@@ -2230,10 +2283,26 @@ namespace Porchlight.App
             return true;
         }
 
+        /// <summary>The story's waiting for you to board a train (@boarded).</summary>
+        bool WaitingToBoard()
+        {
+            foreach (var w in script.Waits)
+                if (w.kind == "boarded") return true;
+            return false;
+        }
+
+        /// <summary>Walked aboard (Enter, or A) if the story's waiting for you to board and a train's in: true if so.</summary>
+        bool TryWalkAboard() => WaitingToBoard() && (WalkingAboard?.Invoke() == true || WalkAboard?.Invoke() == true);
+
         /// <summary>The prompt: how to talk to whoever's in reach, else the first of the story's hints whose condition holds.</summary>
         string Prompt()
         {
             if (fight.Manned) return fight.Prompt();
+            if (WaitingToBoard())
+            {
+                if (WalkingAboard?.Invoke() == true) return "Walking you aboard · move to stop";
+                if (CanWalkAboard?.Invoke() == true) return $"Press {(input.Connected ? "A" : "Enter")} to walk aboard";
+            }
             var r = TalkTarget();
             if (r != null) return $"Press {(input.Connected ? "A" : "Enter")} to talk to {r.name}";
             string jump = JumpPrompt(input.Connected ? "A" : "A (or Enter)");
@@ -2305,6 +2374,7 @@ namespace Porchlight.App
         public void Update(double dt)
         {
             dt = Math.Min(dt, 0.1);
+            if (stationPending != null) GuideStation(stationPending);
             // The conversation, from the pad (ExploreView leaves it the pad while it's on).
             var pad = input.Pad;
             if (script.Line != null && pad.Pressed(Button.A)) script.Advance();

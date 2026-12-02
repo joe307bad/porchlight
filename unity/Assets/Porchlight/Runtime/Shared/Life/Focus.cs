@@ -86,7 +86,11 @@ namespace Porchlight.Life
                 ["clock"] = Now,
                 ["time"] = TownClock.Format(Now),
                 ["name"] = NameOf(p.id),
-                ["who"] = KindText(p.kind),
+                ["who"] = !p.byTrain ? KindText(p.kind) : p.kind == PersonKind.CommuterIn
+                    ? $"Lives in {TownName(p.railTown)}, works here: in on the train (the County Loop), from the station out by {PlaceText(p.home, building)}"
+                    : $"Lives in town, works in {TownName(p.railTown)}: on the train (the County Loop), from the station out by {PlaceText(p.work, building)}",
+                ["railTown"] = p.railTown,
+                ["byTrain"] = p.byTrain,
                 ["household"] = HouseholdText(p),
                 ["home"] = PlaceMap(p.home, building),
                 ["work"] = p.kind == PersonKind.AtHome ? null : PlaceMap(p.work, building),
@@ -876,6 +880,15 @@ namespace Porchlight.Life
                 default:
                     return c.siren ? "A fire engine on a call, siren going" : c.state == CarState.AtStop ? "A fire engine at a call" : "A fire engine going back";
             }
+        }
+
+        /// <summary>A town's name from its seed ("ember-crossing": "Ember Crossing"), or "another town".</summary>
+        static string TownName(string seed)
+        {
+            if (string.IsNullOrEmpty(seed)) return "another town";
+            var words = seed.Split('-');
+            for (int i = 0; i < words.Length; i++) if (words[i].Length > 0) words[i] = char.ToUpperInvariant(words[i][0]) + words[i].Substring(1);
+            return string.Join(" ", words);
         }
 
         static string KindText(PersonKind k)

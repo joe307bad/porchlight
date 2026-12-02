@@ -4,11 +4,14 @@
 // that, then everything moving, batched by colour into one path a colour, and
 // only what's in view. Pan by dragging, zoom with the wheel or a pinch.
 
-import type { CountyMap } from './api.ts';
+import type { CountyMap, RailMap } from './api.ts';
 import { REACH, STOPPED, doing, type Layer, type PlayerView, type World } from './world.ts';
 import { streetLabels, type StreetLabel } from './streets.ts';
 import { PARK, ZONES, buildingIndexAt, describe, parkArea, parkAt } from './zoning.ts';
 import { congestionWidth, focusPoint, indoorRadius, indoors, lampColor, type CongestedStreet, type EntityFocus, type Signals, type TownLife } from './life.ts';
+
+/** Half a train's length (tiles): its three carriages (18.5) and a nose at each end (2 each), either side of its middle. */
+const TRAIN_HALF = 18.5 / 2 + 2;
 
 export interface Layers {
   roads: boolean;
@@ -110,6 +113,8 @@ interface StreetPaths {
   /** Each roundabout, county frame: its middle and the radius of its ring (tiles). */
   roundabouts: { x: number; y: number; r: number }[];
   highways: Path2D;
+  /** The County Loop and your own line: each one's line, and the distance along it at each of its points (for putting the trains on it). */
+  rails: { rail: RailMap; path: Path2D; at: number[]; colours: string[] }[];
   towns: CountyMap['towns'];
   spaces: Path2D;
   bounds: { x0: number; y0: number; x1: number; y1: number };
@@ -163,9 +168,26 @@ function buildPaths(map: CountyMap): StreetPaths {
   }
   const spaces = new Path2D();
   for (const s of map.spaces) spaces.rect(s.x0, s.y0, s.width, s.height);
+  // The County Loop's trains red and blue, your own line's green and gold (as in the game: Trains.STRIPE).
+  const rails: StreetPaths['rails'] = [];
+  for (const [r, colours] of [[map.rail, ['#c8553d', '#3d5ac8']], [map.homeRail, ['#3d8f5a', '#c89a3d']]] as const) {
+    if (!r) continue;
+    const path = new Path2D();
+    const at: number[] = [];
+    const rp = r.points;
+    // Distance along it at each point: the line's own (`r.at`, as the trains' `s` is measured), not the chords between
+    // its points, which cut every bend short and would put each train further behind the further round it is.
+    const given = r.at && r.at.length * 2 === rp.length ? r.at : null;
+    for (let i = 0; i + 1 < rp.length; i += 2) {
+      if (i === 0) path.moveTo(rp[0], rp[1]);
+      else path.lineTo(rp[i], rp[i + 1]);
+      at.push(given ? given[i / 2] : i === 0 ? 0 : at[at.length - 1] + Math.hypot(rp[i] - rp[i - 2], rp[i + 1] - rp[i - 1]));
+    }
+    rails.push({ rail: r, path, at, colours: [...colours] });
+  }
   // Paths under streets, streets under main roads.
   const streets = [...byKey.values()].sort((a, b) => b.kind - a.kind || a.width - b.width);
-  return { streets, zones, parks, parkMarks, roundabouts, highways, towns: map.towns, spaces, labels: streetLabels(map.towns), bounds: { x0, y0, x1, y1 } };
+  return { streets, zones, parks, parkMarks, roundabouts, highways, rails, towns: map.towns, spaces, labels: streetLabels(map.towns), bounds: { x0, y0, x1, y1 } };
 }
 
 export class MapRenderer {
@@ -754,6 +776,26 @@ export class MapRenderer {
     ctx.strokeStyle = '#3a4654';
     ctx.lineWidth = Math.max(2.4, 1.6 * px);
     ctx.stroke(this.paths.highways);
+    // The County Loop and your own line: a brown bed with pale sleepers, and each station's ground and platform.
+    for (const { rail, path } of this.paths.rails) {
+      ctx.strokeStyle = '#6e5d4c';
+      ctx.lineWidth = Math.max(5, 2.6 * px);
+      ctx.stroke(path);
+      ctx.setLineDash([Math.max(0.5, 1.5 * px), Math.max(1, 2.5 * px)]);
+      ctx.strokeStyle = '#d8ccb6';
+      ctx.lineWidth = Math.max(3.6, 1.8 * px);
+      ctx.stroke(path);
+      ctx.setLineDash([]);
+      for (const st of rail.stations) {
+        const [bx, by, bw, bh] = st.box;
+        ctx.fillStyle = 'rgba(196, 189, 175, 0.35)';
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.fillStyle = '#e8c547';
+        ctx.beginPath();
+        ctx.arc(st.at[0], st.at[1], Math.max(1.6, 3.5 * px), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     // What the buildings are for, under the streets.
     if (this.layers.zoning) {
       // The parks, under the buildings: green, edged lighter, so they read as parks and not as empty blocks.
@@ -961,8 +1003,61 @@ export class MapRenderer {
     this.drawCongestion(ctx, px);
     this.drawStops(ctx, view, px);
     this.drawSignals(ctx, view, px);
+    this.drawTrains(ctx, px);
     this.drawFocus(ctx, px);
     if (this.layers.players) this.drawPlayers(ctx, view, px);
+  }
+
+  /** Each line's two trains, where its timetable has them this second (the same clock the game's is: Shared/Rail/Timetable). */
+  private drawTrains(ctx: CanvasRenderingContext2D, px: number): void {
+    if (this.paths.rails.length === 0) return;
+    // In the county's tiles, as the lines under them are (what's drawn before may have left the screen's pixels).
+    this.toCounty(ctx);
+    for (const r of this.paths.rails) this.drawLineTrains(ctx, px, r);
+  }
+
+  private drawLineTrains(ctx: CanvasRenderingContext2D, px: number, { rail, at, colours }: StreetPaths['rails'][number]): void {
+    if (rail.trains.length === 0) return;
+    const pts = rail.points;
+    const pointAt = (s: number): [number, number] => {
+      s = ((s % rail.length) + rail.length) % rail.length;
+      let lo = 0, hi = at.length - 1;
+      while (hi - lo > 1) {
+        const m = (lo + hi) >> 1;
+        if (at[m] <= s) lo = m;
+        else hi = m;
+      }
+      const f = at[hi] > at[lo] ? (s - at[lo]) / (at[hi] - at[lo]) : 0;
+      return [pts[2 * lo] + (pts[2 * hi] - pts[2 * lo]) * f, pts[2 * lo + 1] + (pts[2 * hi + 1] - pts[2 * lo + 1]) * f];
+    };
+    const now = Date.now() / 1000;
+    rail.trains.forEach((t, k) => {
+      if (!(t.lap > 0) || t.s.length === 0) return;
+      const phase = (((now + (t.offset ?? 0)) % t.lap) + t.lap) % t.lap;
+      const i = Math.floor(phase) % t.s.length;
+      const a = t.s[i], b = t.s[(i + 1) % t.s.length];
+      // Across the line's start the samples wrap round: the shorter way between them.
+      let d = b - a;
+      if (d > rail.length / 2) d -= rail.length;
+      if (d < -rail.length / 2) d += rail.length;
+      const s = a + d * (phase - Math.floor(phase));
+      // The train: `s` is its middle (as the game has it), its 18.5 tiles of carriages and a 2-tile nose each end
+      // either side, drawn as a thick stroke along the line.
+      ctx.beginPath();
+      for (let k2 = 0; k2 <= 6; k2++) {
+        const [x, y] = pointAt(s + t.dir * TRAIN_HALF * (1 - (2 * k2) / 6));
+        if (k2 === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = colours[k % colours.length];
+      ctx.lineWidth = Math.max(2.2, 6 * px);
+      ctx.stroke();
+      const [fx, fy] = pointAt(s + t.dir * TRAIN_HALF);
+      ctx.fillStyle = '#f4efe4';
+      ctx.font = `${Math.max(2.5, 11 * px)}px sans-serif`;
+      ctx.fillText(t.name, fx + 6 * px, fy - 6 * px);
+    });
   }
 
   /** The congestion slider's streets: red over the road, wider the more they held cars up; each numbered as listed. */

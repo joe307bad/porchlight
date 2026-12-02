@@ -60,6 +60,7 @@ static class Program
         if (args.Length > 0 && args[0] == "plan") return TownPlanCheck.Run(args.Skip(1).ToArray());
         if (args.Length > 2 && args[0] == "traffic") return TrafficCheck(args[1], args[2]);
         if (args.Length > 0 && args[0] == "county") return CountyCheck.Run(args.Length > 1 ? args[1] : null);
+        if (args.Length > 0 && args[0] == "rail") return RailCheck.Run(args.Length > 1 ? args[1] : null);
         if (args.Length > 0 && args[0] == "doors") return CountyCheck.Doors();
         if (args.Length > 0 && args[0] == "arrivals")
         {
