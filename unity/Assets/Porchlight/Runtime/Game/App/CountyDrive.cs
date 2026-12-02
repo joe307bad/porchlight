@@ -977,6 +977,28 @@ namespace Porchlight.App
             var r = go.AddComponent<MeshRenderer>();
             r.sharedMaterial = Materials.Lit(GRASS);
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            // Under everything, a field reaching far past the county, a little lower than any ground: wherever nothing
+            // else draws the ground (a gap at a space's edge, under a bridge, a plot or the junction with nothing on it),
+            // it's grass you see, not the sky through a hole.
+            {
+                const double FAR = 6000;
+                float under = COUNTRY_Y - 0.3f;
+                var m = new Mesh { name = "under-field" };
+                m.SetVertices(new List<Vector3>
+                {
+                    Coords.Map(x0 - FAR, y0 - FAR, under), Coords.Map(x1 + FAR, y0 - FAR, under),
+                    Coords.Map(x1 + FAR, y1 + FAR, under), Coords.Map(x0 - FAR, y1 + FAR, under),
+                });
+                m.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
+                m.RecalculateNormals();
+                m.RecalculateBounds();
+                var field = new GameObject("under-field");
+                field.transform.SetParent(go.transform, false);
+                field.AddComponent<MeshFilter>().sharedMesh = m;
+                var fr = field.AddComponent<MeshRenderer>();
+                fr.sharedMaterial = r.sharedMaterial;
+                fr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
             // Under each hole, a plain field while what's there isn't built (a town too far off, or past the
             // MAX_TOWNS), so the far towns are grass in the haze rather than holes through to the sky.
             foreach (var s in holes)

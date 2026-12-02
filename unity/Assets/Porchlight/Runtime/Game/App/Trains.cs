@@ -195,7 +195,26 @@ namespace Porchlight.App
             UnityEngine.Object.Destroy(root);
         }
 
-        static long Moment => Porchlight.Life.TownClock.Now();
+        /// <summary>
+        /// The moment this frame, the same for everything in it: you aboard (placed in the view's step), the camera on you,
+        /// and the carriages (placed after the county's had its turn, which may have spent tens of milliseconds building).
+        /// Read afresh each time, a train at 40 tiles a second would be posed a tile or so from where you were, a different
+        /// amount every frame: the whole carriage shaking about you.
+        /// </summary>
+        static long Moment
+        {
+            get
+            {
+                if (Time.frameCount != momentFrame)
+                {
+                    momentFrame = Time.frameCount;
+                    moment = Porchlight.Life.TownClock.Now();
+                }
+                return moment;
+            }
+        }
+        static int momentFrame = -1;
+        static long moment;
 
         public bool Aboard => Riding != null;
 
