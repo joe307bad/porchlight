@@ -38,20 +38,22 @@ namespace Porchlight.App
         /// <summary>How high a carriage's floor is over its rails (tiles), and its walls and roof.</summary>
         const double FLOOR = 0.14, SILL = 0.42, LINTEL = 0.74, EAVES = 0.92, ROOF = 1.0;
         /// <summary>The track's parts: ballast's width, the rails' gauge (1.435 m) and how high they stand, sleepers' spacing.</summary>
-        const double BALLAST = 1.9, BALLAST_TOP = 1.3, GAUGE = 0.36, RAIL = 0.05, SLEEPERS = 0.6;
+        const double BALLAST = 1.9, BALLAST_TOP = 1.3, GAUGE = 0.36, RAIL = 0.035, SLEEPERS = 0.6;
         /// <summary>The ballast's top, and the sleepers' tops, over the line's level (tiles).</summary>
-        const double BED = 0.03, SLEEPER_TOP = 0.055;
+        const double BED = 0.012, SLEEPER_TOP = 0.03;
+        /// <summary>The rails' tops over the line's level; and the bottom of a carriage's body, clear above them (its wheels and bogies between).</summary>
+        const double RAIL_TOP = SLEEPER_TOP + RAIL, BASE = RAIL_TOP + 0.03;
         /// <summary>The track's drawn in pieces this long (tiles), so those out of view aren't drawn.</summary>
         const double CHUNK = 120;
         /// <summary>How far a door slides open (tiles), and how fast (a share a second).</summary>
         const double SLIDE = Carriage.DOOR * 0.95, DOOR_SPEED = 2.5;
         /// <summary>A carriage's corners cut back where it meets the next (so they swing past each other through a bend), the nose's length, a door's frame and a window's pillar.</summary>
-        const double CHAMFER = 0.4, NOSE = 2.0, DOOR_FRAME = 0.05, PILLAR = 0.07;
+        const double CHAMFER = 0.6, NOSE = 2.0, DOOR_FRAME = 0.05, PILLAR = 0.07;
         /// <summary>Half the gangway's width (through each end wall between carriages).</summary>
         const double GANGWAY_HALF = 0.28;
         /// <summary>How far a door's leaf stands out from the wall it slides along (tiles).</summary>
         const double DOOR_OUT = 0.03;
-        static readonly (double a, double b)[] BENCHES = { (0.35, 1.2), (2.0, 4.0), (4.8, 5.65) };
+        static readonly (double a, double b)[] BENCHES = { (0.58, 1.2), (2.0, 4.0), (4.8, 5.42) };
 
         const int BALLAST_C = 0x8a8178, SHOULDER_C = 0x77706a, SLEEPER_C = 0xa8a49c, SLEEPER_SIDE_C = 0x8c8881, CLIP_C = 0x3a3d42, RAIL_C = 0x5a4a40, RAIL_TOP_C = 0xb9bcc0;
         const int EMBANK_C = 0x7d8f55, DECK_C = 0x9a948a, PIER_C = 0xa49e94;
@@ -237,7 +239,10 @@ namespace Porchlight.App
                         var car = lv.cars[k][c];
                         var (at, f, h) = poses[c] = Train.CarPose(lv.line, ts, c);
                         car.body.transform.localPosition = Coords.Map(at.x, at.y, h);
-                        car.body.transform.localRotation = Quaternion.Euler(0, (float)(Math.Atan2(f.y, f.x) * 180 / Math.PI), 0);
+                        // Turned the way it faces, and tipped up or down a ramp to a bridge as its bogies are (about its +z: its
+                        // front, +x, up), so the rails never come up through its floor.
+                        double pitch = Math.Atan(Train.CarSlope(lv.line, ts, c)) * 180 / Math.PI;
+                        car.body.transform.localRotation = Quaternion.Euler(0, (float)(Math.Atan2(f.y, f.x) * 180 / Math.PI), (float)pitch);
                         // Your own train's roof is off, so you can see yourself aboard.
                         car.roof.SetActive(!yours);
                         // Its doors slide open on the platform's side (its left) only if they're open for you, or
@@ -588,7 +593,7 @@ namespace Porchlight.App
                                 b.Quad(P(Off(c0, a0, w), h0 + SLEEPER_TOP), P(Off(c1, a1, w), h1 + SLEEPER_TOP), P(Off(c1, a1, w), h1 + top - 0.03), P(Off(c0, a0, w), h0 + top - 0.03), RAIL_C, Facing(a0, f, 0));
                                 // The foot, a little wider, on the sleepers.
                                 double ft = g + f * 0.05;
-                                b.Quad(P(Off(c0, a0, w), h0 + SLEEPER_TOP + 0.012), P(Off(c1, a1, w), h1 + SLEEPER_TOP + 0.012), P(Off(c1, a1, ft), h1 + SLEEPER_TOP + 0.004), P(Off(c0, a0, ft), h0 + SLEEPER_TOP + 0.004), RAIL_C);
+                                b.Quad(P(Off(c0, a0, w), h0 + SLEEPER_TOP + 0.02), P(Off(c1, a1, w), h1 + SLEEPER_TOP + 0.02), P(Off(c1, a1, ft), h1 + SLEEPER_TOP + 0.012), P(Off(c0, a0, ft), h0 + SLEEPER_TOP + 0.012), RAIL_C);
                             }
                         }
                         s = s1;
@@ -609,7 +614,7 @@ namespace Porchlight.App
                             foreach (int f in new[] { -1, 1 })
                             {
                                 double o = g + f * 0.075;
-                                b.Quad(Q(-0.035, o - 0.02, SLEEPER_TOP + 0.02), Q(0.035, o - 0.02, SLEEPER_TOP + 0.02), Q(0.035, o + 0.02, SLEEPER_TOP + 0.02), Q(-0.035, o + 0.02, SLEEPER_TOP + 0.02), CLIP_C);
+                                b.Quad(Q(-0.035, o - 0.02, SLEEPER_TOP + 0.014), Q(0.035, o - 0.02, SLEEPER_TOP + 0.014), Q(0.035, o + 0.02, SLEEPER_TOP + 0.014), Q(-0.035, o + 0.02, SLEEPER_TOP + 0.014), CLIP_C);
                             }
                     }
                 }
@@ -724,13 +729,13 @@ namespace Porchlight.App
             double x0 = -hl + cb, x1 = hl - cf;
 
             // Underneath: the skirt, and a bogie at each end.
-            body.Box(-hl + 0.2, -hw + 0.08, hl - 0.2, hw - 0.08, 0.06, FLOOR - 0.01, UNDER_C);
+            body.Box(-hl + 0.2, -hw + 0.08, hl - 0.2, hw - 0.08, BASE, FLOOR - 0.01, UNDER_C);
             foreach (double bx in new[] { -Train.BOGIE, Train.BOGIE })
             {
-                body.Box(bx - 0.55, -hw + 0.12, bx + 0.55, hw - 0.12, 0.0, 0.07, BOGIE_C);
+                body.Box(bx - 0.55, -hw + 0.12, bx + 0.55, hw - 0.12, RAIL_TOP + 0.015, BASE + 0.02, BOGIE_C);
                 foreach (double wx in new[] { bx - 0.32, bx + 0.32 })
                     foreach (int sgn in new[] { -1, 1 })
-                        body.Box(wx - 0.12, sgn * GAUGE - 0.03, wx + 0.12, sgn * GAUGE + 0.03, -0.04, 0.09, WHEEL_C);
+                        body.Box(wx - 0.12, sgn * GAUGE - 0.03, wx + 0.12, sgn * GAUGE + 0.03, RAIL_TOP, BASE + 0.04, WHEEL_C);
             }
             // The floor: an aisle down the middle, a door's yellow-edged threshold at each door.
             inside.Rect(x0, -hw, x1, hw, FLOOR, FLOOR_C);
@@ -758,11 +763,11 @@ namespace Porchlight.App
                 spans.Add((from, x1));
                 foreach (var (a, bb) in spans)
                 {
-                    body.Box(a, y0, bb, y1, 0.05, SILL, BODY_C);
+                    body.Box(a, y0, bb, y1, BASE, SILL, BODY_C);
                     // The stripes, standing out from the wall's outer face (never sharing it).
                     double so0 = side < 0 ? y0 - 0.008 : y0 + 0.01, so1 = side < 0 ? y1 - 0.01 : y1 + 0.008;
                     body.Box(a, so0, bb, so1, SILL - 0.07, SILL - 0.025, stripe);
-                    body.Box(a, so0, bb, so1, 0.05, 0.1, stripe);
+                    body.Box(a, so0, bb, so1, BASE, BASE + 0.04, stripe);
                     body.Box(a, y0, bb, y1, LINTEL, EAVES, BODY_C);
                     // Pillars between the windows, and the panes.
                     int panes = Math.Max(1, (int)Math.Round((bb - a) / 1.0));
@@ -787,8 +792,8 @@ namespace Porchlight.App
                 foreach (double d in Carriage.DOORS)
                 {
                     double dl = -hl + d - Carriage.DOOR / 2, dr = -hl + d + Carriage.DOOR / 2;
-                    body.Box(dl - DOOR_FRAME, y0, dl, y1, 0.05, LINTEL + DOOR_FRAME, FRAME_C);
-                    body.Box(dr, y0, dr + DOOR_FRAME, y1, 0.05, LINTEL + DOOR_FRAME, FRAME_C);
+                    body.Box(dl - DOOR_FRAME, y0, dl, y1, BASE, LINTEL + DOOR_FRAME, FRAME_C);
+                    body.Box(dr, y0, dr + DOOR_FRAME, y1, BASE, LINTEL + DOOR_FRAME, FRAME_C);
                     body.Box(dl, y0, dr, y1, LINTEL, LINTEL + DOOR_FRAME, FRAME_C);
                     body.Box(dl - DOOR_FRAME, y0, dr + DOOR_FRAME, y1, LINTEL + DOOR_FRAME, EAVES, BODY_C);
                     double ly0 = side < 0 ? -hw - 0.02 : hw, ly1 = side < 0 ? -hw : hw + 0.02;
@@ -808,7 +813,7 @@ namespace Porchlight.App
                     var p = new V3(end * hl, 0, side * (hw - ch));
                     var q = new V3(end * (hl - ch), 0, side * hw);
                     var n = new V3(end, 0, side);
-                    foreach (var (h0, h1, col) in new[] { (0.05, SILL - 0.07, BODY_C), (SILL - 0.07, SILL - 0.025, stripe), (SILL - 0.025, EAVES, BODY_C) })
+                    foreach (var (h0, h1, col) in new[] { (BASE, SILL - 0.07, BODY_C), (SILL - 0.07, SILL - 0.025, stripe), (SILL - 0.025, EAVES, BODY_C) })
                     {
                         body.Quad(new V3(p.x, h0, p.y), new V3(q.x, h0, q.y), new V3(q.x, h1, q.y), new V3(p.x, h1, p.y), col, n);
                         body.Quad(new V3(p.x, h0, p.y), new V3(q.x, h0, q.y), new V3(q.x, h1, q.y), new V3(p.x, h1, p.y), WALL_IN_C, new V3(-n.x, 0, -n.y));
@@ -824,7 +829,7 @@ namespace Porchlight.App
                 double ew = hw - ch;
                 if (outer)
                 {
-                    body.Box(ex0, -hw, ex1, hw, 0.05, EAVES, BODY_C);
+                    body.Box(ex0, -hw, ex1, hw, BASE, EAVES, BODY_C);
                     // The cab's door in it, and the nose beyond.
                     double fx = end < 0 ? ex1 : ex0 - 0.004, fx1 = end < 0 ? ex1 + 0.004 : ex0;
                     body.Box(fx, -0.25, fx1, 0.25, FLOOR, LINTEL, FRAME_C);
@@ -832,8 +837,8 @@ namespace Porchlight.App
                 }
                 else
                 {
-                    body.Box(ex0, -ew, ex1, -GANGWAY_HALF, 0.05, EAVES, BODY_C);
-                    body.Box(ex0, GANGWAY_HALF, ex1, ew, 0.05, EAVES, BODY_C);
+                    body.Box(ex0, -ew, ex1, -GANGWAY_HALF, BASE, EAVES, BODY_C);
+                    body.Box(ex0, GANGWAY_HALF, ex1, ew, BASE, EAVES, BODY_C);
                     body.Box(ex0, -GANGWAY_HALF, ex1, GANGWAY_HALF, 0.7, EAVES, BODY_C);
                 }
             }
@@ -883,17 +888,17 @@ namespace Porchlight.App
                     }
                     double l0 = -Carriage.DOOR / 2, l1 = Carriage.DOOR / 2;
                     // The leaf: below and above its window, and either side of it.
-                    Part(l0, l1, -0.012, DOOR_OUT, 0.06, SILL, DOOR_C);
+                    Part(l0, l1, -0.012, DOOR_OUT, BASE + 0.005, SILL, DOOR_C);
                     Part(l0, l1, -0.012, DOOR_OUT, LINTEL - 0.05, LINTEL, DOOR_C);
                     Part(l0, l0 + 0.07, -0.012, DOOR_OUT, SILL, LINTEL - 0.05, DOOR_C);
                     Part(l1 - 0.07, l1, -0.012, DOOR_OUT, SILL, LINTEL - 0.05, DOOR_C);
                     // Its stripe, the rubber at its leading edge, a handle, and a step plate at its foot: each proud of it.
                     Part(l0, l1, 0, DOOR_OUT + 0.008, SILL - 0.07, SILL - 0.025, stripe);
                     double edge = d < Carriage.LENGTH / 2 ? l0 : l1 - 0.03;
-                    Part(edge, edge + 0.03, 0, DOOR_OUT + 0.012, 0.06, LINTEL, SEAL_C);
+                    Part(edge, edge + 0.03, 0, DOOR_OUT + 0.012, BASE + 0.005, LINTEL, SEAL_C);
                     double hx = d < Carriage.LENGTH / 2 ? l0 + 0.1 : l1 - 0.12;
                     Part(hx, hx + 0.02, 0, DOOR_OUT + 0.025, SILL - 0.2, SILL - 0.04, GRAB_C);
-                    Part(l0, l1, 0, DOOR_OUT + 0.008, 0.06, 0.1, STEP_C);
+                    Part(l0, l1, 0, DOOR_OUT + 0.008, BASE + 0.005, BASE + 0.04, STEP_C);
                     // Its window, in the middle of its thickness: clear of the wall it slides over.
                     double gy = side * (hw + DOOR_OUT * 0.6);
                     Pane(pane, l0 + 0.07, l1 - 0.07, gy, SILL, LINTEL - 0.05, side);
@@ -938,7 +943,7 @@ namespace Porchlight.App
                 double s = (double)i / N;
                 double x = end * (hl + s * NOSE);
                 double w = hw * (1 - 0.82 * Math.Pow(s, 1.8));
-                double zb = 0.05 + 0.12 * s * s;
+                double zb = BASE + 0.1 * s * s;
                 double zt = ROOF - (ROOF - 0.32) * Math.Pow(s, 1.25);
                 double zc = (zb + zt) / 2, hz = (zt - zb) / 2;
                 for (int j = 0; j < M; j++)
@@ -981,11 +986,11 @@ namespace Porchlight.App
             foreach (int sgn in new[] { -1, 1 })
             {
                 double y = sgn * w;
-                b.Quad(new V3(-0.5, 0.06, y), new V3(0.5, 0.06, y), new V3(0.5, EAVES - 0.04, y), new V3(-0.5, EAVES - 0.04, y), BELLOWS_C, new V3(0, 0, sgn));
-                b.Quad(new V3(-0.5, 0.06, y), new V3(0.5, 0.06, y), new V3(0.5, EAVES - 0.04, y), new V3(-0.5, EAVES - 0.04, y), BELLOWS_IN_C, new V3(0, 0, -sgn));
+                b.Quad(new V3(-0.5, BASE, y), new V3(0.5, BASE, y), new V3(0.5, EAVES - 0.04, y), new V3(-0.5, EAVES - 0.04, y), BELLOWS_C, new V3(0, 0, sgn));
+                b.Quad(new V3(-0.5, BASE, y), new V3(0.5, BASE, y), new V3(0.5, EAVES - 0.04, y), new V3(-0.5, EAVES - 0.04, y), BELLOWS_IN_C, new V3(0, 0, -sgn));
                 // Its folds.
                 foreach (double fx in new[] { -0.25, 0.0, 0.25 })
-                    b.Box(fx - 0.03, y - 0.012, fx + 0.03, y + 0.012, 0.06, EAVES - 0.04, BELLOWS_FOLD_C);
+                    b.Box(fx - 0.03, y - 0.012, fx + 0.03, y + 0.012, BASE, EAVES - 0.04, BELLOWS_FOLD_C);
             }
             b.Rect(-0.5, -w, 0.5, w, FLOOR - 0.02, FLOOR_C);
             return b.Build("bellows", parent, false);

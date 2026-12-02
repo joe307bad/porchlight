@@ -99,13 +99,16 @@ namespace Porchlight.Rendering
         /// <summary>How far into the open view it is (eased, so it doesn't snap on the way out of a town).</summary>
         float open;
         /// <summary>
-        /// A ring of haze round the camera, just inside its far plane, from the ground's level down: past the far plane
-        /// there's only the camera's background (the sky's colour), so below the horizon you'd see sky through the gap
-        /// between the last of the land drawn and the horizon. The ring fills it with the haze the land fades into.
+        /// A ring round the camera, just inside its far plane, standing from the ground up to the camera's own height
+        /// (the horizon): past the far plane there's only the camera's background (the sky's colour), so a look that
+        /// skims the fields out past it would see sky below the horizon. Every such look meets the ring first. It's the
+        /// haze the land fades into (with the fog on), or the far fields' own green (without it, looking down from above).
         /// </summary>
         GameObject horizon;
         Material horizonMaterial;
         static readonly int HorizonColor = Shader.PropertyToID("_BaseColor");
+        /// <summary>The far fields' green, lit by day (the countryside's grass, CountyDrive.GRASS, as it looks out there).</summary>
+        static readonly Color FarFields = new Color(0.47f, 0.64f, 0.36f);
 
         void Horizon(float o)
         {
@@ -124,8 +127,8 @@ namespace Porchlight.Rendering
                 {
                     float a = 2 * Mathf.PI * i / SEGMENTS;
                     var dir = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
-                    verts.Add(dir + Vector3.up * 0);
-                    verts.Add(dir + Vector3.down);
+                    verts.Add(dir);
+                    verts.Add(dir + Vector3.up);
                 }
                 for (int i = 0; i < SEGMENTS; i++)
                 {
@@ -150,10 +153,11 @@ namespace Porchlight.Rendering
             horizon.SetActive(true);
             float radius = camera.farClipPlane * 0.93f;
             var at = camera.transform.position;
-            // Its top just under the countryside's ground (y 0), down far enough to fill any view down to the horizon.
-            horizon.transform.position = new Vector3(at.x, -0.06f, at.z);
+            // From just under the countryside's ground (y 0) up to the camera's eye: the horizon, seen from there.
+            const float FOOT = -0.5f;
+            horizon.transform.position = new Vector3(at.x, FOOT, at.z);
             horizon.transform.rotation = Quaternion.identity;
-            horizon.transform.localScale = new Vector3(radius, radius, radius);
+            horizon.transform.localScale = new Vector3(radius, Mathf.Max(1, at.y - FOOT), radius);
         }
 
         public void Update(double dusk, bool night, bool fog, double fogNear, double fogFar, Vector3 focus,
@@ -187,7 +191,8 @@ namespace Porchlight.Rendering
             RenderSettings.fogColor = Color.Lerp(sky, Color.Lerp(Color.Lerp(DayHorizon, NightHorizon, d), sky, 0.45f), 0.6f * o);
             RenderSettings.fogStartDistance = (float)fogNear;
             RenderSettings.fogEndDistance = (float)fogFar;
-            if (horizon != null && horizon.activeSelf) horizonMaterial.SetColor(HorizonColor, RenderSettings.fogColor);
+            if (horizon != null && horizon.activeSelf)
+                horizonMaterial.SetColor(HorizonColor, fog ? RenderSettings.fogColor : Color.Lerp(FarFields, sky, 0.3f) * Mathf.Lerp(1, 0.35f, d));
 
             heavens.Update(d, night, fog, (float)fogNear, focus, roomLight != null);
 

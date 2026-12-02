@@ -336,15 +336,34 @@ namespace Porchlight.Rail
         {
             // On its two bogies, each on the rails: the carriage is the chord between them, so through a bend its
             // ends swing in towards the next one's along the curve rather than out across it.
-            double mid = Carriage.CarStart(c) + Carriage.LENGTH / 2;
-            double s = st.s + st.dir * (mid - Carriage.MID_U);
+            var (sf, sb) = Bogies(line, st, c);
             int side = Side(st.dir);
-            var front = line.TrackAt(s + st.dir * BOGIE, side);
-            var back = line.TrackAt(s - st.dir * BOGIE, side);
+            var front = line.TrackAt(sf, side);
+            var back = line.TrackAt(sb, side);
             double fx = front.x - back.x, fy = front.y - back.y, n = Math.Sqrt(fx * fx + fy * fy);
-            var f = n > 1e-9 ? new Vec2(fx / n, fy / n) : new Vec2(line.Along(s).x * st.dir, line.Along(s).y * st.dir);
-            double h = (line.Height(s + BOGIE) + line.Height(s - BOGIE)) / 2;
+            var a = line.Along((sf + sb) / 2);
+            var f = n > 1e-9 ? new Vec2(fx / n, fy / n) : new Vec2(a.x * st.dir, a.y * st.dir);
+            double h = (line.Height(sf) + line.Height(sb)) / 2;
             return (new Vec2((front.x + back.x) / 2, (front.y + back.y) / 2), f, h);
+        }
+
+        /// <summary>
+        /// Where carriage `c`'s front and back bogies are (the middle's `s` beside each): spaced along the train's own
+        /// track, not the middle, so through a bend on the inside track the carriages aren't bunched into each other.
+        /// </summary>
+        static (double front, double back) Bogies(RailLine line, TrainState st, int c)
+        {
+            int side = Side(st.dir);
+            double mid = Carriage.CarStart(c) + Carriage.LENGTH / 2;
+            double t = line.TrackDist(st.s, side) + st.dir * (mid - Carriage.MID_U);
+            return (line.MiddleAt(t + st.dir * BOGIE, side), line.MiddleAt(t - st.dir * BOGIE, side));
+        }
+
+        /// <summary>How steeply carriage `c` climbs towards its front (rise over run): up or down a ramp to a bridge.</summary>
+        public static double CarSlope(RailLine line, TrainState st, int c)
+        {
+            var (sf, sb) = Bogies(line, st, c);
+            return (line.Height(sf) - line.Height(sb)) / (2 * BOGIE);
         }
 
         /// <summary>A point in the train's terms (u along it from its back, v across from its left) in the world, and its height.</summary>
@@ -353,8 +372,8 @@ namespace Porchlight.Rail
             int c = Carriage.CarAt(u);
             var (at, f, h) = CarPose(line, st, c);
             double du = u - (Carriage.CarStart(c) + Carriage.LENGTH / 2), dv = v - Carriage.MID_V;
-            // Right of the way the carriage faces, with y south: (-f.y, f.x).
-            return (new Vec2(at.x + f.x * du - f.y * dv, at.y + f.y * du + f.x * dv), h);
+            // Right of the way the carriage faces, with y south: (-f.y, f.x). Higher towards its front up a ramp.
+            return (new Vec2(at.x + f.x * du - f.y * dv, at.y + f.y * du + f.x * dv), h + CarSlope(line, st, c) * du);
         }
 
         /// <summary>A world point in the train's terms (the carriage nearest it): for stepping aboard a standing train.</summary>

@@ -131,6 +131,9 @@ namespace Porchlight.Explore
     /// </summary>
     public sealed class Follow
     {
+        /// <summary>Faster than this (tiles a second) is a jump: three times the train's cruise.</summary>
+        public const double MAX_SPEED = 120;
+
         public double ax, ay, az;
         double lx, ly, lz;
         double gx, gy, gz;
@@ -140,11 +143,11 @@ namespace Porchlight.Explore
 
         /// <summary>
         /// Anything faster than `maxSpeed` (tiles a second) in a frame is taken for a jump and eased over.
-        /// It sits well above the fastest thing you can drive (a boosted car, 17.7): a threshold just under a
-        /// car's top speed had frames flicking between "jumped" and "moving" as their length wobbled, and the
-        /// close camera's look point lurched back and forth (the view nodding up and down) at full boost.
+        /// It sits well above the fastest thing that carries you (a boosted car, 17.7; a train, Timetable.CRUISE 40):
+        /// a threshold near a top speed had frames flicking between "jumped" and "moving" as their length wobbled,
+        /// and the camera lurched back and forth. At the train's 40 that shook the whole carriage about you.
         /// </summary>
-        public Follow(double rate, double maxSpeed = 40)
+        public Follow(double rate, double maxSpeed = MAX_SPEED)
         {
             this.rate = rate;
             this.maxSpeed = maxSpeed;

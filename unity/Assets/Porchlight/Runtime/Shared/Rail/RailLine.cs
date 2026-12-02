@@ -127,6 +127,66 @@ namespace Porchlight.Rail
             return new Vec2(p.x - d.y * TRACK * side, p.y + d.x * TRACK * side);
         }
 
+        // Distance along a track -------------------------------------------------------------------------------------
+        //
+        // `s` is distance along the line's middle. Each track runs TRACK to one side of it, so through a bend the inner
+        // track is shorter and the outer longer: a train's carriages are spaced along their own track (Train.CarPose),
+        // or through a tight bend on the inside they'd be bunched into each other, and on the outside pulled apart.
+
+        const double TRACK_STEP = 0.5;
+        readonly double[][] trackTables = new double[2][];
+
+        /// <summary>Distance along track `side` at each TRACK_STEP of `s` (worked out once).</summary>
+        double[] TrackTable(int side)
+        {
+            int k = side < 0 ? 0 : 1;
+            var t = trackTables[k];
+            if (t != null) return t;
+            int n = Math.Max(1, (int)Math.Ceiling(length / TRACK_STEP));
+            t = new double[n + 1];
+            var prev = TrackAt(0, side);
+            for (int i = 1; i <= n; i++)
+            {
+                var p = TrackAt(Math.Min(length, i * TRACK_STEP), side);
+                t[i] = t[i - 1] + Geo.Dist(prev, p);
+                prev = p;
+            }
+            return trackTables[k] = t;
+        }
+
+        /// <summary>How long track `side` is, all the way round.</summary>
+        public double TrackLength(int side)
+        {
+            var t = TrackTable(side);
+            return t[t.Length - 1];
+        }
+
+        /// <summary>How far along track `side` the point beside `s` on the middle is.</summary>
+        public double TrackDist(double s, int side)
+        {
+            var t = TrackTable(side);
+            s = Wrap(s);
+            int i = Math.Min(t.Length - 2, (int)(s / TRACK_STEP));
+            double s0 = i * TRACK_STEP, s1 = Math.Min(length, (i + 1) * TRACK_STEP);
+            return t[i] + (t[i + 1] - t[i]) * (s1 > s0 ? (s - s0) / (s1 - s0) : 0);
+        }
+
+        /// <summary>The middle's `s` beside the point `d` along track `side` (any `d`: it wraps round).</summary>
+        public double MiddleAt(double d, int side)
+        {
+            var t = TrackTable(side);
+            double total = t[t.Length - 1];
+            d = Numbers.Mod(d, total);
+            int lo = 0, hi = t.Length - 1;
+            while (hi - lo > 1)
+            {
+                int m = (lo + hi) / 2;
+                if (t[m] <= d) lo = m; else hi = m;
+            }
+            double s0 = lo * TRACK_STEP, s1 = Math.Min(length, hi * TRACK_STEP);
+            return Wrap(s0 + (s1 - s0) * (t[hi] > t[lo] ? (d - t[lo]) / (t[hi] - t[lo]) : 0));
+        }
+
         /// <summary>The track's height at `s` (tiles): up over each highway it crosses, on the ground elsewhere.</summary>
         public double Height(double s)
         {
@@ -175,6 +235,7 @@ namespace Porchlight.Rail
         /// <summary>Works out `at` and `bend` from `points` (closing the loop if it isn't).</summary>
         public void Measure()
         {
+            trackTables[0] = trackTables[1] = null;
             if (points.Count > 1 && Geo.Dist(points[0], points[points.Count - 1]) > 1e-9) points.Add(points[0]);
             at.Clear();
             bend.Clear();

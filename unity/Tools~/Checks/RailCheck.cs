@@ -96,6 +96,29 @@ static class RailCheck
 
         // Bends: the tightest, and how slow they make the train.
         double tightest = line.bend.Max();
+        // The camera takes anything faster than Follow.MAX_SPEED for a jump: a train near it shakes the carriage about you.
+        if (Timetable.CRUISE * 2 > Porchlight.Explore.Follow.MAX_SPEED) Fail($"the train's cruise ({Timetable.CRUISE}) is too near the camera's jump speed ({Porchlight.Explore.Follow.MAX_SPEED})");
+        // Carriages spaced along their own track: through every bend (inside track or out), one's front bogie is as far
+        // from the next one's back bogie as on the straight, never bunched up on the inside of a bend or pulled apart outside.
+        {
+            var ctt = new Timetable(line);
+            double want = Carriage.LENGTH + Carriage.GAP - 2 * Train.BOGIE, worst = 0;
+            for (int k = 0; k < Timetable.TRAINS; k++)
+                for (double ph = 0; ph < ctt.lap[k]; ph += 0.5)
+                {
+                    var ts = ctt.StateAt(k, ph);
+                    for (int c = 0; c + 1 < Carriage.CARS; c++)
+                    {
+                        var (a0, f0, _) = Train.CarPose(line, ts, c);
+                        var (a1, f1, _) = Train.CarPose(line, ts, c + 1);
+                        var front = new Vec2(a0.x + f0.x * Train.BOGIE, a0.y + f0.y * Train.BOGIE);
+                        var back = new Vec2(a1.x - f1.x * Train.BOGIE, a1.y - f1.y * Train.BOGIE);
+                        worst = Math.Max(worst, Math.Abs(Geo.Dist(front, back) - want));
+                    }
+                }
+            Console.WriteLine($"carriages: bogies {N(want)} tiles apart across each gangway, within {worst:0.000}");
+            if (worst > 0.1) Fail($"carriages' bogies {worst:0.00} tiles out of place through a bend");
+        }
         Console.WriteLine($"tightest bend: radius {N(1 / Math.Max(1e-9, tightest))} tiles (taken at {N(Math.Min(Timetable.CRUISE, Math.Sqrt(Timetable.LATERAL / Math.Max(1e-9, tightest))))} tiles/s)");
         for (int i = 0; i < line.bend.Count; i++)
             if (line.bend[i] > 1.0 / 12) Console.WriteLine($"  tight: radius {N(1 / line.bend[i])} at {N(line.at[Math.Min(i, line.at.Count - 1)])} along ({N(line.points[i].x)},{N(line.points[i].y)})");
