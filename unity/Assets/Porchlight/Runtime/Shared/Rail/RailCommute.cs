@@ -1,6 +1,6 @@
-// Who commutes by train: a town's life (People.cs) sends a share of those who
-// work out of town on foot out through the gate its station's by, instead of
-// driving out of any gate. Every runner of a town's life (the sim, each game,
+// Where commuters by train leave a town: its life (People.cs) sends those its
+// tickets say work in another town (RailCommuters) on foot out through the gate
+// its station's by, and takes those coming in through it. Every runner of a town's life (the sim, each game,
 // the checks) has to agree on who they are, before any county is laid out (a
 // town's life starts with the town), so the gate each public town's station
 // is by is kept here by the town's seed, and `Checks rail` holds it to the

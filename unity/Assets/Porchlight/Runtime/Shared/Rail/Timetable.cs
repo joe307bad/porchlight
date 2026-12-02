@@ -41,10 +41,10 @@ namespace Porchlight.Rail
     public sealed class Timetable
     {
         public const int TRAINS = 2;
-        /// <summary>Tiles a second (96 m/s: well above a boosted car's 17.7), and tiles a second² either way.</summary>
-        public const double CRUISE = 24, ACCEL = 1.4, BRAKE = 1.6;
+        /// <summary>Tiles a second (160 m/s, a bullet train's: twice and more a boosted car's 17.7), and tiles a second² either way.</summary>
+        public const double CRUISE = 40, ACCEL = 2.6, BRAKE = 2.8;
         /// <summary>How hard it takes a bend (tiles/s²): a bend of radius r is taken at √(LATERAL · r) at most.</summary>
-        public const double LATERAL = 7;
+        public const double LATERAL = 11;
         /// <summary>Seconds at each station, and when in that the doors open and close.</summary>
         public const double DWELL = 22, DOORS_OPEN = 1.5, DOORS_CLOSE = DWELL - 3.5;
         /// <summary>How long before it leaves a train's doors shut (s).</summary>
@@ -324,14 +324,23 @@ namespace Porchlight.Rail
         /// <summary>Which track a train runs on: the one on its right (+1 the clockwise train's own; -1 the other's).</summary>
         public static int Side(int dir) => dir;
 
+        /// <summary>Each bogie's distance from its carriage's middle (tiles).</summary>
+        public const double BOGIE = 2.3;
+
         /// <summary>Carriage `c`'s middle (world), the way its front faces (unit), and its height (tiles), for a train at `st`.</summary>
         public static (Vec2 at, Vec2 facing, double height) CarPose(RailLine line, TrainState st, int c)
         {
+            // On its two bogies, each on the rails: the carriage is the chord between them, so through a bend its
+            // ends swing in towards the next one's along the curve rather than out across it.
             double mid = Carriage.CarStart(c) + Carriage.LENGTH / 2;
             double s = st.s + st.dir * (mid - Carriage.MID_U);
-            var p = line.TrackAt(s, Side(st.dir));
-            var a = line.Along(s);
-            return (p, new Vec2(a.x * st.dir, a.y * st.dir), line.Height(s));
+            int side = Side(st.dir);
+            var front = line.TrackAt(s + st.dir * BOGIE, side);
+            var back = line.TrackAt(s - st.dir * BOGIE, side);
+            double fx = front.x - back.x, fy = front.y - back.y, n = Math.Sqrt(fx * fx + fy * fy);
+            var f = n > 1e-9 ? new Vec2(fx / n, fy / n) : new Vec2(line.Along(s).x * st.dir, line.Along(s).y * st.dir);
+            double h = (line.Height(s + BOGIE) + line.Height(s - BOGIE)) / 2;
+            return (new Vec2((front.x + back.x) / 2, (front.y + back.y) / 2), f, h);
         }
 
         /// <summary>A point in the train's terms (u along it from its back, v across from its left) in the world, and its height.</summary>

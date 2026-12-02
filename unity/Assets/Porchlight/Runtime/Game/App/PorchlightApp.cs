@@ -3601,6 +3601,9 @@ namespace Porchlight.App
                             OnUnlock = Unlock, OnRecord = seconds => KeepTime(town, id, seconds),
                             OnTrainDoors = open => trainDoors = open, Station = StationHere, TrainAboard = TrainAboard,
                             TrainNameOf = g => county?.Trains?.NameOf(g) ?? "",
+                            CanWalkAboard = () => county?.Trains?.CanWalkAboard ?? false,
+                            WalkingAboard = () => county?.Trains?.WalkingAboard ?? false,
+                            WalkAboard = () => county?.Trains?.WalkAboard() ?? false,
                         };
                     }
                     catch (Exception e)

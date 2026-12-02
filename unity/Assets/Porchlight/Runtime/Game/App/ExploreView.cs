@@ -1,7 +1,7 @@
 // The explorable 3D town: an orthographic
 // camera at an isometric-style pitch orbiting the player between 12 fixed
 // headings (Q / E), tilted through fixed stops (Z / X), turned to look down the
-// street (F), and a close-up chase camera (V). WASD or the arrows walk (or
+// street (F), swung round behind you (Tab), and a close-up chase camera (V). WASD or the arrows walk (or
 // auto-walk wanders the sidewalks), G / B gets in and out of cars, doors swing
 // open into furnished ground floors, townsfolk stroll and traffic drives, and
 // day and night blend with the street lamps (a few faulty) lighting up. Other
@@ -858,6 +858,12 @@ namespace Porchlight.App
         public Func<string, (Vec2 at, double heading, double floor)?> RemoteOnTrain;
         /// <summary>What to say at a station or aboard a train (a mission's prompt comes first), or null.</summary>
         public Func<string> TrainPrompt;
+        /// <summary>
+        /// Something walking you on foot (Trains.Walk: across the platform and aboard): the way it pushes you this step (this
+        /// space's terms, its length the share of a run, as a stick's), or null to stand. Any move of your own lets go of it
+        /// (set back to null), as does it.
+        /// </summary>
+        public Func<Vec2?> WalkFor;
 
         /// <summary>You, put where something else says (aboard a train): this space's terms, the way you face, how fast you're going, how high you stand.</summary>
         public void PlaceYou(Vec2 at, double heading, double speed, double floor)
@@ -2479,6 +2485,27 @@ namespace Porchlight.App
             SetStop(Orbit.StopLookingAlong(dir));
         }
 
+        /// <summary>
+        /// The camera swung round behind the way you face (Tab, or a click of the right stick), on foot, at the wheel or
+        /// aboard a train: overhead, to straight behind you (not the nearest of its stops), eased round as every turn is.
+        /// </summary>
+        public void CameraBehind()
+        {
+            var p = player;
+            if (p == null) return;
+            if (room != null)
+            {
+                roomTurn = 0;
+                return;
+            }
+            if (mode == CameraMode.Close)
+            {
+                chaseSwing = InCar ? 0 : Orbit.ShortestTurn(chaseYawNow, Orbit.ChaseYaw(p.heading));
+                return;
+            }
+            targetYaw += Orbit.ShortestTurn(targetYaw, Orbit.ChaseYaw(p.heading));
+        }
+
         public int CameraStop => Orbit.NearestStop(targetYaw);
 
         void SetStop(int k) => targetYaw += Orbit.ShortestTurn(targetYaw, Orbit.StopYaw(k));
@@ -2537,6 +2564,12 @@ namespace Porchlight.App
                 if (!repeat) LookAlongWalk();
                 return;
             }
+            // Tab (the big map's own while it's open: the town or the county).
+            if (code == Key.Tab)
+            {
+                if (!repeat && !overlay.MapOpen) CameraBehind();
+                return;
+            }
             if (code == Key.G || code == Key.B)
             {
                 if (!repeat) ToggleCar();
@@ -2549,6 +2582,7 @@ namespace Porchlight.App
                 return;
             }
             if (!KEYS.ContainsKey(code)) return;
+            WalkFor = null;
             if (autoDrive != null)
             {
                 autoDrive = null;
@@ -2652,6 +2686,7 @@ namespace Porchlight.App
             // The one place the pad's buttons are given their jobs (RT / LT, A held to boost and RT to sprint are read in Tick).
             if (s.Pressed(Button.A) && !(OnPadA?.Invoke() ?? false)) Jump();
             if (s.Pressed(Button.LeftStick)) sprintLatch = true;
+            if (s.Pressed(Button.RightStick)) CameraBehind();
             var actions = new[] { (Button.B, PadAction.Car), (Button.X, PadAction.Center), (Button.Y, PadAction.Night), (Button.View, PadAction.NewCharacter) };
             foreach (var (b, action) in actions) if (s.Pressed(b)) OnPadAction?.Invoke(action);
             if (s.Pressed(Button.Menu)) ToggleMap();
@@ -2795,6 +2830,9 @@ namespace Porchlight.App
                 double k = Controls.WalkShare(Numbers.Hypot(inputV.x, inputV.y));
                 if (p != null) p.barrier = Fences ?? Platform;
                 var push = d != null ? new Vec2(d.Value.x * k, d.Value.y * k) : (Vec2?)null;
+                // Walked for (aboard a train), till you move yourself.
+                if (WalkFor != null && steering) WalkFor = null;
+                if (p != null && WalkFor != null) push = WalkFor();
                 if (p != null && OnFoot != null && OnFoot(push, dt)) { }
                 else p?.Update(push, dt, world.model, open, world.solids, walkPaved);
             }

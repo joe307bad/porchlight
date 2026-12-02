@@ -278,8 +278,11 @@ namespace Porchlight.Life
         public Role role;
         public int age;
         public bool hasCar;
-        /// <summary>Works out of town and goes by train: on foot out through the station's gate and back, never the car (LifeOptions.stationSide).</summary>
+        /// <summary>Goes by train: on foot out through the station's gate and back (or in and out, coming to work here), never the car (Rail.RailCommuters).</summary>
         public bool byTrain;
+        /// <summary>By train to or from another town on the line: their ticket's number (Rail.Ticket.index; -1 none), and that other town (its seed).</summary>
+        public int railTicket = -1;
+        public string railTown;
         /// <summary>Their car (Car id), -1 if none.</summary>
         public int car = -1;
         public Where where;

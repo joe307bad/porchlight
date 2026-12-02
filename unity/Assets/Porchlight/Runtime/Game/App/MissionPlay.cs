@@ -298,6 +298,11 @@ namespace Porchlight.App
         /// <summary>The train you're aboard (RailRide.Global; -1: none), and a train's name.</summary>
         public Func<int> TrainAboard;
         public Func<int, string> TrainNameOf;
+        /// <summary>
+        /// Walking you aboard (Trains.Walk), while the story waits for you to board: could you be (at a station, a train in), are
+        /// you being, and start it (true if it did). Enter (or A) starts it.
+        /// </summary>
+        public Func<bool> CanWalkAboard, WalkingAboard, WalkAboard;
         /// <summary>How many times you've got off a train (the app counts): @alighted is met once it's more than when @boarded was.</summary>
         public int alightings;
         int alightedBefore = int.MaxValue;
@@ -2269,12 +2274,23 @@ namespace Porchlight.App
             if (TryJump()) return true;
             if (TryGift()) return true;
             var r = TalkTarget();
-            if (r == null) return fight.TryMount();
+            if (r == null) return TryWalkAboard() || fight.TryMount();
             r.talked = true;
             var you = view.PlayerPosition.Value;
             r.person.walker.heading = DetMath.Atan2(you.x - r.person.walker.x, you.y - r.person.walker.y);
             return true;
         }
+
+        /// <summary>The story's waiting for you to board a train (@boarded).</summary>
+        bool WaitingToBoard()
+        {
+            foreach (var w in script.Waits)
+                if (w.kind == "boarded") return true;
+            return false;
+        }
+
+        /// <summary>Walked aboard (Enter, or A) if the story's waiting for you to board and a train's in: true if so.</summary>
+        bool TryWalkAboard() => WaitingToBoard() && (WalkingAboard?.Invoke() == true || WalkAboard?.Invoke() == true);
 
         /// <summary>The prompt: how to talk to whoever's in reach, else the first of the story's hints whose condition holds.</summary>
         string Prompt()
@@ -2285,6 +2301,11 @@ namespace Porchlight.App
             string jump = JumpPrompt(input.Connected ? "A" : "A (or Enter)");
             if (jump != null) return jump;
             if (GiftTarget() != null) return $"Press {(input.Connected ? "A" : "Enter")} to put the present under the tree";
+            if (WaitingToBoard())
+            {
+                if (WalkingAboard?.Invoke() == true) return "Walking you aboard · move to stop";
+                if (CanWalkAboard?.Invoke() == true) return $"Press {(input.Connected ? "A" : "Enter")} to walk aboard";
+            }
             foreach (var h in hints)
                 if (HintShows(h)) return h.text;
             return null;

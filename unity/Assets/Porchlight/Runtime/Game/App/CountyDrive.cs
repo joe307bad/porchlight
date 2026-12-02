@@ -1309,7 +1309,8 @@ namespace Porchlight.App
                 wantRoom = want;
                 wantSince = Now;
             }
-            if (want == Net.RoomKey || Now - wantSince < ROOM_SETTLE_MS) return;
+            // Aboard a train there's no turning back over the line: into the next room at once.
+            if (want == Net.RoomKey || Now - wantSince < (Trains?.Aboard == true ? 0 : ROOM_SETTLE_MS)) return;
             EnterRoomAt(want, at);
         }
 

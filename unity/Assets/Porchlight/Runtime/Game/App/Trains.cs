@@ -33,25 +33,39 @@ using Space = Porchlight.County.Space;
 
 namespace Porchlight.App
 {
-    public sealed class Trains
+    public sealed partial class Trains
     {
         /// <summary>How high a carriage's floor is over its rails (tiles), and its walls and roof.</summary>
         const double FLOOR = 0.14, SILL = 0.42, LINTEL = 0.74, EAVES = 0.92, ROOF = 1.0;
         /// <summary>The track's parts: ballast's width, the rails' gauge (1.435 m) and how high they stand, sleepers' spacing.</summary>
-        const double BALLAST = 1.5, GAUGE = 0.36, RAIL = 0.07, SLEEPERS = 0.6;
+        const double BALLAST = 1.9, BALLAST_TOP = 1.3, GAUGE = 0.36, RAIL = 0.05, SLEEPERS = 0.6;
+        /// <summary>The ballast's top, and the sleepers' tops, over the line's level (tiles).</summary>
+        const double BED = 0.03, SLEEPER_TOP = 0.055;
+        /// <summary>The overhead line: the contact wire's height over the rails, masts this far apart and this far out from the middle, the wire drawn in pieces this long.</summary>
+        const double WIRE = ROOF + 0.3, MASTS = 30, MAST_OUT = RailLine.TRACK + 1.2, WIRE_STEP = 5;
         /// <summary>The track's drawn in pieces this long (tiles), so those out of view aren't drawn.</summary>
         const double CHUNK = 120;
         /// <summary>How far a door slides open (tiles), and how fast (a share a second).</summary>
         const double SLIDE = Carriage.DOOR * 0.95, DOOR_SPEED = 2.5;
+        /// <summary>A carriage's corners cut back where it meets the next (so they swing past each other through a bend), the nose's length, a door's frame and a window's pillar.</summary>
+        const double CHAMFER = 0.4, NOSE = 2.0, DOOR_FRAME = 0.05, PILLAR = 0.07;
+        /// <summary>Half the gangway's width (through each end wall between carriages).</summary>
+        const double GANGWAY_HALF = 0.28;
+        static readonly (double a, double b)[] BENCHES = { (0.35, 1.2), (2.0, 4.0), (4.8, 5.65) };
 
-        const int BALLAST_C = 0x8a8178, SLEEPER_C = 0x5e4630, RAIL_C = 0x4c4f55, EMBANK_C = 0x7d8f55, DECK_C = 0x9a948a, PIER_C = 0xa49e94;
-        const int PLATFORM_C = 0xc4bdaf, EDGE_C = 0xe8c547, BOARDS_C = 0x8b6b45, CANOPY_C = 0x40525e, POST_C = 0x55595e;
+        const int BALLAST_C = 0x8a8178, SHOULDER_C = 0x77706a, SLEEPER_C = 0xa8a49c, SLEEPER_SIDE_C = 0x8c8881, CLIP_C = 0x3a3d42, RAIL_C = 0x5a4a40, RAIL_TOP_C = 0xb9bcc0;
+        const int EMBANK_C = 0x7d8f55, DECK_C = 0x9a948a, PIER_C = 0xa49e94, MAST_C = 0x6f757b, WIRE_C = 0x3b3226;
+        const int PLATFORM_C = 0xc4bdaf, PLATFORM_FACE_C = 0xa59e92, EDGE_C = 0xe8c547, TACTILE_C = 0xd9b84a, BOARDS_C = 0x8b6b45, POST_C = 0x55595e, LAMP_C = 0xfff1c8;
         /// <summary>The boards: their housing and screen, and the lettering's amber.</summary>
         const int HOUSING_C = 0x2b3036, SCREEN_C = 0x0c0e10;
         static readonly Color LED = new Color(1f, 0.74f, 0.25f);
         /// <summary>How often a board near you says the time again (s), and one further off (than BOARD_NEAR tiles).</summary>
         const double BOARD_EVERY = 0.5, BOARD_FAR_EVERY = 10, BOARD_NEAR = 160;
-        const int BODY_C = 0xe9e1cf, UNDER_C = 0x2f3236, GLASS_C = 0x5d7487, GLASS_GLOW = 0xffe4a3, FLOOR_C = 0x8c7f70, SEAT_C = 0x6b3b3b, ROOF_C = 0xb7b2a8, DOOR_C = 0xd8d0bd;
+        const int BODY_C = 0xf2f1ec, UNDER_C = 0x3a3e44, BOGIE_C = 0x26282c, WHEEL_C = 0x55585e, GLASS_C = 0x9fc3dc, FLOOR_C = 0x8c8478, AISLE_C = 0x6f6a63;
+        const int SEAT_C = 0x2f5d8a, SEAT_BASE_C = 0x404449, ARM_C = 0x5a5f66, ROOF_C = 0xd9d7d0, DOOR_C = 0xe6e4dd, FRAME_C = 0x4a4f56, SEAL_C = 0x1c1d20;
+        const int RACK_C = 0xa8acb2, GRAB_C = 0xc9ccd1, STEP_C = 0x8d9096, WALL_IN_C = 0xd8d4ca, LAMP_OFF_C = 0x6b5a2c, DOOR_LAMP_C = 0xffb02e;
+        const int CEILING_C = 0xf4f1e6, CEILING_GLOW = 0xfff4d6, CAB_GLASS_C = 0x1b2530, HEADLAMP_C = 0xfff6d8, PANTO_C = 0x50555b;
+        const int BELLOWS_C = 0x2e3135, BELLOWS_IN_C = 0x3c4045, BELLOWS_FOLD_C = 0x24272a;
         /// <summary>Each train's stripe: the County Loop's red and blue, your own line's green and gold.</summary>
         static readonly int[] STRIPE = { 0xc8553d, 0x3d5ac8, 0x3d8f5a, 0xc89a3d };
 
@@ -63,6 +77,8 @@ namespace Porchlight.App
             public RailRide ride;
             public readonly List<Car>[] cars = { new List<Car>(), new List<Car>() };
             public readonly List<Board>[] carBoards = { new List<Board>(), new List<Board>() };
+            /// <summary>Each train's bellows, one between each two of its carriages.</summary>
+            public readonly List<GameObject>[] bellows = { new List<GameObject>(), new List<GameObject>() };
             /// <summary>Its train `k` as one number across both lines (RailRide.Global).</summary>
             public int Global(int k) => RailRide.Global(line.index, k);
         }
@@ -120,13 +136,23 @@ namespace Porchlight.App
                 BuildTrack(lv.line);
                 foreach (var st in lv.line.stations) BuildPlatform(lv, st);
                 for (int k = 0; k < Timetable.TRAINS; k++)
+                {
                     for (int c = 0; c < Carriage.CARS; c++) lv.cars[k].Add(BuildCar(lv, k, c));
+                    for (int c = 0; c < Carriage.CARS - 1; c++) lv.bellows[k].Add(BuildBellows(root.transform));
+                }
             }
             view.OnFoot = OnFoot;
             view.TrainTag = () => Riding?.ride.RideTag() ?? "";
             view.TrainPrompt = Prompt;
             view.RemoteOnTrain = Remote;
+            RidersBuild();
         }
+
+        /// <summary>The townsfolk riding the trains to work and back (Trains.Riders.cs): built once, then placed each frame.</summary>
+        partial void RidersBuild();
+        partial void RidersUpdate(long now, double dt);
+        /// <summary>Walking you aboard on your own (Trains.Walk.cs): each frame, before the station's own step.</summary>
+        partial void WalkUpdate(long now, double dt);
 
         /// <summary>The County Loop.</summary>
         public RailLine line => lines[0].line;
@@ -179,6 +205,7 @@ namespace Porchlight.App
         public void Update(double dt)
         {
             long now = Moment;
+            var poses = new (Vec2 at, Vec2 f, double h)[Carriage.CARS];
             var riding = Riding;
             foreach (var lv in lines)
                 for (int k = 0; k < Timetable.TRAINS; k++)
@@ -189,7 +216,7 @@ namespace Porchlight.App
                     for (int c = 0; c < Carriage.CARS; c++)
                     {
                         var car = lv.cars[k][c];
-                        var (at, f, h) = Train.CarPose(lv.line, ts, c);
+                        var (at, f, h) = poses[c] = Train.CarPose(lv.line, ts, c);
                         car.body.transform.localPosition = Coords.Map(at.x, at.y, h);
                         car.body.transform.localRotation = Quaternion.Euler(0, (float)(Math.Atan2(f.y, f.x) * 180 / Math.PI), 0);
                         // Your own train's roof is off, so you can see yourself aboard.
@@ -201,9 +228,26 @@ namespace Porchlight.App
                         car.open = target > car.open ? Math.Min(1, car.open + dt * DOOR_SPEED) : Math.Max(0, car.open - dt * DOOR_SPEED);
                         foreach (var (t, shut, dir) in car.doors) t.localPosition = shut + dir * (float)(car.open * SLIDE);
                     }
+                    // The bellows: stretched from one carriage's front end to the next one's back.
+                    for (int c = 0; c < Carriage.CARS - 1; c++)
+                    {
+                        var (a0, f0, h0) = poses[c];
+                        var (a1, f1, h1) = poses[c + 1];
+                        double half = Carriage.LENGTH / 2;
+                        var p = new Vec2(a0.x + f0.x * half, a0.y + f0.y * half);
+                        var q = new Vec2(a1.x - f1.x * half, a1.y - f1.y * half);
+                        double dx = q.x - p.x, dy = q.y - p.y, len = Math.Sqrt(dx * dx + dy * dy);
+                        if (len < 0.02) { dx = f0.x + f1.x; dy = f0.y + f1.y; }
+                        var t = lv.bellows[k][c].transform;
+                        t.localPosition = Coords.Map((p.x + q.x) / 2, (p.y + q.y) / 2, (h0 + h1) / 2);
+                        t.localRotation = Quaternion.Euler(0, (float)(Math.Atan2(dy, dx) * 180 / Math.PI), 0);
+                        t.localScale = new Vector3((float)Math.Max(0.02, len + 0.1), 1, 1);
+                    }
                 }
+            WalkUpdate(now, dt);
             Station(now);
             Boards(now, dt);
+            RidersUpdate(now, dt);
         }
 
         // The boards -----------------------------------------------------------------------------------------
@@ -480,42 +524,120 @@ namespace Porchlight.App
 
         static V3 P(Vec2 p, double h) => new V3(p.x, h, p.y);
 
+        /// <summary>A step along the line: a tile through bends, longer where it runs straight.</summary>
+        static double StepAt(RailLine line, double s, double to)
+        {
+            var a = line.Along(s);
+            var b = line.Along(Math.Min(to, s + 4));
+            return a.x * b.x + a.y * b.y > 0.9997 ? Math.Min(4, to - s) : Math.Min(1, to - s);
+        }
+
+        /// <summary>Is `s` within `d` of any station's middle, or any bridge (along the line)?</summary>
+        static bool Near(RailLine line, double s, double station, double bridge)
+        {
+            foreach (var st in line.stations) if (Math.Abs(line.Wrap(s - st.s + line.length / 2) - line.length / 2) < station) return true;
+            foreach (var br in line.bridges) if (Math.Abs(line.Wrap(s - br.s + line.length / 2) - line.length / 2) < bridge) return true;
+            return false;
+        }
+
         void BuildTrack(RailLine line)
         {
             for (double from = 0; from < line.length; from += CHUNK)
             {
                 var b = new MeshBuilder(palette);
                 double to = Math.Min(line.length, from + CHUNK);
+                Vec2 Off(Vec2 c, Vec2 a, double o) => new Vec2(c.x - a.y * o, c.y + a.x * o);
+                V3 Facing(Vec2 a, double sgn, double up) => new V3(-a.y * sgn, up, a.x * sgn);
                 foreach (int side in new[] { -1, 1 })
                 {
-                    double step = 1;
-                    for (double s = from; s < to - 1e-6; s += step)
+                    for (double s = from; s < to - 1e-6;)
                     {
-                        double s1 = Math.Min(to, s + step);
+                        double s1 = s + StepAt(line, s, to);
                         double h0 = line.Height(s), h1 = line.Height(s1);
                         var c0 = line.TrackAt(s, side);
                         var c1 = line.TrackAt(s1, side);
                         var a0 = line.Along(s);
                         var a1 = line.Along(s1);
-                        Vec2 Off(Vec2 c, Vec2 a, double o) => new Vec2(c.x - a.y * o, c.y + a.x * o);
-                        // Ballast, then each rail (its top, and its outer face).
-                        b.Quad(P(Off(c0, a0, -BALLAST / 2), h0 + 0.02), P(Off(c1, a1, -BALLAST / 2), h1 + 0.02), P(Off(c1, a1, BALLAST / 2), h1 + 0.02), P(Off(c0, a0, BALLAST / 2), h0 + 0.02), BALLAST_C);
+                        // A strip `o0`..`o1` across the track, at heights `e0` (inner edge) and `e1` (outer), facing up or out.
+                        void Strip(double o0, double o1, double e0, double e1, int color, V3? facing = null) =>
+                            b.Quad(P(Off(c0, a0, o0), h0 + e0), P(Off(c1, a1, o0), h1 + e0), P(Off(c1, a1, o1), h1 + e1), P(Off(c0, a0, o1), h0 + e1), color, facing);
+                        // The ballast: a flat top, and its shoulders sloping down to the ground either side.
+                        Strip(-BALLAST_TOP / 2, BALLAST_TOP / 2, BED, BED, BALLAST_C);
+                        Strip(-BALLAST / 2, -BALLAST_TOP / 2, 0.005, BED, SHOULDER_C, Facing(a0, -1, 2));
+                        Strip(BALLAST_TOP / 2, BALLAST / 2, BED, 0.005, SHOULDER_C, Facing(a0, 1, 2));
+                        // Each rail: its head (top and both faces) and its web down to the sleepers.
                         foreach (double g in new[] { -GAUGE, GAUGE })
                         {
-                            b.Quad(P(Off(c0, a0, g - 0.03), h0 + RAIL), P(Off(c1, a1, g - 0.03), h1 + RAIL), P(Off(c1, a1, g + 0.03), h1 + RAIL), P(Off(c0, a0, g + 0.03), h0 + RAIL), RAIL_C);
-                            double o = g + 0.03 * Math.Sign(g);
-                            b.Quad(P(Off(c0, a0, o), h0 + 0.03), P(Off(c1, a1, o), h1 + 0.03), P(Off(c1, a1, o), h1 + RAIL), P(Off(c0, a0, o), h0 + RAIL), RAIL_C, new V3(-a0.y * Math.Sign(g), 0, a0.x * Math.Sign(g)));
+                            double top = SLEEPER_TOP + RAIL;
+                            Strip(g - 0.028, g + 0.028, top, top, RAIL_TOP_C);
+                            foreach (int f in new[] { -1, 1 })
+                            {
+                                double o = g + f * 0.028, w = g + f * 0.01;
+                                b.Quad(P(Off(c0, a0, o), h0 + top - 0.03), P(Off(c1, a1, o), h1 + top - 0.03), P(Off(c1, a1, o), h1 + top), P(Off(c0, a0, o), h0 + top), RAIL_C, Facing(a0, f, 0));
+                                b.Quad(P(Off(c0, a0, w), h0 + SLEEPER_TOP), P(Off(c1, a1, w), h1 + SLEEPER_TOP), P(Off(c1, a1, w), h1 + top - 0.03), P(Off(c0, a0, w), h0 + top - 0.03), RAIL_C, Facing(a0, f, 0));
+                                // The foot, a little wider, on the sleepers.
+                                double ft = g + f * 0.05;
+                                b.Quad(P(Off(c0, a0, w), h0 + SLEEPER_TOP + 0.012), P(Off(c1, a1, w), h1 + SLEEPER_TOP + 0.012), P(Off(c1, a1, ft), h1 + SLEEPER_TOP + 0.004), P(Off(c0, a0, ft), h0 + SLEEPER_TOP + 0.004), RAIL_C);
+                            }
                         }
+                        s = s1;
                     }
-                    // Sleepers.
+                    // Sleepers: concrete blocks bedded in the ballast, a clip each side of each rail.
                     for (double s = Math.Ceiling(from / SLEEPERS) * SLEEPERS; s < to; s += SLEEPERS)
                     {
-                        double h = line.Height(s) + 0.035;
+                        double h = line.Height(s);
                         var c = line.TrackAt(s, side);
                         var a = line.Along(s);
                         var r = new Vec2(-a.y, a.x);
-                        Vec2 Q(double t, double o) => new Vec2(c.x + a.x * t + r.x * o, c.y + a.y * t + r.y * o);
-                        b.Quad(P(Q(-0.06, -0.55), h), P(Q(0.06, -0.55), h), P(Q(0.06, 0.55), h), P(Q(-0.06, 0.55), h), SLEEPER_C);
+                        V3 Q(double t, double o, double hh) => P(new Vec2(c.x + a.x * t + r.x * o, c.y + a.y * t + r.y * o), h + hh);
+                        double w = 0.07, l = 0.56;
+                        b.Quad(Q(-w, -l, SLEEPER_TOP), Q(w, -l, SLEEPER_TOP), Q(w, l, SLEEPER_TOP), Q(-w, l, SLEEPER_TOP), SLEEPER_C);
+                        b.Quad(Q(-w, -l, BED), Q(-w, l, BED), Q(-w, l, SLEEPER_TOP), Q(-w, -l, SLEEPER_TOP), SLEEPER_SIDE_C, new V3(-a.x, 0, -a.y));
+                        b.Quad(Q(w, -l, BED), Q(w, l, BED), Q(w, l, SLEEPER_TOP), Q(w, -l, SLEEPER_TOP), SLEEPER_SIDE_C, new V3(a.x, 0, a.y));
+                        foreach (double g in new[] { -GAUGE, GAUGE })
+                            foreach (int f in new[] { -1, 1 })
+                            {
+                                double o = g + f * 0.075;
+                                b.Quad(Q(-0.035, o - 0.02, SLEEPER_TOP + 0.02), Q(0.035, o - 0.02, SLEEPER_TOP + 0.02), Q(0.035, o + 0.02, SLEEPER_TOP + 0.02), Q(-0.035, o + 0.02, SLEEPER_TOP + 0.02), CLIP_C);
+                            }
+                    }
+                    // The contact wire over the track, sagging a little between each mast.
+                    for (double s = Math.Ceiling(from / WIRE_STEP) * WIRE_STEP; s < to; s += WIRE_STEP)
+                    {
+                        double s1 = Math.Min(line.length, s + WIRE_STEP);
+                        double sag(double x) => 0.05 * Math.Sin(Math.PI * Numbers.Mod(x, MASTS) / MASTS);
+                        var p0 = line.TrackAt(s, side);
+                        var p1 = line.TrackAt(s1, side);
+                        double w0 = line.Height(s) + WIRE - sag(s), w1 = line.Height(s1) + WIRE - sag(s1);
+                        var a = line.Along(s);
+                        double o = 0.012;
+                        b.Quad(P(new Vec2(p0.x - a.y * o, p0.y + a.x * o), w0), P(new Vec2(p1.x - a.y * o, p1.y + a.x * o), w1), P(new Vec2(p1.x + a.y * o, p1.y - a.x * o), w1), P(new Vec2(p0.x + a.y * o, p0.y - a.x * o), w0), WIRE_C, new V3(0, -1, 0));
+                        b.Quad(P(p0, w0 + 0.025), P(p1, w1 + 0.025), P(p1, w1 - 0.002), P(p0, w0 - 0.002), WIRE_C, new V3(-a.y, 0, a.x));
+                    }
+                }
+                // Masts each side, outside the tracks, every so often (none on a platform's crossing or by a bridge),
+                // an arm out over each track to its wire.
+                for (double s = Math.Ceiling(from / MASTS) * MASTS; s < to; s += MASTS)
+                {
+                    if (Near(line, s, RailLine.PLATFORM / 2 + 5, 8)) continue;
+                    double h = line.Height(s);
+                    var m = line.PointAt(s);
+                    var a = line.Along(s);
+                    foreach (int sgn in new[] { -1, 1 })
+                    {
+                        double o = sgn * MAST_OUT;
+                        var p = Off(m, a, o);
+                        b.Box(p.x - 0.07, p.y - 0.07, p.x + 0.07, p.y + 0.07, h, h + WIRE + 0.35, MAST_C);
+                        b.Box(p.x - 0.13, p.y - 0.13, p.x + 0.13, p.y + 0.13, h, h + 0.12, PIER_C);
+                        // The arm, out over this side's track (TRACK from the middle) and a little past it.
+                        var q = Off(m, a, sgn * (RailLine.TRACK - 0.3));
+                        double ah = h + WIRE + 0.25;
+                        b.Quad(P(Off(p, a, 0.03), ah), P(Off(q, a, 0.03), ah), P(Off(q, a, -0.03), ah), P(Off(p, a, -0.03), ah), MAST_C);
+                        b.Quad(P(Off(p, a, 0), ah - 0.05), P(Off(q, a, 0), ah - 0.05), P(Off(q, a, 0), ah), P(Off(p, a, 0), ah), MAST_C, new V3(a.x, 0, a.y));
+                        b.Quad(P(Off(p, a, 0), ah - 0.05), P(Off(q, a, 0), ah - 0.05), P(Off(q, a, 0), ah), P(Off(p, a, 0), ah), MAST_C, new V3(-a.x, 0, -a.y));
+                        // The dropper down to the wire.
+                        var tk = Off(m, a, sgn * RailLine.TRACK);
+                        b.Box(tk.x - 0.015, tk.y - 0.015, tk.x + 0.015, tk.y + 0.015, h + WIRE, ah, MAST_C);
                     }
                 }
                 // Up on an embankment to each bridge: its top between the tracks, and its sides down to the ground,
@@ -530,14 +652,24 @@ namespace Porchlight.App
                     var a0 = line.Along(s);
                     var a1 = line.Along(s1);
                     double w = RailLine.TRACK + BALLAST / 2 + 0.3;
-                    Vec2 Off(Vec2 c, Vec2 a, double o) => new Vec2(c.x - a.y * o, c.y + a.x * o);
                     bool overRoad = false;
                     foreach (var br in line.bridges) if (Math.Abs(line.Wrap(s - br.s + line.length / 2) - line.length / 2) < 4) overRoad = true;
-                    b.Quad(P(Off(m0, a0, -w), h0 + 0.015), P(Off(m1, a1, -w), h1 + 0.015), P(Off(m1, a1, w), h1 + 0.015), P(Off(m0, a0, w), h0 + 0.015), overRoad ? DECK_C : EMBANK_C);
+                    b.Quad(P(Off(m0, a0, -w), h0 - 0.005), P(Off(m1, a1, -w), h1 - 0.005), P(Off(m1, a1, w), h1 - 0.005), P(Off(m0, a0, w), h0 - 0.005), overRoad ? DECK_C : EMBANK_C);
                     foreach (int sgn in new[] { -1, 1 })
                     {
                         double down = overRoad ? Math.Min(h0, h1) - 0.25 : 0;
-                        b.Quad(P(Off(m0, a0, w * sgn), down), P(Off(m1, a1, w * sgn), down), P(Off(m1, a1, w * sgn), h1 + 0.015), P(Off(m0, a0, w * sgn), h0 + 0.015), overRoad ? DECK_C : EMBANK_C, new V3(-a0.y * sgn, 0, a0.x * sgn));
+                        b.Quad(P(Off(m0, a0, w * sgn), down), P(Off(m1, a1, w * sgn), down), P(Off(m1, a1, w * sgn), h1 - 0.005), P(Off(m0, a0, w * sgn), h0 - 0.005), overRoad ? DECK_C : EMBANK_C, new V3(-a0.y * sgn, 0, a0.x * sgn));
+                        // A parapet along each edge of the deck.
+                        if (overRoad)
+                        {
+                            var e0 = Off(m0, a0, w * sgn);
+                            var e1 = Off(m1, a1, w * sgn);
+                            var i0 = Off(m0, a0, (w - 0.1) * sgn);
+                            var i1 = Off(m1, a1, (w - 0.1) * sgn);
+                            b.Quad(P(e0, h0), P(e1, h1), P(e1, h1 + 0.35), P(e0, h0 + 0.35), PIER_C, new V3(-a0.y * sgn, 0, a0.x * sgn));
+                            b.Quad(P(i0, h0), P(i1, h1), P(i1, h1 + 0.35), P(i0, h0 + 0.35), PIER_C, new V3(a0.y * sgn, 0, -a0.x * sgn));
+                            b.Quad(P(e0, h0 + 0.35), P(e1, h1 + 0.35), P(i1, h1 + 0.35), P(i0, h0 + 0.35), PIER_C);
+                        }
                     }
                 }
                 foreach (var br in line.bridges)
@@ -561,20 +693,25 @@ namespace Porchlight.App
             V3 At(double t, double l, double hh) => P(RailRide.By(st, t, l), hh);
             void Slab(double t0, double t1, double l0, double l1, double hh, int color) => b.Quad(At(t0, l0, hh), At(t1, l0, hh), At(t1, l1, hh), At(t0, l1, hh), color);
             Slab(-h, h, -w, w, 0.04, PLATFORM_C);
+            // Its edges: a yellow line, and a band of tactile paving inside it.
             Slab(-h, h, w - 0.12, w, 0.045, EDGE_C);
             Slab(-h, h, -w, -w + 0.12, 0.045, EDGE_C);
+            Slab(-h, h, w - 0.3, w - 0.14, 0.043, TACTILE_C);
+            Slab(-h, h, -w + 0.14, -w + 0.3, 0.043, TACTILE_C);
+            // The platform's faces down to the trackbed either side.
+            foreach (int sgn in new[] { -1, 1 })
+                b.Quad(At(-h, sgn * w, 0), At(h, sgn * w, 0), At(h, sgn * w, 0.045), At(-h, sgn * w, 0.045), PLATFORM_FACE_C, Out(st, sgn));
             // The crossing's boards, over the near track at the town end.
             int town = RailRide.TownEnd(st);
             double c0 = town > 0 ? h - RailRide.CROSSING : -h, c1 = town > 0 ? h : -h + RailRide.CROSSING;
             Slab(c0, c1, w, RailRide.CROSSING_OUT + 0.6, 0.08, BOARDS_C);
-            // A canopy on posts down the middle.
-            foreach (double t in new[] { -4.5, -1.5, 1.5, 4.5 })
+            // Lamps down the middle, open to the sky.
+            foreach (double t in new[] { -9.0, -3.0, 3.0, 9.0 })
             {
                 var p = RailRide.By(st, t, 0);
-                b.Box(p.x - 0.05, p.y - 0.05, p.x + 0.05, p.y + 0.05, 0.04, 0.8, POST_C);
+                b.Box(p.x - 0.04, p.y - 0.04, p.x + 0.04, p.y + 0.04, 0.04, 1.05, POST_C);
+                b.Box(p.x - 0.12, p.y - 0.12, p.x + 0.12, p.y + 0.12, 1.05, 1.1, POST_C, LAMP_C, LAMP_C);
             }
-            Slab(-5.5, 5.5, -w * 0.7, w * 0.7, 0.8, CANOPY_C);
-            Slab(-5.5, 5.5, -w * 0.7, w * 0.7, 0.84, CANOPY_C);
             b.Build($"{st.name} platform", root.transform, true);
             // A departures board on a gantry over each end, across the platform, read from either way along it.
             Vec2 a0 = RailRide.By(st, 0, 0), a1 = RailRide.By(st, 0, 1);
@@ -588,77 +725,192 @@ namespace Porchlight.App
             }
         }
 
+        /// <summary>Out across the platform on side `sgn` (map terms).</summary>
+        static V3 Out(RailStation st, int sgn)
+        {
+            Vec2 a0 = RailRide.By(st, 0, 0), a1 = RailRide.By(st, 0, sgn);
+            return new V3(a1.x - a0.x, 0, a1.y - a0.y);
+        }
+
+        /// <summary>
+        /// A carriage. In its own terms: x along it (its front +x), y across (its right +y), from its middle. Its ends
+        /// next to another carriage are cut back at the corners (CHAMFER), so through the tightest bend they swing past
+        /// each other; the train's own two ends are a bullet train's long nose (Nose).
+        /// </summary>
         Car BuildCar(Line lv, int k, int c)
         {
             var car = new Car();
             var body = new MeshBuilder(palette);
+            // Inside (floor, seats, racks): lit, but casting no shadow of its own, so nothing flickers on it.
+            var inside = new MeshBuilder(palette);
+            var glass = new MeshBuilder(palette);
             double hl = Carriage.LENGTH / 2, hw = Carriage.WIDTH / 2, t = 0.04;
             int stripe = STRIPE[lv.Global(k) % STRIPE.Length];
-            // In the carriage's own terms: x along it (its front +x), y across (its right +y), from its middle.
-            body.Box(-hl + 0.3, -hw + 0.15, hl - 0.3, hw - 0.15, 0.02, FLOOR, UNDER_C);
-            body.Rect(-hl, -hw, hl, hw, FLOOR, FLOOR_C);
+            bool backOuter = c == 0, frontOuter = c == Carriage.CARS - 1;
+            double cb = backOuter ? 0 : CHAMFER, cf = frontOuter ? 0 : CHAMFER;
+            double x0 = -hl + cb, x1 = hl - cf;
+
+            // Underneath: the skirt, and a bogie at each end.
+            body.Box(-hl + 0.2, -hw + 0.08, hl - 0.2, hw - 0.08, 0.06, FLOOR - 0.01, UNDER_C);
+            foreach (double bx in new[] { -Train.BOGIE, Train.BOGIE })
+            {
+                body.Box(bx - 0.55, -hw + 0.12, bx + 0.55, hw - 0.12, 0.0, 0.07, BOGIE_C);
+                foreach (double wx in new[] { bx - 0.32, bx + 0.32 })
+                    foreach (int sgn in new[] { -1, 1 })
+                        body.Box(wx - 0.12, sgn * GAUGE - 0.03, wx + 0.12, sgn * GAUGE + 0.03, -0.04, 0.09, WHEEL_C);
+            }
+            // The floor: an aisle down the middle, a door's yellow-edged threshold at each door.
+            inside.Rect(x0, -hw, x1, hw, FLOOR, FLOOR_C);
+            if (cb > 0 || cf > 0) inside.Rect(-hl, -hw + CHAMFER, hl, hw - CHAMFER, FLOOR - 0.002, FLOOR_C);
+            inside.Rect(-hl + 0.1, -0.28, hl - 0.1, 0.28, FLOOR + 0.004, AISLE_C);
+            foreach (double d in Carriage.DOORS)
+                foreach (int side in new[] { -1, 1 })
+                {
+                    double y0 = side < 0 ? -hw : hw - 0.14, y1 = side < 0 ? -hw + 0.14 : hw;
+                    inside.Rect(-hl + d - Carriage.DOOR / 2, y0, -hl + d + Carriage.DOOR / 2, y1, FLOOR + 0.006, EDGE_C);
+                }
+
+            // Each side wall: from the floor's skirt up, broken at its doors; glass between pillars from sill to lintel.
             foreach (int side in new[] { -1, 1 })
             {
                 double y0 = side < 0 ? -hw : hw - t, y1 = side < 0 ? -hw + t : hw;
-                double from = -hl;
+                double from = x0;
                 var spans = new List<(double a, double b)>();
                 foreach (double d in Carriage.DOORS)
                 {
-                    spans.Add((from, -hl + d - Carriage.DOOR / 2));
-                    from = -hl + d + Carriage.DOOR / 2;
+                    spans.Add((from, -hl + d - Carriage.DOOR / 2 - DOOR_FRAME));
+                    from = -hl + d + Carriage.DOOR / 2 + DOOR_FRAME;
                 }
-                spans.Add((from, hl));
+                spans.Add((from, x1));
                 foreach (var (a, bb) in spans)
                 {
-                    body.Box(a, y0, bb, y1, FLOOR, SILL, BODY_C);
-                    body.Box(a, y0 - 0.002 * side, bb, y1 + 0.002 * side, SILL - 0.06, SILL - 0.02, stripe);
-                    body.Box(a, y0, bb, y1, SILL, LINTEL, GLASS_C, null, GLASS_GLOW);
+                    body.Box(a, y0, bb, y1, 0.05, SILL, BODY_C);
+                    body.Box(a, y0 - 0.003 * side, bb, y1 + 0.003 * side, SILL - 0.07, SILL - 0.025, stripe);
+                    body.Box(a, y0 - 0.002 * side, bb, y1 + 0.002 * side, 0.05, 0.1, stripe);
                     body.Box(a, y0, bb, y1, LINTEL, EAVES, BODY_C);
+                    // Pillars between the windows, and the panes.
+                    int panes = Math.Max(1, (int)Math.Round((bb - a) / 1.0));
+                    double pw = (bb - a) / panes;
+                    for (int i = 0; i <= panes; i++)
+                    {
+                        double px = a + i * pw;
+                        double p0 = Math.Max(a, px - PILLAR / 2), p1 = Math.Min(bb, px + PILLAR / 2);
+                        body.Box(p0, y0, p1, y1, SILL, LINTEL, BODY_C);
+                    }
+                    double gy = side * (hw - t / 2);
+                    Pane(glass, a, bb, gy, SILL, LINTEL, side);
+                    // A frame round the windows, proud of the wall.
+                    double fy0 = side < 0 ? -hw - 0.006 : hw, fy1 = side < 0 ? -hw : hw + 0.006;
+                    body.Box(a, fy0, bb, fy1, SILL - 0.02, SILL, FRAME_C);
+                    body.Box(a, fy0, bb, fy1, LINTEL, LINTEL + 0.02, FRAME_C);
+                    // Luggage racks over the windows, inside.
+                    double ry0 = side < 0 ? -hw + t : hw - t - 0.2, ry1 = side < 0 ? -hw + t + 0.2 : hw - t;
+                    inside.Box(a + 0.05, ry0, bb - 0.05, ry1, LINTEL + 0.02, LINTEL + 0.035, RACK_C);
                 }
-                // Over each door.
-                foreach (double d in Carriage.DOORS) body.Box(-hl + d - Carriage.DOOR / 2, y0, -hl + d + Carriage.DOOR / 2, y1, LINTEL, EAVES, BODY_C);
+                // Each doorway: its frame (dark, with a rubber seal), a lamp over it, and the body over it.
+                foreach (double d in Carriage.DOORS)
+                {
+                    double dl = -hl + d - Carriage.DOOR / 2, dr = -hl + d + Carriage.DOOR / 2;
+                    body.Box(dl - DOOR_FRAME, y0, dl, y1, 0.05, LINTEL + DOOR_FRAME, FRAME_C);
+                    body.Box(dr, y0, dr + DOOR_FRAME, y1, 0.05, LINTEL + DOOR_FRAME, FRAME_C);
+                    body.Box(dl, y0, dr, y1, LINTEL, LINTEL + DOOR_FRAME, FRAME_C);
+                    body.Box(dl - DOOR_FRAME, y0, dr + DOOR_FRAME, y1, LINTEL + DOOR_FRAME, EAVES, BODY_C);
+                    double ly0 = side < 0 ? -hw - 0.02 : hw, ly1 = side < 0 ? -hw : hw + 0.02;
+                    body.Box(dr + 0.01, ly0, dr + DOOR_FRAME - 0.005, ly1, LINTEL + 0.06, LINTEL + 0.1, LAMP_OFF_C, null, DOOR_LAMP_C);
+                    // A grab rail either side, inside.
+                    foreach (double gx in new[] { dl - 0.04, dr + 0.04 })
+                    {
+                        double gy = side * (hw - t - 0.03);
+                        inside.Box(gx - 0.012, gy - 0.012, gx + 0.012, gy + 0.012, FLOOR + 0.2, LINTEL - 0.05, GRAB_C);
+                    }
+                }
+                // The cut-back corners: a slanted panel across each.
+                foreach (int end in new[] { -1, 1 })
+                {
+                    double ch = end < 0 ? cb : cf;
+                    if (ch <= 0) continue;
+                    var p = new V3(end * hl, 0, side * (hw - ch));
+                    var q = new V3(end * (hl - ch), 0, side * hw);
+                    var n = new V3(end, 0, side);
+                    foreach (var (h0, h1, col) in new[] { (0.05, SILL - 0.07, BODY_C), (SILL - 0.07, SILL - 0.025, stripe), (SILL - 0.025, EAVES, BODY_C) })
+                    {
+                        body.Quad(new V3(p.x, h0, p.y), new V3(q.x, h0, q.y), new V3(q.x, h1, q.y), new V3(p.x, h1, p.y), col, n);
+                        body.Quad(new V3(p.x, h0, p.y), new V3(q.x, h0, q.y), new V3(q.x, h1, q.y), new V3(p.x, h1, p.y), WALL_IN_C, new V3(-n.x, 0, -n.y));
+                    }
+                }
             }
+            // The end walls: the train's own ends a bulkhead before its nose, the others with a gangway through.
             foreach (int end in new[] { -1, 1 })
             {
-                double x0 = end < 0 ? -hl : hl - t, x1 = end < 0 ? -hl + t : hl;
-                bool outer = c == 0 && end < 0 || c == Carriage.CARS - 1 && end > 0;
+                bool outer = end < 0 ? backOuter : frontOuter;
+                double ch = end < 0 ? cb : cf;
+                double ex0 = end < 0 ? -hl : hl - t, ex1 = end < 0 ? -hl + t : hl;
+                double ew = hw - ch;
                 if (outer)
                 {
-                    body.Box(x0, -hw, x1, hw, FLOOR, SILL, BODY_C);
-                    body.Box(x0, -hw * 0.6, x1, hw * 0.6, SILL, LINTEL, GLASS_C, null, GLASS_GLOW);
-                    body.Box(x0, -hw, x1, -hw * 0.6, SILL, LINTEL, stripe);
-                    body.Box(x0, hw * 0.6, x1, hw, SILL, LINTEL, stripe);
-                    body.Box(x0, -hw, x1, hw, LINTEL, EAVES, BODY_C);
+                    body.Box(ex0, -hw, ex1, hw, 0.05, EAVES, BODY_C);
+                    // The cab's door in it, and the nose beyond.
+                    double fx = end < 0 ? ex1 : ex0 - 0.004, fx1 = end < 0 ? ex1 + 0.004 : ex0;
+                    body.Box(fx, -0.25, fx1, 0.25, FLOOR, LINTEL, FRAME_C);
+                    Nose(body, end, hl, hw, stripe);
                 }
                 else
                 {
-                    body.Box(x0, -hw, x1, -0.28, FLOOR, EAVES, BODY_C);
-                    body.Box(x0, 0.28, x1, hw, FLOOR, EAVES, BODY_C);
-                    body.Box(x0, -0.28, x1, 0.28, 0.7, EAVES, BODY_C);
+                    body.Box(ex0, -ew, ex1, -GANGWAY_HALF, 0.05, EAVES, BODY_C);
+                    body.Box(ex0, GANGWAY_HALF, ex1, ew, 0.05, EAVES, BODY_C);
+                    body.Box(ex0, -GANGWAY_HALF, ex1, GANGWAY_HALF, 0.7, EAVES, BODY_C);
                 }
             }
-            // Benches along each side.
-            foreach (var (a, bb) in new[] { (0.35, 1.2), (2.0, 4.0), (4.8, 5.65) })
-            {
-                body.Box(-hl + a, -hw + t, -hl + bb, -hw + 0.3, FLOOR, FLOOR + 0.12, SEAT_C);
-                body.Box(-hl + a, hw - 0.3, -hl + bb, hw - t, FLOOR, FLOOR + 0.12, SEAT_C);
-            }
+            // Seats along each side, facing across the aisle: a cushion on a base, a back against the wall, an arm between each two.
+            foreach (var (a, bb) in BENCHES)
+                foreach (int side in new[] { -1, 1 })
+                {
+                    double wall = side * (hw - t), front = side * (hw - 0.3);
+                    double sy0 = Math.Min(wall, front), sy1 = Math.Max(wall, front);
+                    inside.Box(-hl + a + 0.02, sy0 + 0.03, -hl + bb - 0.02, sy1 - 0.03, FLOOR + 0.001, FLOOR + 0.09, SEAT_BASE_C);
+                    inside.Box(-hl + a, sy0, -hl + bb, sy1, FLOOR + 0.09, FLOOR + 0.13, SEAT_C);
+                    double by0 = side < 0 ? -hw + t : hw - t - 0.06, by1 = side < 0 ? -hw + t + 0.06 : hw - t;
+                    inside.Box(-hl + a, by0, -hl + bb, by1, FLOOR + 0.13, SILL - 0.01, SEAT_C);
+                    for (double u = a; u <= bb + 1e-6; u += (bb - a) / Math.Max(1, Math.Round((bb - a) / 0.5)))
+                        inside.Box(-hl + u - 0.015, sy0, -hl + u + 0.015, sy1, FLOOR + 0.13, FLOOR + 0.2, ARM_C);
+                }
             car.body = body.Build($"{lv.timetable.Name(k)} carriage {c + 1}", root.transform, true);
-            // Over each gangway (or the cab's window at the train's ends), inside, the stops ahead.
+            inside.Build("inside", car.body.transform, false);
+            Glass(glass, "windows", car.body.transform);
+            // Over each gangway (or the cab's door at the train's ends), inside, the stops ahead.
             foreach (int end in new[] { -1, 1 })
-                lv.carBoards[k].Add(MakeBoard("stops", car.body.transform, Coords.Map(end * (hl - t - 0.04), 0, 0), 90, Carriage.WIDTH - 0.3, LINTEL - 0.02, EAVES - 0.01, false));
+                lv.carBoards[k].Add(MakeBoard("stops", car.body.transform, Coords.Map(end * (hl - t - 0.04), 0, 0), 90, Carriage.WIDTH - 0.3 - 2 * (end < 0 ? cb : cf), LINTEL - 0.02, EAVES - 0.01, false));
+            // The roof: rounded at its edges, a light strip under it, and on the middle carriage the pantograph up to the wire.
             var roof = new MeshBuilder(palette);
-            roof.Box(-hl, -hw, hl, hw, EAVES, ROOF, ROOF_C);
+            roof.Box(x0, -hw, x1, hw, EAVES, ROOF - 0.04, ROOF_C);
+            if (cb > 0 || cf > 0) roof.Box(-hl, -hw + CHAMFER, hl, hw - CHAMFER, EAVES, ROOF - 0.04, ROOF_C);
+            roof.Box(x0 + 0.05, -hw + 0.2, x1 - 0.05, hw - 0.2, ROOF - 0.04, ROOF, ROOF_C);
+            roof.Quad(new V3(-hl + 0.3, EAVES - 0.003, -0.08), new V3(hl - 0.3, EAVES - 0.003, -0.08), new V3(hl - 0.3, EAVES - 0.003, 0.08), new V3(-hl + 0.3, EAVES - 0.003, 0.08), CEILING_C, new V3(0, -1, 0), CEILING_GLOW);
+            if (c == Carriage.CARS / 2) Pantograph(roof);
             car.roof = roof.Build("roof", car.body.transform, true);
-            // Its doors: a leaf in each gap, sliding along towards the carriage's middle to open.
+            // Its doors: a leaf in each gap, sliding along towards the carriage's middle to open, just proud of the wall
+            // (so it never shares a face with the wall it slides over).
             foreach (int side in new[] { -1, 1 })
                 foreach (double d in Carriage.DOORS)
                 {
                     var leaf = new MeshBuilder(palette);
-                    double y0 = side < 0 ? -hw : hw - t, y1 = side < 0 ? -hw + t : hw;
-                    leaf.Box(-Carriage.DOOR / 2, y0, Carriage.DOOR / 2, y1, FLOOR, LINTEL, DOOR_C);
-                    leaf.Box(-Carriage.DOOR / 2 + 0.06, y0 - 0.003 * side, Carriage.DOOR / 2 - 0.06, y1 + 0.003 * side, SILL, LINTEL - 0.05, GLASS_C, null, GLASS_GLOW);
+                    var pane = new MeshBuilder(palette);
+                    double y0 = side < 0 ? -hw - 0.014 : hw - 0.016, y1 = side < 0 ? -hw + 0.016 : hw + 0.014;
+                    double l0 = -Carriage.DOOR / 2, l1 = Carriage.DOOR / 2;
+                    leaf.Box(l0, y0, l1, y1, 0.06, SILL, DOOR_C);
+                    leaf.Box(l0, y0, l1, y1, LINTEL - 0.04, LINTEL, DOOR_C);
+                    leaf.Box(l0, y0, l0 + 0.06, y1, SILL, LINTEL - 0.04, DOOR_C);
+                    leaf.Box(l1 - 0.06, y0, l1, y1, SILL, LINTEL - 0.04, DOOR_C);
+                    // Its stripe, the rubber at its leading edge, a handle inside and out, and a step plate at its foot.
+                    leaf.Box(l0, y0 - 0.002 * side, l1, y1 + 0.002 * side, SILL - 0.07, SILL - 0.025, stripe);
+                    double edge = d < Carriage.LENGTH / 2 ? l0 : l1 - 0.025;
+                    leaf.Box(edge, y0 - 0.003 * side, edge + 0.025, y1 + 0.003 * side, 0.06, LINTEL, SEAL_C);
+                    double hx = d < Carriage.LENGTH / 2 ? l0 + 0.08 : l1 - 0.1;
+                    leaf.Box(hx, y0 - 0.008, hx + 0.02, y1 + 0.008, SILL - 0.2, SILL - 0.04, GRAB_C);
+                    leaf.Box(l0, y0 - 0.004 * side, l1, y1 + 0.004 * side, 0.06, 0.09, STEP_C);
+                    Pane(pane, l0 + 0.06, l1 - 0.06, side * (hw - 0.001), SILL, LINTEL - 0.04, side);
                     var go = leaf.Build("door", car.body.transform, false);
+                    Glass(pane, "door window", go.transform);
                     var shut = Coords.Map(-hl + d, 0);
                     go.transform.localPosition = shut;
                     // Only the platform side's (its left) open at a station.
@@ -666,6 +918,110 @@ namespace Porchlight.App
                     car.doors.Add((go.transform, shut, dir));
                 }
             return car;
+        }
+
+        /// <summary>A window pane from `a` to `b` along, at `y` across, `h0` to `h1` high: seen from either side.</summary>
+        static void Pane(MeshBuilder g, double a, double b, double y, double h0, double h1, int side)
+        {
+            g.Quad(new V3(a, h0, y), new V3(b, h0, y), new V3(b, h1, y), new V3(a, h1, y), GLASS_C, new V3(0, 0, side));
+            g.Quad(new V3(a, h0, y - side * 0.003), new V3(b, h0, y - side * 0.003), new V3(b, h1, y - side * 0.003), new V3(a, h1, y - side * 0.003), GLASS_C, new V3(0, 0, -side));
+        }
+
+        /// <summary>The glass built and drawn as clear glass: you see in and out through it, and the sky in it.</summary>
+        static void Glass(MeshBuilder g, string name, Transform parent)
+        {
+            if (g.Empty) return;
+            var go = g.Build(name, parent, false);
+            go.GetComponent<MeshRenderer>().sharedMaterial = Materials.Glass();
+        }
+
+        /// <summary>
+        /// A bullet train's nose off end `end` (±1) of a carriage: a long, low snout, rings of a rounded section
+        /// narrowing and dipping to its tip, with the cab's windscreen high on it, its stripe sweeping down the
+        /// sides, and its lamps low at the tip.
+        /// </summary>
+        void Nose(MeshBuilder b, int end, double hl, double hw, int stripe)
+        {
+            const int N = 10, M = 20;
+            var rings = new V3[N + 1, M];
+            var norms = new V3[N + 1, M];
+            for (int i = 0; i <= N; i++)
+            {
+                double s = (double)i / N;
+                double x = end * (hl + s * NOSE);
+                double w = hw * (1 - 0.82 * Math.Pow(s, 1.8));
+                double zb = 0.05 + 0.12 * s * s;
+                double zt = ROOF - (ROOF - 0.32) * Math.Pow(s, 1.25);
+                double zc = (zb + zt) / 2, hz = (zt - zb) / 2;
+                for (int j = 0; j < M; j++)
+                {
+                    double phi = 2 * Math.PI * j / M, co = Math.Cos(phi), si = Math.Sin(phi);
+                    double e = 2.0 / 5;
+                    double y = w * Math.Sign(co) * Math.Pow(Math.Abs(co), e);
+                    double z = zc + hz * Math.Sign(si) * Math.Pow(Math.Abs(si), e);
+                    rings[i, j] = new V3(x, z, y);
+                    norms[i, j] = new V3(end * (0.25 + 0.9 * s), si, co);
+                }
+            }
+            var tip = new V3(end * (hl + NOSE + 0.12), 0.24, 0);
+            for (int i = 0; i <= N; i++)
+                for (int j = 0; j < M; j++)
+                {
+                    int jn = (j + 1) % M;
+                    double s = (i + 0.5) / N, phi = 2 * Math.PI * (j + 0.5) / M, si = Math.Sin(phi), co = Math.Cos(phi);
+                    int color = BODY_C, glow = 0;
+                    if (si < -0.75) color = UNDER_C;
+                    else if (si > 0.35 && s > 0.12 && s < 0.5 && Math.Abs(co) < 0.85) color = CAB_GLASS_C;
+                    else if (s > 0.72 && s < 0.9 && si > -0.45 && si < -0.05 && Math.Abs(co) > 0.35) { color = HEADLAMP_C; glow = HEADLAMP_C; }
+                    else
+                    {
+                        // The stripe: low on the sides where it leaves the carriage, sweeping up to meet at the tip.
+                        double band = -0.32 + 0.3 * s;
+                        if (si > band - 0.09 && si < band + 0.09) color = stripe;
+                    }
+                    var n = norms[Math.Min(N, i), j];
+                    if (i == N) b.Quad(rings[i, j], rings[i, jn], tip, tip, color, n, glow);
+                    else b.Quad(rings[i, j], rings[i, jn], rings[i + 1, jn], rings[i + 1, j], color, n, glow);
+                }
+        }
+
+        /// <summary>A pantograph on the roof: a frame folded up to a pan that rides the contact wire.</summary>
+        static void Pantograph(MeshBuilder b)
+        {
+            b.Box(-0.35, -0.3, 0.35, 0.3, ROOF, ROOF + 0.04, PANTO_C);
+            foreach (int sgn in new[] { -1, 1 })
+            {
+                // Two arms up to a knee and back to the pan, each side.
+                V3 p0 = new V3(-0.25, ROOF + 0.04, sgn * 0.2), knee = new V3(0.2, ROOF + 0.2, sgn * 0.2), pan = new V3(-0.05, WIRE - 0.02, sgn * 0.2);
+                Arm(b, p0, knee);
+                Arm(b, knee, pan);
+            }
+            b.Box(-0.08, -0.4, 0.08, 0.4, WIRE - 0.03, WIRE - 0.005, PANTO_C);
+        }
+
+        static void Arm(MeshBuilder b, V3 p, V3 q)
+        {
+            double w = 0.015;
+            b.Quad(new V3(p.x, p.h, p.y - w), new V3(q.x, q.h, q.y - w), new V3(q.x, q.h, q.y + w), new V3(p.x, p.h, p.y + w), PANTO_C, new V3(-(q.h - p.h), q.x - p.x, 0));
+            b.Quad(new V3(p.x, p.h, p.y - w), new V3(q.x, q.h, q.y - w), new V3(q.x, q.h, q.y + w), new V3(p.x, p.h, p.y + w), PANTO_C, new V3(q.h - p.h, -(q.x - p.x), 0));
+        }
+
+        /// <summary>The bellows between two carriages: open sides and top, a unit long (stretched each frame to the gap).</summary>
+        GameObject BuildBellows(Transform parent)
+        {
+            var b = new MeshBuilder(palette);
+            double w = GANGWAY_HALF + 0.12;
+            foreach (int sgn in new[] { -1, 1 })
+            {
+                double y = sgn * w;
+                b.Quad(new V3(-0.5, 0.06, y), new V3(0.5, 0.06, y), new V3(0.5, EAVES - 0.04, y), new V3(-0.5, EAVES - 0.04, y), BELLOWS_C, new V3(0, 0, sgn));
+                b.Quad(new V3(-0.5, 0.06, y), new V3(0.5, 0.06, y), new V3(0.5, EAVES - 0.04, y), new V3(-0.5, EAVES - 0.04, y), BELLOWS_IN_C, new V3(0, 0, -sgn));
+                // Its folds.
+                foreach (double fx in new[] { -0.25, 0.0, 0.25 })
+                    b.Box(fx - 0.03, y - 0.012, fx + 0.03, y + 0.012, 0.06, EAVES - 0.04, BELLOWS_FOLD_C);
+            }
+            b.Rect(-0.5, -w, 0.5, w, FLOOR - 0.003, FLOOR_C);
+            return b.Build("bellows", parent, false);
         }
     }
 }

@@ -259,6 +259,12 @@ export interface WatchedPlayer {
 }
 /** How far past its ground (tiles) a room still takes a move: the moment between crossing over and joining the next room. */
 const TERRITORY_SLACK = 16;
+/**
+ * Aboard a train, how far past its ground a room still takes a move. A train covers ground faster than any car, so
+ * the moment between crossing over and the next room taking you over (settling, then joining) carries a rider well past
+ * TERRITORY_SLACK; they're held to the line instead (onTrain).
+ */
+const TRAIN_TERRITORY_SLACK = 240;
 
 /** An account made or deleted a town: the rooms in its part of the county work out their ground again. */
 export function countyChanged(account: string): void {
@@ -303,6 +309,8 @@ export class CityRoom extends Room<{ state: CityState }> {
   /** The host's latest traffic and townsfolk, as the game packed them (WorldSync.cs), and when it came (ms). */
   world: { cars: Uint8Array; people: Uint8Array; at: number } | null = null;
   bounds: Bounds = { width: 0, height: 0 };
+  /** The bounds a train's rider is held to (TRAIN_TERRITORY_SLACK), once the county's known. */
+  trainBounds: Bounds | null = null;
   private readonly runtime = new Map<string, PlayerRuntime>();
   private readonly interest = new Interest();
   /** The town's race course and its parked cars, as the simulation has them (null: not known). */
@@ -353,6 +361,7 @@ export class CityRoom extends Room<{ state: CityState }> {
       this.countyAccount = found.account;
       this.origin = county.roomOrigin(this.town);
       this.bounds = { x0: home.x0, z0: home.z0, width: home.x1 - home.x0, height: home.z1 - home.z0, owns: county.territory(this.town, TERRITORY_SLACK) };
+      this.trainBounds = { ...this.bounds, owns: county.territory(this.town, TRAIN_TERRITORY_SLACK) };
     } catch (err) {
       console.error(`city: couldn't lay out ${this.town}'s county:`, (err as Error).message);
     }
@@ -983,8 +992,9 @@ export class CityRoom extends Room<{ state: CityState }> {
   private applyMove(rt: PlayerRuntime, m: MoveMessage, at: number): void {
     // A passenger who can't ride with who they say is put back below, without a strike (a race, not a cheat).
     // Aboard a train they go faster than any car: held to being on the line instead.
-    const riding = !!m.ride && (isTrainRide(m.ride) ? this.onTrain(m) : this.canRide(rt, m));
-    const verdict = judgeMove(rt.track, m, at, this.bounds, { riding });
+    const train = !!m.ride && isTrainRide(m.ride);
+    const riding = !!m.ride && (train ? this.onTrain(m) : this.canRide(rt, m));
+    const verdict = judgeMove(rt.track, m, at, train && riding && this.trainBounds ? this.trainBounds : this.bounds, { riding });
     if (verdict === 'stale') return;
     if (verdict !== 'ok') {
       // Back to the last good spot (or, before there is one, the nearest spot in town).

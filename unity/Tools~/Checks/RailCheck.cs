@@ -515,34 +515,98 @@ static class RailCheck
             Console.WriteLine($"          the {Timetable.NAMES[0]}: {string.Join(" · ", RailBoards.StopsAhead(line, tt, 0, boardsFrom).Select(r => $"{r.name} {r.when}"))}");
         }
 
-        // Commuters by train: with the station by its gate, some of a town's out-of-town workers go on foot out
-        // through that gate (never by car), and are gone (off on the train) through the working day.
+        // Commuters by train (Rail.RailCommuters): a share of each public town's employed residents work in another public
+        // town and go by train, on foot out through the station's gate (never by car) and in through the other town's.
+        // Each town's life makes exactly its tickets, so the two ends agree with nothing passed between them.
         if (Environment.GetEnvironmentVariable("RAIL_LIFE") != "0")
         {
-            var st = line.stations.Find(x => x.town == Place.Porchlight);
-            var (seed, settings) = Program.ParseKey(st.townKey);
-            var model = Porchlight.Gen.Generator.Generate(seed, settings);
-            var layout = Porchlight.Explore.Layout.Build(model);
-            var zoning = Porchlight.Explore.Zoning.Plan(model, layout);
-            var life = new Porchlight.Life.TownLife(model, layout, zoning);
-            var plain = new Porchlight.Life.TownLife(model, layout, zoning, new Porchlight.Life.LifeOptions { stationSide = -1 });
-            long morning = TrafficDay.Morning;
-            life.Start(morning);
-            plain.Start(morning);
-            var riders = life.people.Where(p => p.byTrain).ToList();
-            int outOfTown = plain.people.Count(p => p.kind == Porchlight.Life.PersonKind.Worker && p.work.border);
-            Console.WriteLine($"  Porchlight: {riders.Count} of its {outOfTown} out-of-town workers go by train, out by its {st.gate} gate");
-            if (life.people.Count != plain.people.Count) Fail("a town with a station has a different number of people");
-            if (riders.Count == 0 || riders.Count > outOfTown * 0.7) Fail($"{riders.Count} by train of {outOfTown} working out of town");
-            if (riders.Any(p => p.hasCar)) Fail("someone going by train has a car");
-            int gate = riders.Count > 0 ? riders[0].work.id : -1;
-            if (riders.Any(p => !p.work.border || p.work.id != gate)) Fail("not everyone going by train goes out the same gate");
-            life.RunUntil(morning + 4 * Porchlight.Life.TownClock.HOUR);
-            int gone = riders.Count(p => p.at.border && p.at.id == gate && p.where == Porchlight.Life.Where.OffMap);
-            int drove = riders.Count(p => p.car >= 0);
-            Console.WriteLine($"  by mid-morning: {gone} of them gone by train, {drove} given a car");
-            if (gone < riders.Count / 3) Fail($"only {gone} of {riders.Count} going by train have left by mid-morning");
-            if (drove > 0) Fail($"{drove} going by train were given a car");
+            foreach (var st in line.stations.Where(x => !x.junction))
+            {
+                var (seed, settings) = Program.ParseKey(st.townKey);
+                var model = Porchlight.Gen.Generator.Generate(seed, settings);
+                var layout = Porchlight.Explore.Layout.Build(model);
+                var zoning = Porchlight.Explore.Zoning.Plan(model, layout);
+                var life = new Porchlight.Life.TownLife(model, layout, zoning);
+                var outs = life.people.Where(p => p.byTrain && p.kind == Porchlight.Life.PersonKind.Worker).ToList();
+                var ins = life.people.Where(p => p.byTrain && p.kind == Porchlight.Life.PersonKind.CommuterIn).ToList();
+                int employed = life.people.Count(p => p.kind == Porchlight.Life.PersonKind.Worker && !p.home.border);
+                int want = (int)Math.Round(RailCommuters.SHARE * employed);
+                var table = RailCommuters.County;
+                Console.WriteLine($"  {st.name}: {outs.Count} of its {employed} employed go by train to work in another town (about {want}: {RailCommuters.SHARE:P0}), {ins.Count} come in by train; {model.width * model.height * RailCommuters.EMPLOYED_PER_TILE:0} employed by its box");
+                if (!RailCommuters.PUBLIC.TryGetValue(seed, out int fixedCount) || fixedCount != want) Fail($"RailCommuters.PUBLIC[\"{seed}\"] should be {want} ({RailCommuters.SHARE:P0} of {employed} employed)");
+                if (ins.Count != outs.Count) Fail($"{st.name}: {ins.Count} come in by train, but {outs.Count} go out");
+                if (outs.Count != table.From(seed).Count) Fail($"{st.name}: {outs.Count} go by train, its tickets say {table.From(seed).Count}");
+                if (ins.Count != table.To(seed).Count) Fail($"{st.name}: {ins.Count} come in by train, the tickets say {table.To(seed).Count}");
+                if (outs.Any(p => p.hasCar || p.car >= 0) || ins.Any(p => p.hasCar || p.car >= 0)) Fail($"{st.name}: someone going by train has a car");
+                int gate = outs.Count > 0 ? outs[0].work.id : -1;
+                if (outs.Any(p => !p.work.border || p.work.id != gate) || ins.Any(p => !p.home.border || p.home.id != gate)) Fail($"{st.name}: not everyone going by train goes through the station's gate");
+                if (outs.Concat(ins).Any(p => !RailCommuters.PUBLIC.ContainsKey(p.railTown) || p.railTown == seed)) Fail($"{st.name}: a commuter by train from or to a town that isn't another public one");
+                if (st.town != Place.Porchlight) continue;
+                // Porchlight through a working morning: out on foot, and nobody given a car.
+                var plain = new Porchlight.Life.TownLife(model, layout, zoning, new Porchlight.Life.LifeOptions { stationSide = -1 });
+                if (life.people.Count != plain.people.Count + ins.Count) Fail("a town with a station has other people than its own and those coming in by train");
+                long morning = TrafficDay.Morning;
+                life.Start(morning);
+                life.RunUntil(morning + 4 * Porchlight.Life.TownClock.HOUR);
+                int gone = outs.Count(p => p.at.border && p.at.id == gate && p.where == Porchlight.Life.Where.OffMap);
+                int arrived = ins.Count(p => !p.at.border);
+                int drove = outs.Concat(ins).Count(p => p.car >= 0);
+                Console.WriteLine($"  by mid-morning in Porchlight: {gone} of {outs.Count} gone by train, {arrived} of {ins.Count} come in by it, {drove} given a car");
+                if (RailCommuters.Works(Porchlight.Life.TownClock.DayOf(morning)))
+                {
+                    if (gone < outs.Count * 2 / 3) Fail($"only {gone} of {outs.Count} going by train have left by mid-morning");
+                    if (arrived < ins.Count * 2 / 3) Fail($"only {arrived} of {ins.Count} coming by train are in by mid-morning");
+                }
+                if (drove > 0) Fail($"{drove} going by train were given a car");
+            }
+
+            // On the trains: every ride's on its own line, between two of its towns, never across public and private.
+            var publicSeeds = new HashSet<string>(RailCommuters.PUBLIC.Keys);
+            void Rides(string what, RailLine rl, Timetable rt, RailCommuters table, bool isPublic, int expectAtLeast)
+            {
+                var riders = new RailRiders(rl, rt, table);
+                long day = Porchlight.Life.TownClock.DayOf(TrafficDay.Morning);
+                while (!RailCommuters.Works(day)) day++;
+                var rides = riders.Day(day);
+                var ids = new HashSet<int>(rl.stations.Where(x => !x.junction).Select(x => x.id));
+                int seated = rides.Count(r => r.seat >= 0), most = 0;
+                for (int k = 0; k < Timetable.TRAINS; k++)
+                    foreach (var r in rides.Where(r => r.train == k)) most = Math.Max(most, rides.Count(x => x.train == k && x.board <= r.board && x.alight > r.board));
+                Console.WriteLine($"  riders on the {what}: {table.all.Count} commuters, {rides.Count} rides a working day ({seated} seated), at most {most} aboard a train at once");
+                if (rides.Count < expectAtLeast) Fail($"the {what} has {rides.Count} rides a working day");
+                foreach (var r in rides)
+                {
+                    bool own = ids.Contains(r.from) && ids.Contains(r.to) && r.from != r.to;
+                    bool side = publicSeeds.Contains(r.ticket.home) == isPublic && publicSeeds.Contains(r.ticket.work) == isPublic;
+                    bool ends = riders.stationOf[r.evening ? r.ticket.work : r.ticket.home] == r.from && riders.stationOf[r.evening ? r.ticket.home : r.ticket.work] == r.to;
+                    bool timed = r.reach <= r.board && r.board < r.alight && rt.State(r.train, r.board).standing == r.from && rt.State(r.train, r.alight).standing == r.to;
+                    long gateBy = Porchlight.Life.TownClock.At(day, (r.evening ? RailCommuters.Times(r.ticket, day).backAt : RailCommuters.Times(r.ticket, day).outAt + RailCommuters.JOURNEY)) - RailCommuters.PLATFORM_WALK;
+                    if (!own || !side || !ends || !timed) { Fail($"a ride on the {what} ({r.ticket.Key} to {r.ticket.work}, {(r.evening ? "evening" : "morning")}: stations {r.from} to {r.to}, own {own}, side {side}, ends {ends}, timed {timed})"); break; }
+                    if (isPublic && r.alight > gateBy) { Fail($"{r.ticket.Key} gets off at {Porchlight.Life.TownClock.FormatSeconds(r.alight)}, after their town expects them at {Porchlight.Life.TownClock.FormatSeconds(gateBy)}"); break; }
+                }
+                // Nobody sits on anybody.
+                var sat = rides.Where(r => r.seat >= 0).ToList();
+                if (sat.Any(a => sat.Any(b => b != a && b.train == a.train && b.seat == a.seat && b.board < a.alight && a.board < b.alight))) Fail($"two riders in one seat at once on the {what}");
+            }
+            Rides("County Loop", line, tt, RailCommuters.County, true, 100);
+            var hrng = new Rng("rail:riders");
+            foreach (int mineCount in new[] { 1, 2, 3 })
+            {
+                var list = new List<PlacedTown>(towns);
+                for (int i = 0; i < mineCount; i++)
+                    list.Add(new PlacedTown { place = CountyMap.MineSlot(i), name = "Mine " + i, key = "seed=riders" + mineCount + "x" + i, width = 16 * hrng.Int(6, 14), height = 16 * hrng.Int(6, 14) });
+                var hm = CountyMap.Build(list, "acct-r" + mineCount);
+                var pub = CountyRail.Build(hm);
+                CountyRail.AddSpaces(hm, pub);
+                var home = CountyRail.BuildHome(hm);
+                if (home == null) { Fail($"no Home Line with {mineCount} of your own"); continue; }
+                var htt = new Timetable(home);
+                Timetable.Meet(new Timetable(pub), htt);
+                var counts = hm.spaces.Where(x => x.kind == SpaceKind.Town && x.isPrivate).Select(x => (Program.ParseKey(x.townKey).seed, RailCommuters.Estimate(x.width, x.height)));
+                var table = RailCommuters.Of(counts);
+                if (mineCount == 1 && table.all.Count != 0) Fail("one town of your own has commuters by train");
+                Rides($"Home Line with {mineCount} of your own", home, htt, table, false, mineCount == 1 ? 0 : 10);
+            }
         }
 
         if (outFile != null)
