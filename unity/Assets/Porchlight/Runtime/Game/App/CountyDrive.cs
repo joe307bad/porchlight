@@ -965,7 +965,9 @@ namespace Porchlight.App
                     verts.Add(Coords.Map(xl[i + 1], yl[j], COUNTRY_Y));
                     verts.Add(Coords.Map(xl[i + 1], yl[j + 1], COUNTRY_Y));
                     verts.Add(Coords.Map(xl[i], yl[j + 1], COUNTRY_Y));
-                    tris.AddRange(new[] { v, v + 2, v + 1, v, v + 3, v + 2 });
+                    // Wound to face up (as MeshBuilder.Rect is): the other way round, it's seen only from below, and from above
+                    // there's no ground at all, the sky showing through.
+                    tris.AddRange(new[] { v, v + 1, v + 2, v, v + 2, v + 3 });
                 }
             var mesh = new Mesh { name = "countryside", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
             mesh.SetVertices(verts);
@@ -989,7 +991,7 @@ namespace Porchlight.App
                     Coords.Map(x0 - FAR, y0 - FAR, under), Coords.Map(x1 + FAR, y0 - FAR, under),
                     Coords.Map(x1 + FAR, y1 + FAR, under), Coords.Map(x0 - FAR, y1 + FAR, under),
                 });
-                m.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
+                m.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0);
                 m.RecalculateNormals();
                 m.RecalculateBounds();
                 var field = new GameObject("under-field");
@@ -1009,7 +1011,7 @@ namespace Porchlight.App
                     Coords.Map(s.x0, s.y0, COUNTRY_Y), Coords.Map(s.x0 + s.width, s.y0, COUNTRY_Y),
                     Coords.Map(s.x0 + s.width, s.y0 + s.height, COUNTRY_Y), Coords.Map(s.x0, s.y0 + s.height, COUNTRY_Y),
                 });
-                m.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
+                m.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0);
                 m.RecalculateNormals();
                 m.RecalculateBounds();
                 var field = new GameObject("stand-in " + (s.name ?? s.kind.ToString()));
@@ -1265,6 +1267,8 @@ namespace Porchlight.App
 
         /// <summary>The hills' mesh is cut into squares of this many grid cells, so the ones out of view aren't drawn.</summary>
         const int HILL_CHUNK = 48;
+        /// <summary>The hills stand this much over the flat ground where they meet it (tiles): enough that the two never flicker through each other, even far off.</summary>
+        const float HILL_LIFT = 0.02f;
 
         /// <summary>
         /// The hills (CountyTerrain) over the countryside, in squares: just a hair over the flat ground
@@ -1283,7 +1287,7 @@ namespace Porchlight.App
                         for (int i = 0; i <= w; i++)
                         {
                             double x = t.x0 + (ci + i) * CountyTerrain.CELL, y = t.y0 + (cj + j) * CountyTerrain.CELL;
-                            verts.Add(Coords.Map(x, y, COUNTRY_Y + 0.006 + t.At(ci + i, cj + j)));
+                            verts.Add(Coords.Map(x, y, COUNTRY_Y + HILL_LIFT + t.At(ci + i, cj + j)));
                         }
                     var tris = new List<int>();
                     for (int j = 0; j < h; j++)
@@ -1292,7 +1296,7 @@ namespace Porchlight.App
                             float top = Math.Max(Math.Max(t.At(ci + i, cj + j), t.At(ci + i + 1, cj + j)), Math.Max(t.At(ci + i, cj + j + 1), t.At(ci + i + 1, cj + j + 1)));
                             if (top <= 0) continue;
                             int v = j * (w + 1) + i;
-                            tris.AddRange(new[] { v, v + w + 1, v + 1, v + 1, v + w + 1, v + w + 2 });
+                            tris.AddRange(new[] { v, v + 1, v + w + 1, v + 1, v + w + 2, v + w + 1 });
                         }
                     if (tris.Count == 0) continue;
                     var mesh = new Mesh { name = "hills" };

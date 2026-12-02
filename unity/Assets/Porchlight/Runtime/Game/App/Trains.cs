@@ -249,7 +249,8 @@ namespace Porchlight.App
                         // you're watching from outside (they open for everyone else either way).
                         bool forYou = DoorsFor(lv.Global(k));
                         double target = open && (forYou || !yours) ? 1 : 0;
-                        car.open = target > car.open ? Math.Min(1, car.open + dt * DOOR_SPEED) : Math.Max(0, car.open - dt * DOOR_SPEED);
+                        // Towards where they should be, and held there once there: fully open, they used to step shut and back every frame.
+                        car.open = target > car.open ? Math.Min(target, car.open + dt * DOOR_SPEED) : Math.Max(target, car.open - dt * DOOR_SPEED);
                         foreach (var (t, shut, dir) in car.doors) t.localPosition = shut + dir * (float)(car.open * SLIDE);
                     }
                     // The bellows: stretched from one carriage's front end to the next one's back.
@@ -893,12 +894,14 @@ namespace Porchlight.App
                     Part(l0, l0 + 0.07, -0.012, DOOR_OUT, SILL, LINTEL - 0.05, DOOR_C);
                     Part(l1 - 0.07, l1, -0.012, DOOR_OUT, SILL, LINTEL - 0.05, DOOR_C);
                     // Its stripe, the rubber at its leading edge, a handle, and a step plate at its foot: each proud of it.
-                    Part(l0, l1, 0, DOOR_OUT + 0.008, SILL - 0.07, SILL - 0.025, stripe);
-                    double edge = d < Carriage.LENGTH / 2 ? l0 : l1 - 0.03;
-                    Part(edge, edge + 0.03, 0, DOOR_OUT + 0.012, BASE + 0.005, LINTEL, SEAL_C);
+                    // (Each stops short of the leaf's own ends, or runs past them: an end of one in the same plane as the
+                    // leaf's flickers through it.)
+                    Part(l0 + 0.006, l1 - 0.006, 0, DOOR_OUT + 0.008, SILL - 0.07, SILL - 0.025, stripe);
+                    bool leadsLeft = d < Carriage.LENGTH / 2;
+                    Part(leadsLeft ? l0 - 0.008 : l1 - 0.03, leadsLeft ? l0 + 0.03 : l1 + 0.008, 0.004, DOOR_OUT + 0.012, BASE + 0.012, LINTEL - 0.006, SEAL_C);
                     double hx = d < Carriage.LENGTH / 2 ? l0 + 0.1 : l1 - 0.12;
                     Part(hx, hx + 0.02, 0, DOOR_OUT + 0.025, SILL - 0.2, SILL - 0.04, GRAB_C);
-                    Part(l0, l1, 0, DOOR_OUT + 0.008, BASE + 0.005, BASE + 0.04, STEP_C);
+                    Part(l0 + 0.006, l1 - 0.006, 0, DOOR_OUT + 0.008, BASE + 0.012, BASE + 0.04, STEP_C);
                     // Its window, in the middle of its thickness: clear of the wall it slides over.
                     double gy = side * (hw + DOOR_OUT * 0.6);
                     Pane(pane, l0 + 0.07, l1 - 0.07, gy, SILL, LINTEL - 0.05, side);
