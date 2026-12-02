@@ -10,6 +10,9 @@ import { streetLabels, type StreetLabel } from './streets.ts';
 import { PARK, ZONES, buildingIndexAt, describe, parkArea, parkAt } from './zoning.ts';
 import { congestionWidth, focusPoint, indoorRadius, indoors, lampColor, type CongestedStreet, type EntityFocus, type Signals, type TownLife } from './life.ts';
 
+/** Half a train's length (tiles): its three carriages (18.5) and a nose at each end (2 each), either side of its middle. */
+const TRAIN_HALF = 18.5 / 2 + 2;
+
 export interface Layers {
   roads: boolean;
   /** What the buildings are for (land use). */
@@ -1035,10 +1038,11 @@ export class MapRenderer {
       if (d > rail.length / 2) d -= rail.length;
       if (d < -rail.length / 2) d += rail.length;
       const s = a + d * (phase - Math.floor(phase));
-      // The train: 18.5 tiles of it behind its front, drawn as a thick stroke along the line.
+      // The train: `s` is its middle (as the game has it), its 18.5 tiles of carriages and a 2-tile nose each end
+      // either side, drawn as a thick stroke along the line.
       ctx.beginPath();
       for (let k2 = 0; k2 <= 6; k2++) {
-        const [x, y] = pointAt(s - t.dir * 18.5 * (k2 / 6));
+        const [x, y] = pointAt(s + t.dir * TRAIN_HALF * (1 - (2 * k2) / 6));
         if (k2 === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
@@ -1046,7 +1050,7 @@ export class MapRenderer {
       ctx.strokeStyle = colours[k % colours.length];
       ctx.lineWidth = Math.max(2.2, 6 * px);
       ctx.stroke();
-      const [fx, fy] = pointAt(s);
+      const [fx, fy] = pointAt(s + t.dir * TRAIN_HALF);
       ctx.fillStyle = '#f4efe4';
       ctx.font = `${Math.max(2.5, 11 * px)}px sans-serif`;
       ctx.fillText(t.name, fx + 6 * px, fy - 6 * px);
