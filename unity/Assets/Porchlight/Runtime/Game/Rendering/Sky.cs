@@ -88,9 +88,31 @@ namespace Porchlight.Rendering
         public float Overcast;
         static readonly Color Overcasting = new Color(0.62f, 0.66f, 0.7f);
 
+        /// <summary>
+        /// Out in the open country (the county, away from any town: CountyDrive says so), where there's nothing to
+        /// close the view in: the close camera sees the fields and hills out to OPEN_FAR, not the town's FOG_FAR,
+        /// and the haze it fades into is a touch greyer than the sky, so the land meets the sky at a horizon.
+        /// </summary>
+        public static bool OpenCountry;
+        /// <summary>The open country's fog (tiles): where it starts and where it's thick.</summary>
+        const float OPEN_NEAR = 45, OPEN_FAR = 200;
+        /// <summary>How far into the open view it is (eased, so it doesn't snap on the way out of a town).</summary>
+        float open;
+
         public void Update(double dusk, bool night, bool fog, double fogNear, double fogFar, Vector3 focus,
             IReadOnlyList<Lamp> lamps, IReadOnlyList<double> levels, Vector3? roomLight)
         {
+            open = Mathf.MoveTowards(open, OpenCountry && roomLight == null ? 1 : 0, Time.deltaTime * 0.5f);
+            float o = open * open * (3 - 2 * open);
+            if (o > 0)
+            {
+                fogNear = Mathf.Lerp((float)fogNear, OPEN_NEAR, o);
+                fogFar = Mathf.Lerp((float)fogFar, OPEN_FAR, o);
+                // The camera's placed (and its far plane set for a town) already: out to the fog's end, and past it a
+                // little, so nothing's cut off before it's gone in the haze. Looking down from above, the same.
+                float reach = camera.orthographic ? Mathf.Lerp(camera.farClipPlane, 2 * OPEN_FAR, o) : (float)fogFar + 40;
+                camera.farClipPlane = Mathf.Max(camera.farClipPlane, reach);
+            }
             float d = (float)dusk;
             var sky = Color.Lerp(DaySky, NightSky, d);
             // Under cloud (rain, snow): a grey sky and a weaker sun.
@@ -103,7 +125,8 @@ namespace Porchlight.Rendering
             RenderSettings.ambientEquatorColor = Color.Lerp(DayHorizon, NightHorizon, d);
             RenderSettings.ambientGroundColor = Color.Lerp(DayGround, NightGround, d);
             RenderSettings.fog = fog;
-            RenderSettings.fogColor = sky;
+            // Out in the country the far fields fade to a paler, greyer haze than the sky over them.
+            RenderSettings.fogColor = Color.Lerp(sky, Color.Lerp(Color.Lerp(DayHorizon, NightHorizon, d), sky, 0.45f), 0.6f * o);
             RenderSettings.fogStartDistance = (float)fogNear;
             RenderSettings.fogEndDistance = (float)fogFar;
 

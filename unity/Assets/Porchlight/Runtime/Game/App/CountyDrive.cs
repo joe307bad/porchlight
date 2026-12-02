@@ -235,6 +235,7 @@ namespace Porchlight.App
 #endif
             countryside = Countryside();
             Hills(countryside.transform);
+            StationWays(countryside.transform);
             Place(countryside.transform, 0, 0);
             if (map.rail != null)
             {
@@ -282,6 +283,10 @@ namespace Porchlight.App
         public void Dispose()
         {
             Trains?.Dispose();
+            Sky.OpenCountry = false;
+            foreach (var m in wayMeshes) MeshBuilder.Free(m);
+            wayMeshes.Clear();
+            wayPalette.Dispose();
             foreach (var b in built.Values)
                 if (b.world != null && b.world != view.world) b.world.Dispose();
             built.Clear();
@@ -330,6 +335,9 @@ namespace Porchlight.App
 
         public void Update()
         {
+            // Out of the towns, the view opens out over the fields to the haze (Sky).
+            Sky.OpenCountry = active.kind != SpaceKind.Town;
+            StandIns();
             var local = view.PlayerPosition;
             if (local == null || view.world == null) return;
             var at = active.ToWorld(local.Value);
@@ -969,7 +977,268 @@ namespace Porchlight.App
             var r = go.AddComponent<MeshRenderer>();
             r.sharedMaterial = Materials.Lit(GRASS);
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            // Under each hole, a plain field while what's there isn't built (a town too far off, or past the
+            // MAX_TOWNS), so the far towns are grass in the haze rather than holes through to the sky.
+            foreach (var s in holes)
+            {
+                var m = new Mesh { name = "stand-in" };
+                m.SetVertices(new List<Vector3>
+                {
+                    Coords.Map(s.x0, s.y0, COUNTRY_Y), Coords.Map(s.x0 + s.width, s.y0, COUNTRY_Y),
+                    Coords.Map(s.x0 + s.width, s.y0 + s.height, COUNTRY_Y), Coords.Map(s.x0, s.y0 + s.height, COUNTRY_Y),
+                });
+                m.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
+                m.RecalculateNormals();
+                m.RecalculateBounds();
+                var field = new GameObject("stand-in " + (s.name ?? s.kind.ToString()));
+                field.transform.SetParent(go.transform, false);
+                field.AddComponent<MeshFilter>().sharedMesh = m;
+                var fr = field.AddComponent<MeshRenderer>();
+                fr.sharedMaterial = r.sharedMaterial;
+                fr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                standIns.Add((s, field));
+            }
             return go;
+        }
+
+        /// <summary>The holes' stand-in fields (Countryside), each shown till its space is built and ready.</summary>
+        readonly List<(Space s, GameObject field)> standIns = new List<(Space, GameObject)>();
+
+        void StandIns()
+        {
+            foreach (var (s, field) in standIns)
+            {
+                bool shown = !(built.TryGetValue(s.id, out var b) && b.ready && b.world != null);
+                if (field.activeSelf != shown) field.SetActive(shown);
+            }
+        }
+
+        // The way to each station ------------------------------------------------------------------
+
+        /// <summary>Its paving's width (tiles), its kerbs' width, and how high each stands (over the station's ground at 0).</summary>
+        const double FOOTWAY = 1.1, KERB_W = 0.08, PAVE_Y = 0.025, KERB_Y = 0.06, VERGE = 0.35;
+        /// <summary>A lamp every so far along it (tiles), as tall and reaching as far as a town's (TownWorld).</summary>
+        const double LAMP_EVERY = 7, LAMP_H = 0.95, LAMP_REACH = 0.3;
+        /// <summary>The paved square at the foot of the crossing: half as long as it's across the boards' way, and how far out.</summary>
+        const double APRON_HALF = 1.4, APRON_OUT = 1.8;
+        /// <summary>The colours of a town's sidewalks (TownWorld's C), so the way up to a station looks like its town's.</summary>
+        const int SLABS = 0xdedbd0, JOINT = 0xa9a9b8, KERB = 0xeceef4, EDGING = 0xa8adc0, APRON = 0xc9c3b4, VERGE_C = 0x7fb956,
+            POST = 0x3b3f47, HEAD = 0x2b2e33, BULB = 0xfff1d0, BULB_GLOW = 0xffd890, BAND = 0xe8e2d0, TACTILE = 0xe8c547, BOARDS_TOP = 0x8b6b45;
+        readonly Palette wayPalette = new Palette();
+        readonly List<Mesh> wayMeshes = new List<Mesh>();
+
+        /// <summary>
+        /// The path from each station's town to its platform (RoadSpaces.StationPath), drawn as its town's sidewalks are:
+        /// slabs between kerbs and a mown verge, lamps along it, bollards where it leaves the town, and a paved square at
+        /// the foot of the crossing, with a ramp up onto the boards and a warning strip before them. On the countryside
+        /// (which moves with the county), so it's there whether the station's own ground is built yet or not.
+        /// </summary>
+        void StationWays(Transform parent)
+        {
+            foreach (var s in map.spaces)
+            {
+                if (s.kind != SpaceKind.Station) continue;
+                try
+                {
+                    var st = map.StationOf(s);
+                    var local = RoadSpaces.StationPath(map, s);
+                    if (st == null || local == null) continue;
+                    var b = new MeshBuilder(wayPalette);
+                    StationWay(b, st, local.Select(s.ToWorld).ToList());
+                    if (b.Empty) continue;
+                    wayMeshes.Add(b.Build($"{s.name} way", parent, true).GetComponent<MeshFilter>().sharedMesh);
+                }
+                catch (Exception e) { Debug.LogWarning($"county: no way drawn to {s.name}: {e.Message}"); }
+            }
+        }
+
+        static void StationWay(MeshBuilder b, Porchlight.Rail.RailStation st, List<Vec2> way)
+        {
+            // The crossing's foot, and its boards (Trains: from the platform out to the foot, CROSSING wide along it).
+            double h = Porchlight.Rail.RailLine.PLATFORM / 2, cross = Porchlight.Rail.RailRide.CROSSING;
+            int town = Porchlight.Rail.RailRide.TownEnd(st);
+            double ct = town * (h - cross / 2), footL = Porchlight.Rail.RailRide.CROSSING_OUT + 0.6;
+            Vec2 By(double t, double l) => Porchlight.Rail.RailRide.By(st, t, l);
+            var outward = Unit(Geo.Sub(By(ct, 1), By(ct, 0)));
+
+            // The way starts at the town's edge and ends at the foot: it stops at the square's far edge instead.
+            var foot = way[way.Count - 1];
+            if (way.Count >= 2 && Geo.Dist(way[way.Count - 2], foot) > APRON_OUT + 0.5)
+                way[way.Count - 1] = Geo.Add(foot, Geo.Scale(Unit(Geo.Sub(way[way.Count - 2], foot)), APRON_OUT));
+
+            double half = FOOTWAY / 2;
+            // Verge, slabs and their joints.
+            Band(b, way, -half - KERB_W - VERGE, half + KERB_W + VERGE, 0.01, VERGE_C);
+            Band(b, way, -half, half, PAVE_Y, SLABS);
+            for (int k = 1; k < way.Count; k++)
+            {
+                var a = way[k - 1];
+                var d = Geo.Sub(way[k], a);
+                double len = Numbers.Hypot(d.x, d.y);
+                if (len < 1e-6) continue;
+                var u = Geo.Scale(d, 1 / len);
+                var n = new Vec2(-u.y, u.x);
+                double from = k > 1 ? half : 0.5, to = len - (k + 1 < way.Count ? half : 0.3);
+                for (double t = from; t < to; t += 0.55)
+                {
+                    var c = Geo.Add(a, Geo.Scale(u, t));
+                    b.Quad(V(Geo.Add(c, Geo.Scale(n, -half)), -0.012, u, PAVE_Y + 0.002), V(Geo.Add(c, Geo.Scale(n, -half)), 0.012, u, PAVE_Y + 0.002),
+                        V(Geo.Add(c, Geo.Scale(n, half)), 0.012, u, PAVE_Y + 0.002), V(Geo.Add(c, Geo.Scale(n, half)), -0.012, u, PAVE_Y + 0.002), JOINT);
+                }
+            }
+            // Kerbs either side, their outer edging a shade darker.
+            Kerb(b, way, half, half + KERB_W);
+            Kerb(b, way, -half, -half - KERB_W);
+
+            // Lamps along it, from one side then the other, clear of its bends and of either end.
+            double run = 0, side = 1;
+            for (int k = 1; k < way.Count; k++)
+            {
+                var a = way[k - 1];
+                var d = Geo.Sub(way[k], a);
+                double len = Numbers.Hypot(d.x, d.y);
+                if (len < 1e-6) continue;
+                var u = Geo.Scale(d, 1 / len);
+                var n = new Vec2(-u.y, u.x);
+                // At 2.5 tiles along the whole way, then every LAMP_EVERY.
+                for (double t = 2.5 + Math.Max(0, Math.Ceiling((run - 2.5) / LAMP_EVERY)) * LAMP_EVERY - run; t < len; t += LAMP_EVERY)
+                {
+                    bool nearBend = (k > 1 && t < 1.2) || (k + 1 < way.Count && len - t < 1.2) || (k + 1 == way.Count && len - t < 1.5);
+                    if (!nearBend) Lamp(b, Geo.Add(a, Geo.Scale(u, t)), Geo.Scale(n, side), u);
+                    side = -side;
+                }
+                run += len;
+            }
+
+            // Bollards across its end at the town's edge, so it's plainly a way on foot.
+            {
+                var u = Unit(Geo.Sub(way[1], way[0]));
+                var n = new Vec2(-u.y, u.x);
+                var e = Geo.Add(way[0], Geo.Scale(u, 0.6));
+                foreach (double o in new[] { -0.38, 0.0, 0.38 }) Bollard(b, Geo.Add(e, Geo.Scale(n, o)), u);
+            }
+
+            // The square at the crossing's foot: slabs, kerbed round but where the way comes in and where the boards meet it.
+            var sq = new List<Vec2> { By(ct - APRON_HALF, footL), By(ct + APRON_HALF, footL), By(ct + APRON_HALF, footL + APRON_OUT), By(ct - APRON_HALF, footL + APRON_OUT) };
+            b.Flat(sq, PAVE_Y + 0.003, APRON);
+            double c0 = ct - cross / 2, c1 = ct + cross / 2;
+            // Its kerb: the two ends, and along the far side and the near side either side of the gaps.
+            Kerb(b, new List<Vec2> { By(ct - APRON_HALF, footL), By(ct - APRON_HALF, footL + APRON_OUT) }, 0, -KERB_W * town);
+            Kerb(b, new List<Vec2> { By(ct + APRON_HALF, footL), By(ct + APRON_HALF, footL + APRON_OUT) }, 0, KERB_W * town);
+            void Edge(double t0, double t1, double l, double o)
+            {
+                if (t1 - t0 > 0.05) Kerb(b, new List<Vec2> { By(t0, l), By(t1, l) }, 0, o);
+            }
+            // (Which way is out from a run along it depends on how By's axes turn: measured, not assumed.)
+            var along = Unit(Geo.Sub(By(1, footL), By(0, footL)));
+            double outSign = Math.Sign(Geo.Dot(new Vec2(-along.y, along.x), outward));
+            Edge(ct - APRON_HALF, ct - half - KERB_W, footL + APRON_OUT, KERB_W * outSign);
+            Edge(ct + half + KERB_W, ct + APRON_HALF, footL + APRON_OUT, KERB_W * outSign);
+            Edge(ct - APRON_HALF, c0, footL, -KERB_W * outSign);
+            Edge(c1, ct + APRON_HALF, footL, -KERB_W * outSign);
+            // A ramp up onto the boards (they stand 0.08 high), and a warning strip before it.
+            b.Quad(V3Of(By(c0, footL), 0.08), V3Of(By(c1, footL), 0.08), V3Of(By(c1, footL + 0.45), PAVE_Y + 0.004), V3Of(By(c0, footL + 0.45), PAVE_Y + 0.004), BOARDS_TOP);
+            b.Flat(new List<Vec2> { By(c0, footL + 0.5), By(c1, footL + 0.5), By(c1, footL + 0.75), By(c0, footL + 0.75) }, PAVE_Y + 0.005, TACTILE);
+            // A bollard at each corner of the square on the way's side.
+            Bollard(b, By(ct - APRON_HALF + 0.2, footL + APRON_OUT - 0.2), outward);
+            Bollard(b, By(ct + APRON_HALF - 0.2, footL + APRON_OUT - 0.2), outward);
+            // A lamp over the square, so the crossing's lit at night.
+            Lamp(b, By(ct - APRON_HALF - 0.15, footL + 0.9), along, outward);
+        }
+
+        static Vec2 Unit(Vec2 d)
+        {
+            double l = Numbers.Hypot(d.x, d.y);
+            return l < 1e-9 ? new Vec2(1, 0) : Geo.Scale(d, 1 / l);
+        }
+
+        static V3 V3Of(Vec2 p, double h) => new V3(p.x, h, p.y);
+
+        /// <summary>A point `t` along `u` from `p`, at height `hh`.</summary>
+        static V3 V(Vec2 p, double t, Vec2 u, double hh) => new V3(p.x + u.x * t, hh, p.y + u.y * t);
+
+        /// <summary>A polyline moved sideways by `o` (left of its way, + ), its bends mitred so the two sides stay parallel.</summary>
+        static List<Vec2> Offset(List<Vec2> pts, double o)
+        {
+            Vec2 Nrm(Vec2 a, Vec2 c)
+            {
+                var u = Unit(Geo.Sub(c, a));
+                return new Vec2(-u.y, u.x);
+            }
+            var r = new List<Vec2>(pts.Count);
+            for (int i = 0; i < pts.Count; i++)
+            {
+                Vec2 n;
+                if (i == 0) n = Nrm(pts[0], pts[1]);
+                else if (i == pts.Count - 1) n = Nrm(pts[i - 1], pts[i]);
+                else
+                {
+                    var n0 = Nrm(pts[i - 1], pts[i]);
+                    var n1 = Nrm(pts[i], pts[i + 1]);
+                    var m = Unit(new Vec2(n0.x + n1.x, n0.y + n1.y));
+                    double c = Math.Sqrt(Math.Max(0.1, (1 + n0.x * n1.x + n0.y * n1.y) / 2));
+                    n = Geo.Scale(m, 1 / c);
+                }
+                r.Add(new Vec2(pts[i].x + n.x * o, pts[i].y + n.y * o));
+            }
+            return r;
+        }
+
+        /// <summary>A flat band along a polyline between two sideways offsets, at height `hh`.</summary>
+        static void Band(MeshBuilder b, List<Vec2> pts, double o0, double o1, double hh, int color)
+        {
+            var a = Offset(pts, o0);
+            var c = Offset(pts, o1);
+            for (int k = 1; k < pts.Count; k++) b.Quad(V3Of(a[k - 1], hh), V3Of(a[k], hh), V3Of(c[k], hh), V3Of(c[k - 1], hh), color);
+        }
+
+        /// <summary>A kerb stone along a polyline from offset `inner` (the paving's edge) out to `outer`: its top, and its faces down to each side.</summary>
+        static void Kerb(MeshBuilder b, List<Vec2> pts, double inner, double outer)
+        {
+            var a = Offset(pts, inner);
+            var c = Offset(pts, outer);
+            for (int k = 1; k < pts.Count; k++)
+            {
+                b.Quad(V3Of(a[k - 1], KERB_Y), V3Of(a[k], KERB_Y), V3Of(c[k], KERB_Y), V3Of(c[k - 1], KERB_Y), KERB);
+                var o = Geo.Sub(c[k - 1], a[k - 1]);
+                b.Quad(V3Of(a[k - 1], PAVE_Y), V3Of(a[k], PAVE_Y), V3Of(a[k], KERB_Y), V3Of(a[k - 1], KERB_Y), KERB, new V3(-o.x, 0, -o.y));
+                b.Quad(V3Of(c[k - 1], COUNTRY_Y), V3Of(c[k], COUNTRY_Y), V3Of(c[k], KERB_Y), V3Of(c[k - 1], KERB_Y), EDGING, new V3(o.x, 0, o.y));
+            }
+        }
+
+        /// <summary>A box turned to `u` (its half-lengths along `u` and across it), from h0 up to h1.</summary>
+        static void Turned(MeshBuilder b, Vec2 c, Vec2 u, double hu, double hv, double h0, double h1, int color, int top = 0, int glow = 0)
+        {
+            var n = new Vec2(-u.y, u.x);
+            Vec2 P(double su, double sv) => new Vec2(c.x + u.x * hu * su + n.x * hv * sv, c.y + u.y * hu * su + n.y * hv * sv);
+            Vec2 p0 = P(-1, -1), p1 = P(1, -1), p2 = P(1, 1), p3 = P(-1, 1);
+            b.Quad(V3Of(p0, h1), V3Of(p1, h1), V3Of(p2, h1), V3Of(p3, h1), top != 0 ? top : color);
+            b.Quad(V3Of(p0, h0), V3Of(p1, h0), V3Of(p1, h1), V3Of(p0, h1), color, new V3(-n.x, 0, -n.y), glow);
+            b.Quad(V3Of(p1, h0), V3Of(p2, h0), V3Of(p2, h1), V3Of(p1, h1), color, new V3(u.x, 0, u.y), glow);
+            b.Quad(V3Of(p2, h0), V3Of(p3, h0), V3Of(p3, h1), V3Of(p2, h1), color, new V3(n.x, 0, n.y), glow);
+            b.Quad(V3Of(p3, h0), V3Of(p0, h0), V3Of(p0, h1), V3Of(p3, h1), color, new V3(-u.x, 0, -u.y), glow);
+        }
+
+        /// <summary>A street lamp beside the way at `at`: its post out to `side` (a unit vector) past the kerb, its arm and head back over the slabs.</summary>
+        static void Lamp(MeshBuilder b, Vec2 at, Vec2 side, Vec2 u)
+        {
+            var foot = Geo.Add(at, Geo.Scale(side, FOOTWAY / 2 + KERB_W + 0.14));
+            Turned(b, foot, u, 0.045, 0.045, 0, LAMP_H, POST);
+            var inward = Geo.Scale(side, -1);
+            var mid = Geo.Add(foot, Geo.Scale(inward, LAMP_REACH / 2));
+            Turned(b, mid, inward, LAMP_REACH / 2, 0.02, LAMP_H - 0.03, LAMP_H, POST);
+            var head = Geo.Add(foot, Geo.Scale(inward, LAMP_REACH));
+            Turned(b, head, inward, 0.09, 0.055, LAMP_H - 0.06, LAMP_H + 0.01, HEAD);
+            // Its lamp, underneath: lit at night.
+            var n = new Vec2(-inward.y, inward.x);
+            Vec2 Q(double su, double sv) => new Vec2(head.x + inward.x * 0.07 * su + n.x * 0.04 * sv, head.y + inward.y * 0.07 * su + n.y * 0.04 * sv);
+            b.Quad(V3Of(Q(-1, -1), LAMP_H - 0.062), V3Of(Q(1, -1), LAMP_H - 0.062), V3Of(Q(1, 1), LAMP_H - 0.062), V3Of(Q(-1, 1), LAMP_H - 0.062), BULB, new V3(0, -1, 0), BULB_GLOW);
+        }
+
+        static void Bollard(MeshBuilder b, Vec2 at, Vec2 u)
+        {
+            Turned(b, at, u, 0.045, 0.045, 0, 0.26, POST);
+            Turned(b, at, u, 0.05, 0.05, 0.18, 0.21, BAND);
         }
 
         /// <summary>The hills' mesh is cut into squares of this many grid cells, so the ones out of view aren't drawn.</summary>
