@@ -132,6 +132,8 @@ export interface CountyMapJson {
   rail: {
     length: number;
     points: number[];
+    /** Each point's distance along the line (the trains' `s`). */
+    at?: number[];
     stations: { name: string; town: string; at: [number, number]; box: [number, number, number, number] }[];
     trains: { name: string; dir: number; lap: number; offset: number; s: number[] }[];
   } | null;
@@ -224,6 +226,7 @@ export function railShape(info: RailInfo): NonNullable<CountyMapJson['rail']> {
   return {
     length: info.length,
     points: info.points.flatMap(([x, y]) => [round1(x), round1(y)]),
+    ...(info.at && info.at.length === info.points.length ? { at: info.at } : {}),
     stations: info.stations.map((st) => ({ name: st.name, town: st.town, at: st.at, box: st.box })),
     trains: tt?.trains ?? [],
   };

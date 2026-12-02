@@ -300,7 +300,11 @@ namespace Porchlight.Rail
             return (best, bestT);
         }
 
-        /// <summary>Each train's lap as (seconds, s) every second or so: what the server and Manage read (server/towns/rail/county-loop.json).</summary>
+        /// <summary>
+        /// Each train's lap as (seconds, s) every second or so: what the server and Manage read (server/towns/rail/county-loop.json).
+        /// Its lap and offset go exactly as they are, never rounded: where a train is comes of the clock's seconds since 1970
+        /// modulo the lap, some five million laps on, so a lap a ten-thousandth of a second out puts it minutes out.
+        /// </summary>
         public Dictionary<string, object> ToJson()
         {
             var trains = new List<object>();
@@ -312,7 +316,7 @@ namespace Porchlight.Rail
                     var st = StateAt(k, t);
                     samples.Add(Numbers.Round(st.s * 100) / 100);
                 }
-                trains.Add(new Dictionary<string, object> { ["name"] = names[k], ["dir"] = (double)DirOf(k), ["lap"] = Numbers.Round(lap[k] * 1000) / 1000, ["offset"] = Numbers.Round(offset[k] * 1000) / 1000, ["s"] = samples });
+                trains.Add(new Dictionary<string, object> { ["name"] = names[k], ["dir"] = (double)DirOf(k), ["lap"] = lap[k], ["offset"] = offset[k], ["s"] = samples });
             }
             return new Dictionary<string, object> { ["dwell"] = DWELL, ["trains"] = trains };
         }

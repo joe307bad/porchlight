@@ -200,10 +200,18 @@ namespace Porchlight.Rail
         public Dictionary<string, object> ToJson(Timetable timetable)
         {
             var pts = new List<object>();
-            // Every fourth point is plenty for the server's checks and Manage's map (3 tiles apart).
-            for (int i = 0; i < points.Count; i += 4) pts.Add(new List<object> { Numbers.Round(points[i].x * 100) / 100, Numbers.Round(points[i].y * 100) / 100 });
+            // Every fourth point is plenty for the server's checks and Manage's map (3 tiles apart), each with its own
+            // distance along the line: the chords between them are shorter than the curve through a bend, so a
+            // distance measured along them would fall behind the trains' (`s`) further round the line.
+            var along = new List<object>();
+            for (int i = 0; i < points.Count; i += 4)
+            {
+                pts.Add(new List<object> { Numbers.Round(points[i].x * 100) / 100, Numbers.Round(points[i].y * 100) / 100 });
+                along.Add(Numbers.Round(at[i] * 100) / 100);
+            }
             var last = points[points.Count - 1];
             pts.Add(new List<object> { Numbers.Round(last.x * 100) / 100, Numbers.Round(last.y * 100) / 100 });
+            along.Add(Numbers.Round(at[at.Count - 1] * 100) / 100);
             var sts = new List<object>();
             foreach (var st in stations)
                 sts.Add(new Dictionary<string, object>
@@ -219,6 +227,7 @@ namespace Porchlight.Rail
                 ["name"] = name,
                 ["length"] = Numbers.Round(length * 100) / 100,
                 ["points"] = pts,
+                ["at"] = along,
                 ["stations"] = sts,
                 ["bridges"] = brs,
             };

@@ -141,6 +141,8 @@ export async function sendTo(character: string, town: string, x: number, y: numb
 export interface RailMap {
   length: number;
   points: number[];
+  /** Each point's distance along the line (the trains' `s`); missing from an older server, when it's measured along the points. */
+  at?: number[];
   stations: { name: string; town: string; at: [number, number]; box: [number, number, number, number] }[];
   /** Each train's timetable: `s` where it is each second of its lap, from (now + offset) mod lap. */
   trains: { name: string; dir: number; lap: number; offset?: number; s: number[] }[];

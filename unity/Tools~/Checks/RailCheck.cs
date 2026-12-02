@@ -39,6 +39,17 @@ static class RailCheck
                 if (p.x >= b[0] && p.y >= b[1] && p.x <= b[2] && p.y <= b[3]) Console.WriteLine($"  pt {N(line.at[i])}: {N(p.x)},{N(p.y)} bend {line.bend[i]:0.000}");
             }
         }
+        // RAIL_AT=moment (ms): where each train is then, as the game has it (to hold Manage's map to it).
+        if (Environment.GetEnvironmentVariable("RAIL_AT") is string atEnv && long.TryParse(atEnv, out long atMoment))
+        {
+            var att = new Timetable(line);
+            for (int k = 0; k < Timetable.TRAINS; k++)
+            {
+                var ts = att.State(k, atMoment);
+                var mid = line.PointAt(ts.s);
+                Console.WriteLine($"  at {atMoment}: {att.Name(k)} phase {att.Phase(k, atMoment):0.00} lap {att.lap[k]:0.000} offset {att.offset[k]} s {ts.s:0.00} middle {mid.x:0.00},{mid.y:0.00} standing {ts.standing}");
+            }
+        }
         Console.WriteLine($"the loop: {N(line.length)} tiles ({N(line.length * 4 / 1000)} km), {line.points.Count} points, {line.stations.Count} stations, {line.bridges.Count} bridges");
 
         // Stations: one for each public town, in order along the line.

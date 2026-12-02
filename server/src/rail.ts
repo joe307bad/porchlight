@@ -22,6 +22,8 @@ export interface RailStationInfo {
 export interface RailInfo {
   length: number;
   points: [number, number][];
+  /** Each point's distance along the line (the trains' `s`), where the chords between points come up short on a bend. */
+  at?: number[];
   stations: RailStationInfo[];
   bridges: { highway: number; s: number }[];
   timetable?: unknown;

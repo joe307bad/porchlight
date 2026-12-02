@@ -166,6 +166,9 @@ namespace Porchlight.Rail
         /// At a world point on a platform's edge, in front of a door open for you: aboard, standing just inside it (on its step).
         /// True if so.
         /// </summary>
+        /// <summary>How far in from the wall (v) you're put getting on, or when the doors shut with you in a doorway.</summary>
+        public const double IN_FROM_DOOR = 0.25;
+
         public bool TryBoard(Vec2 w, long moment, Func<int, bool> allowed)
         {
             if (Aboard) return false;
@@ -182,7 +185,8 @@ namespace Porchlight.Rail
                     foreach (var (u, side, _) in doorAt)
                     {
                         if (side != -1 || Math.Abs(at.x - u) > Carriage.DOOR / 2) continue;
-                        Board(k, new Vec2(u, Carriage.LEFT - 0.2));
+                        // Through the doorway and in, past where its door shuts: never left out on the step.
+                        Board(k, new Vec2(u, Carriage.LEFT + IN_FROM_DOOR));
                         return true;
                     }
                 }
@@ -220,6 +224,16 @@ namespace Porchlight.Rail
                 local = new Vec2(dir.Value.x * f.x + dir.Value.y * f.y, -dir.Value.x * f.y + dir.Value.y * f.x);
             }
             walker.Update(local, dt, grid, open, solids);
+            // Still out on a step (in a doorway) when the doors shut: in through it, not carried along outside the wall.
+            if (!doorsOpen && (walker.y < Carriage.LEFT || walker.y > Carriage.RIGHT))
+            {
+                int side = walker.y < Carriage.LEFT ? -1 : 1;
+                double bestU = walker.x, bestD = double.MaxValue;
+                foreach (var (u, s, _) in doorAt)
+                    if (s == side && Math.Abs(u - walker.x) < bestD) { bestD = Math.Abs(u - walker.x); bestU = u; }
+                walker.x = bestU;
+                walker.y = side < 0 ? Carriage.LEFT + IN_FROM_DOOR : Carriage.RIGHT - IN_FROM_DOOR;
+            }
             int off = Carriage.SteppedOff(walker.y);
             if (off == 0) return null;
             if (!doorsOpen || off != -1)

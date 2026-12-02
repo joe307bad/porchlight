@@ -175,10 +175,13 @@ function buildPaths(map: CountyMap): StreetPaths {
     const path = new Path2D();
     const at: number[] = [];
     const rp = r.points;
+    // Distance along it at each point: the line's own (`r.at`, as the trains' `s` is measured), not the chords between
+    // its points, which cut every bend short and would put each train further behind the further round it is.
+    const given = r.at && r.at.length * 2 === rp.length ? r.at : null;
     for (let i = 0; i + 1 < rp.length; i += 2) {
       if (i === 0) path.moveTo(rp[0], rp[1]);
       else path.lineTo(rp[i], rp[i + 1]);
-      at.push(i === 0 ? 0 : at[at.length - 1] + Math.hypot(rp[i] - rp[i - 2], rp[i + 1] - rp[i - 1]));
+      at.push(given ? given[i / 2] : i === 0 ? 0 : at[at.length - 1] + Math.hypot(rp[i] - rp[i - 2], rp[i + 1] - rp[i - 1]));
     }
     rails.push({ rail: r, path, at, colours: [...colours] });
   }

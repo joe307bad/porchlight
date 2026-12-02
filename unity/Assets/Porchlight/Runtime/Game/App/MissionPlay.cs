@@ -2271,10 +2271,12 @@ namespace Porchlight.App
         /// <summary>Talk to whoever's in reach (Enter, or the pad's A), else up to the turret if there's one: true if either.</summary>
         public bool TryTalk()
         {
+            // Waiting to board with a train in: Enter walks you aboard, before talking to whoever's about on the platform.
+            if (TryWalkAboard()) return true;
             if (TryJump()) return true;
             if (TryGift()) return true;
             var r = TalkTarget();
-            if (r == null) return TryWalkAboard() || fight.TryMount();
+            if (r == null) return fight.TryMount();
             r.talked = true;
             var you = view.PlayerPosition.Value;
             r.person.walker.heading = DetMath.Atan2(you.x - r.person.walker.x, you.y - r.person.walker.y);
@@ -2296,16 +2298,16 @@ namespace Porchlight.App
         string Prompt()
         {
             if (fight.Manned) return fight.Prompt();
-            var r = TalkTarget();
-            if (r != null) return $"Press {(input.Connected ? "A" : "Enter")} to talk to {r.name}";
-            string jump = JumpPrompt(input.Connected ? "A" : "A (or Enter)");
-            if (jump != null) return jump;
-            if (GiftTarget() != null) return $"Press {(input.Connected ? "A" : "Enter")} to put the present under the tree";
             if (WaitingToBoard())
             {
                 if (WalkingAboard?.Invoke() == true) return "Walking you aboard · move to stop";
                 if (CanWalkAboard?.Invoke() == true) return $"Press {(input.Connected ? "A" : "Enter")} to walk aboard";
             }
+            var r = TalkTarget();
+            if (r != null) return $"Press {(input.Connected ? "A" : "Enter")} to talk to {r.name}";
+            string jump = JumpPrompt(input.Connected ? "A" : "A (or Enter)");
+            if (jump != null) return jump;
+            if (GiftTarget() != null) return $"Press {(input.Connected ? "A" : "Enter")} to put the present under the tree";
             foreach (var h in hints)
                 if (HintShows(h)) return h.text;
             return null;
