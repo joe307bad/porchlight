@@ -486,6 +486,7 @@ namespace Porchlight.App
             playerAvatar = null;
             world = new TownWorld(model, library, stepwise: true, inCounty: InCounty);
             remotes = new RemotePlayers(world.root.transform, library) { OnTrain = tag => RemoteOnTrain?.Invoke(tag) };
+            WireTogether();
             yield return "layout";
             foreach (var part in world.Build()) yield return part;
             snap = true;
@@ -742,6 +743,8 @@ namespace Porchlight.App
 
             world = next;
             remotes = new RemotePlayers(world.root.transform, library) { OnTrain = tag => RemoteOnTrain?.Invoke(tag) };
+            ShiftTogether(dx, dy);
+            WireTogether();
             Ways(ways);
             // On foot somewhere this space won't have you (a stretch of highway overlaps a town's edge, but
             // each space knows only its own trees, walls and water): out to the nearest spot it will, or
@@ -1885,6 +1888,7 @@ namespace Porchlight.App
         public void Jump()
         {
             if (InCar || player == null) return;
+            if (JumpTogether()) return;
             if (TalkTo()) return;
             player.Jump();
         }
@@ -1968,7 +1972,17 @@ namespace Porchlight.App
             if (trail.Count == 0 || Numbers.Hypot(trail[trail.Count - 1].x - you.x, trail[trail.Count - 1].y - you.y) >= TRAIL_STEP) trail.Add(you);
             while (trail.Count > 2 && trail.Count * TRAIL_STEP > TRAIL_LENGTH) trail.RemoveAt(0);
             for (int i = 0; i < followers.Count; i++)
-                followers[i].Follow(BackAlong(Pedestrian.FOLLOW_GAP + FOLLOW_SPACING * i), you, p.speed, dt);
+            {
+                var f = followers[i];
+                // In a hug or high five with you: they stand where they are and face you, as you step in to them.
+                if (act.IsGesture && act.record >= 0 && act.record == people.IndexOf(f))
+                {
+                    f.Moved(0, 0, dt);
+                    f.heading += Orbit.ShortestTurn(f.heading, DetMath.Atan2(p.x - f.x, p.y - f.y)) * Math.Min(1, dt * 8);
+                    continue;
+                }
+                f.Follow(BackAlong(Pedestrian.FOLLOW_GAP + FOLLOW_SPACING * i), you, p.speed, dt);
+            }
             // The nearest townsperson within reach stops to look at you (not while you auto-walk past), a wanderer or one
             // of the town's people on their way somewhere, whose day waits for you (ExploreView.Company.cs).
             Notice(!p.IsAuto && p.lift <= 0 && !Deserted ? Noticed(p, dt) : null);
@@ -2572,7 +2586,18 @@ namespace Porchlight.App
             }
             if (code == Key.G || code == Key.B)
             {
-                if (!repeat) ToggleCar();
+                if (!repeat && !StandFromPicnic()) ToggleCar();
+                return;
+            }
+            // A hug, a high five, a picnic (ExploreView.Together.cs).
+            if (code == Key.H || code == Key.Digit5)
+            {
+                if (!repeat) GesturePress(code == Key.H ? ActKind.Hug : ActKind.Five, true);
+                return;
+            }
+            if (code == Key.P)
+            {
+                if (!repeat) PicnicPress(true);
                 return;
             }
             if (code == Key.Space)
@@ -2688,7 +2713,8 @@ namespace Porchlight.App
             if (s.Pressed(Button.LeftStick)) sprintLatch = true;
             if (s.Pressed(Button.RightStick)) CameraBehind();
             var actions = new[] { (Button.B, PadAction.Car), (Button.X, PadAction.Center), (Button.Y, PadAction.Night), (Button.View, PadAction.NewCharacter) };
-            foreach (var (b, action) in actions) if (s.Pressed(b)) OnPadAction?.Invoke(action);
+            // X, Y and B go to a hug, a high five or a picnic when there's one to be had (ExploreView.Together.cs).
+            foreach (var (b, action) in actions) if (s.Pressed(b) && !PadTogether(b)) OnPadAction?.Invoke(action);
             if (s.Pressed(Button.Menu)) ToggleMap();
             if (s.Pressed(Button.RB)) FindNearest();
             if (s.Pressed(Button.LB)) OnPadAction?.Invoke(PadAction.Characters);
@@ -2770,6 +2796,8 @@ namespace Porchlight.App
                 p.sit = 0;
                 scriptHidden = false;
             }
+            // Hugs, high fives and picnics (ExploreView.Together.cs): what you're doing, sat down or getting up.
+            if (scripted == null && riding == null && driving == null) UpdateTogether(dt);
             steering = held.Count > 0 || pad.move.x != 0 || pad.move.y != 0;
             if (!steering)
             {
@@ -2819,6 +2847,10 @@ namespace Porchlight.App
                 p.sit = s.sit;
                 p.Halt();
                 scriptHidden = !s.shown;
+            }
+            else if (p != null && HoldTogether(p, inputV, dt))
+            {
+                // Sat at a picnic, or in a hug or high five: held there (ExploreView.Together.cs).
             }
             else
             {
@@ -3109,6 +3141,7 @@ namespace Porchlight.App
                 remotes.HideAll = Deserted;
             }
             remotes?.Update(dt, driving != null && p != null ? new Vec2(p.x, p.y) : (Vec2?)null, dusk);
+            PoseTogether();
             NameNear(dt);
             if (riding != null) FollowRide();
             fleet?.Update(dusk, Emptied ? Anywhere : (Func<double, double, bool>)null);
@@ -3211,10 +3244,12 @@ namespace Porchlight.App
             {
                 var pick = CarInReach();
                 string key = pad ? "B" : "G", jump = pad ? "A" : "Space";
-                if (pick != null) overlay.SetPrompt(pick.Value.driver != null ? $"Press {key} to ride with {pick.Value.driver.Value.name}" : $"Press {key} to get in the {NameOf(pick.Value)}");
-                else if (FacedFollower() != null) overlay.SetPrompt($"Press {jump} to say goodbye");
-                else if (noticing != null) overlay.SetPrompt($"Press {jump} to ask them along");
-                else overlay.SetPrompt(null);
+                string said = null;
+                if (pick != null) said = pick.Value.driver != null ? $"Press {key} to ride with {pick.Value.driver.Value.name}" : $"Press {key} to get in the {NameOf(pick.Value)}";
+                else if (FacedFollower() != null) said = $"Press {jump} to say goodbye";
+                else if (noticing != null) said = $"Press {jump} to ask them along";
+                // Hugs, high fives and picnics have their say over (or alongside) that.
+                overlay.SetPrompt(TogetherPrompt(said, pick != null));
             }
             string over = PromptOverride?.Invoke() ?? TrainPrompt?.Invoke();
             if (over != null) overlay.SetPrompt(over);

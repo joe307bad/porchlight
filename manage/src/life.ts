@@ -353,8 +353,9 @@ export interface DayView {
   who: string;
   rule: string;
   /**
-   * Today's trips, in order: made or failed, the times a player stopped them (`met`: how long chatting and following),
-   * the one under way (or a player holding them now), the next and the later ones (and tomorrow's, once planned).
+   * The whole day, in order: where it began (`start`: at home), today's trips made or failed, the times a player
+   * stopped them (`met`: how long chatting and following), the one under way (or a player holding them now), the
+   * next and the later ones, then tomorrow's plan.
    */
   entries: DayEntry[];
   /** What happens next, and what decides it, in a sentence. */
@@ -367,7 +368,7 @@ export interface DayEntry {
   tomorrow: boolean;
   what: string;
   mode: string | null;
-  status: 'done' | 'failed' | 'met' | 'now' | 'next' | 'later';
+  status: 'start' | 'done' | 'failed' | 'met' | 'now' | 'next' | 'later';
   note: string | null;
   /** Where it's to: a building (Manage's number, and its name if it has one), a gate, the market. Older servers: none. */
   place?: DayPlace;
@@ -380,20 +381,15 @@ export interface DayPlace {
   market?: boolean;
 }
 
-/** A day's entry's mark: ✓ made, ✗ couldn't be, ◆ stopped by a player, ▶ under way, → next, · later. */
+/** A day's entry's mark: ⌂ where it began, ✓ made, ✗ couldn't be, ◆ stopped by a player, ▶ under way, → next, · later. */
 export function dayMark(status: DayEntry['status']): string {
-  return { done: '✓', failed: '✗', met: '◆', now: '▶', next: '→', later: '·' }[status];
+  return { start: '⌂', done: '✓', failed: '✗', met: '◆', now: '▶', next: '→', later: '·' }[status];
 }
 
-/** How much of a day the focus lists: the latest this many of what's been, and the first this many of what's to come. */
-export const DAY_PAST = 5;
-export const DAY_AHEAD = 4;
-
 /**
- * A person's day as the focus lists it: what they've done (trips made or not, and the times a player stopped them),
- * what's under way, and what they'll do, each a line ("8:15 AM", its mark, what and how), in the order they
- * happen, under the day they're on (Today, then Tomorrow). Everything under way is kept; of the rest, the latest
- * DAY_PAST before it and the first DAY_AHEAD after (`earlier`/`later`: how many left out).
+ * A person's whole day as the focus lists it, in the order it happens, under the day it's on: where it began, what
+ * they've done (trips made or not, and the times a player stopped them), what's under way and what's still to
+ * come today (Today), then tomorrow's plan (Tomorrow). Each a line: "8:15 AM", its mark, what and how.
  */
 export interface DayLine {
   /** Its time of day; which day is `day`. */
@@ -407,26 +403,18 @@ export interface DayLine {
   building: number | null;
 }
 
-/** `all`: every entry (the whole day, opened out), nothing left out. */
-export function dayLines(day: DayView | undefined, all = false): { lines: DayLine[]; earlier: number; later: number } {
-  if (!day) return { lines: [], earlier: 0, later: 0 };
-  const past = day.entries.filter((e) => e.status === 'done' || e.status === 'failed' || e.status === 'met');
-  const now = day.entries.filter((e) => e.status === 'now');
-  const ahead = day.entries.filter((e) => e.status === 'next' || e.status === 'later');
-  const shown = all ? [...past, ...now, ...ahead] : [...past.slice(-DAY_PAST), ...now, ...ahead.slice(0, DAY_AHEAD)];
-  return {
-    lines: shown.map((e) => ({
-      when: e.time,
-      day: e.tomorrow ? 'Tomorrow' : 'Today',
-      mark: dayMark(e.status),
-      text: e.mode ? `${e.what}, ${e.mode}` : e.what,
-      note: e.note,
-      status: e.status,
-      building: e.place?.building !== undefined && e.place.building >= 0 ? e.place.building : null,
-    })),
-    earlier: all ? 0 : Math.max(0, past.length - DAY_PAST),
-    later: all ? 0 : Math.max(0, ahead.length - DAY_AHEAD),
-  };
+/** Every entry of the day, as the server lists them (in order). */
+export function dayLines(day: DayView | undefined): DayLine[] {
+  if (!day) return [];
+  return day.entries.map((e) => ({
+    when: e.time,
+    day: e.tomorrow ? 'Tomorrow' : 'Today',
+    mark: dayMark(e.status),
+    text: e.mode ? `${e.what}, ${e.mode}` : e.what,
+    note: e.note,
+    status: e.status,
+    building: e.place?.building !== undefined && e.place.building >= 0 ? e.place.building : null,
+  }));
 }
 
 /** What's focused on: a town's car or person, by who it is. */

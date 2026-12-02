@@ -191,13 +191,11 @@ try {
   await page.waitForFunction(() => document.querySelector('.entity .doing')?.textContent?.includes('Delivering'));
   check((await crumbs()) === 'County › Lanternport › Car 22' && (await page.getByRole('button', { name: 'Follow' }).getAttribute('aria-pressed')) === 'true', 'back to the van: followed');
 
-  // Their day: cut to round now, opened out to all of it; a place in it opens that building, a crumb on from them.
+  // Their day: all of it, nothing trimmed; a place in it opens that building, a crumb on from them.
   await page.getByRole('button', { name: 'Its driver' }).click();
   await page.waitForFunction(() => document.querySelector('.entity .doing')?.textContent?.includes('Driving the van'));
   const dayRows = () => page.locator('[aria-label="Their day"] li:not(.day-group)').count();
-  check((await dayRows()) === 1 + 5 + 1 + 4 + 1, `their day cut to the hours round now, with how many more each way (${await dayRows()})`);
-  await page.getByRole('button', { name: '2 earlier' }).click();
-  check((await dayRows()) === 14, `"2 earlier" clicked: the whole day (${await dayRows()})`);
+  check((await dayRows()) === 14, `their whole day, nothing trimmed (${await dayRows()})`);
   await page.getByRole('button', { name: "Work: Brekke's Bakery" }).click();
   await page.locator('.building h2', { hasText: "Brekke's Bakery" }).waitFor();
   check(asked.includes('building seed=a 3'), 'the place clicked: that building asked for');

@@ -27,6 +27,8 @@
 //   porchlight-sim --draft                  the street editor's draft worker (Draft.cs): JSON lines
 //   porchlight-sim --bench <towns dir> [n]  each town there n times over, stepped for a
 //                                           minute: what a tick costs (CI's budget check)
+//   porchlight-sim --soak <towns dir> [h] [name]  the towns run flat out for h hours of town
+//                                           time, the heap and each town's sizes an hour: what grows
 
 using System;
 using System.Collections.Concurrent;
@@ -75,6 +77,9 @@ namespace Porchlight.Sim
             if (args.Length >= 2 && args[0] == "--follow") return Follow.Run(args[1]);
             // --draft: the street editor's draft worker (Draft.cs), JSON lines on stdin and stdout.
             if (args.Length >= 1 && args[0] == "--draft") return Draft.Run(Console.In, Console.Out);
+            // --soak <towns dir> [hours] [only towns whose file names contain this]
+            if (args.Length >= 2 && args[0] == "--soak")
+                return Soak(args[1], args.Length > 2 ? double.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 26, args.Length > 3 ? args[3] : null);
             // --bench <towns dir> [copies] [budget: most ms a town's tick may average]
             if (args.Length >= 2 && args[0] == "--bench")
                 return Bench(args[1], args.Length > 2 ? int.Parse(args[2]) : 1, args.Length > 3 ? double.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) : double.PositiveInfinity);
@@ -477,6 +482,41 @@ namespace Porchlight.Sim
         {
             public int id { get; set; }
             public List<string> taken { get; set; }
+        }
+
+        // --- What grows over a long run ---------------------------------------------------
+
+        /// <summary>
+        /// The towns run flat out from midnight for `hours` of town time, as the worker runs them (stepped a tick at
+        /// a time, sent as deltas, their life asked for every few seconds), and after each hour a full collection:
+        /// the heap that's left and each town's sizes. Beta #2's sim slowed hour on hour and ran out of heap; what
+        /// climbs here (and doesn't come back down overnight) is what grew.
+        /// </summary>
+        static int Soak(string dir, double hours, string only)
+        {
+            var keys = Directory.GetFiles(dir, "*.json").Where(f => !f.EndsWith(".roads.json")).OrderBy(f => f)
+                .Where(f => only == null || Path.GetFileName(f).Contains(only))
+                .Select(f => JsonDocument.Parse(File.ReadAllText(f)).RootElement.GetProperty("key").GetString()).ToList();
+            long start = Porchlight.Life.TownClock.At(Porchlight.Life.TownClock.DayOf(Morning()), 0);
+            var all = keys.Select((k, i) => new SimTown(i, k, start)).ToList();
+            var sw = Stopwatch.StartNew();
+            int perHour = (int)(Porchlight.Life.TownClock.HOUR / 1000 / SimTown.TICK);
+            int lifeEvery = (int)(LIFE_MS / 1000 / SimTown.TICK);
+            Console.WriteLine($"soak: {all.Count} town(s) from {Porchlight.Life.TownClock.Format(start)}, {hours} h of town time, a line an hour");
+            for (int h = 1; h <= hours; h++)
+            {
+                for (int i = 0; i < perHour; i++)
+                    foreach (var t in all)
+                    {
+                        t.Step();
+                        t.delta.Next(t.Cars(), t.People(), i * SimTown.TICK, t.Lights());
+                        if (i % lifeEvery == 0) JsonSerializer.SerializeToUtf8Bytes(t.Life());
+                    }
+                long heap = GC.GetTotalMemory(true);
+                Console.WriteLine($"{h,3} h ({Porchlight.Life.TownClock.Format(all[0].life.Now)}): heap {heap / 1048576.0:0.0} MB after a full collection, {sw.Elapsed.TotalSeconds:0} s in; " +
+                    string.Join("; ", all.Select(t => $"{t.life.seed}: {t.Sizes()}")));
+            }
+            return 0;
         }
 
         // --- What a tick costs -------------------------------------------------------------

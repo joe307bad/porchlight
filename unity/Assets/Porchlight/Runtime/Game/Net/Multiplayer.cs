@@ -59,6 +59,14 @@ namespace Porchlight.App
         ParkedState OwnCar();
         /// <summary>The townsfolk in your company now (Explore/Company.cs), in the room's terms.</summary>
         List<Porchlight.Explore.CompanyEntry> CompanyNow();
+        /// <summary>The picnics laid out in the room (its tiles).</summary>
+        void SyncPicnics(List<PicnicSpot> picnics);
+        /// <summary>What the room has you doing with someone (Explore/Together.cs's Act, as written): '' for nothing, null offline.</summary>
+        void SetOwnAct(string act);
+        /// <summary>Another player (their session, their name) asks you for a hug or a high five ("hug", "five").</summary>
+        void Asked(string from, string name, string kind);
+        /// <summary>What came of your ask of them: yes, or no (turned down, gone or timed out).</summary>
+        void Answered(string by, string name, string kind, bool yes);
     }
 
     public struct WorldState
@@ -302,6 +310,8 @@ namespace Porchlight.App
             host.ClearRemotes();
             host.SetOthers(new List<OtherPlayer>());
             host.SetHost(true);
+            host.SyncPicnics(new List<PicnicSpot>());
+            host.SetOwnAct(null);
         }
 
         /// <summary>Night or day, for everyone in the town.</summary>
@@ -309,6 +319,14 @@ namespace Porchlight.App
 
         /// <summary>One of the town's cars is yours now ("p3", "t12"): off the street for everyone.</summary>
         public void Take(string car) => room?.Send(Protocol.MSG_TAKE, new Dictionary<string, object> { ["car"] = car });
+
+        /// <summary>A hug, high five or picnic message (Protocol.MSG_ASK and on, in the room's terms); false if we're not in a room to send it.</summary>
+        public bool Together(string type, Dictionary<string, object> message)
+        {
+            if (room == null || !spawned) return false;
+            room.Send(type, message);
+            return true;
+        }
 
         public bool Online => room != null;
 
@@ -428,6 +446,16 @@ namespace Porchlight.App
                 if (how != "directions" && how != "transport") return;
                 onGoto?.Invoke(new GotoRequest { town = town, x = MsgPack.Num(x), y = MsgPack.Num(y), transport = how == "transport", label = d.TryGetValue("label", out var l) ? l as string : null });
             });
+            r.OnMessage(Protocol.MSG_ASKED, m =>
+            {
+                if (m is Dictionary<string, object> d && d.TryGetValue("from", out var f) && f is string from && d.TryGetValue("kind", out var k) && k is string kind)
+                    host.Asked(from, d.TryGetValue("name", out var n) ? n as string ?? "" : "", kind);
+            });
+            r.OnMessage(Protocol.MSG_ANSWERED, m =>
+            {
+                if (m is Dictionary<string, object> d && d.TryGetValue("by", out var b) && b is string by && d.TryGetValue("kind", out var k) && k is string kind)
+                    host.Answered(by, d.TryGetValue("name", out var n) ? n as string ?? "" : "", kind, d.TryGetValue("yes", out var y) && y is bool yes && yes);
+            });
             r.OnMessage(Protocol.MSG_CORRECT, m =>
             {
                 if (!(m is Dictionary<string, object> c)) return;
@@ -468,10 +496,22 @@ namespace Porchlight.App
             r.onStateChange = state =>
             {
                 var players = new List<RemoteState>();
+                string ownAct = "";
                 if (state.Get("players") is SchemaMap map)
                     foreach (var key in map.keys)
-                        if (key != r.sessionId && map.items[key] is SchemaObj p) players.Add(Pick(p, key));
+                    {
+                        if (!(map.items[key] is SchemaObj p)) continue;
+                        if (key != r.sessionId) players.Add(Pick(p, key));
+                        else ownAct = p.Str("act") ?? "";
+                    }
                 host.SyncRemotes(players, r.sessionId);
+                host.SetOwnAct(ownAct);
+                var picnics = new List<PicnicSpot>();
+                if (state.Get("picnics") is SchemaMap pm)
+                    foreach (var key in pm.keys)
+                        if (pm.items[key] is SchemaObj c)
+                            picnics.Add(new PicnicSpot { key = key, x = c.Num("x"), y = c.Num("z"), heading = Protocol.YawFromWire(c.Num("yaw")), by = c.Str("by") ?? "" });
+                host.SyncPicnics(picnics);
                 hosting = state.Str("host") == r.sessionId;
                 host.SetHost(hosting);
                 host.SetTownNight(state.Bool("night"));
@@ -640,6 +680,7 @@ namespace Porchlight.App
             away = p.Bool("away"),
             t = p.Num("t"),
             company = p.Str("company") ?? "",
+            act = p.Str("act") ?? "",
         };
     }
 

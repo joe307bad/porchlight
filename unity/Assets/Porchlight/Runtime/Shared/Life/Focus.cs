@@ -270,13 +270,16 @@ namespace Porchlight.Life
         // --- A day, and a line ---------------------------------------------------------------------
 
         /// <summary>
-        /// Where they are in their day: today's trips so far (how each went), the one under way, the ones still to
-        /// come (and tomorrow's, once that's planned), who they are and the rule their day was drawn up by, and in
-        /// a sentence what happens next and what decides it.
+        /// Their whole day, in the order it happens: where they started it, each of today's trips (how each went, or
+        /// that it's under way or still to come), the times a player stopped them, then tomorrow's plan; who they
+        /// are and the rule their day was drawn up by, and in a sentence what happens next and what decides it.
+        /// Today's and tomorrow's plans are drawn up afresh (PlanOf: the same as they were or will be), so the
+        /// day's all there, the trips made before the town's records began included.
         /// </summary>
         Dictionary<string, object> Day(Person p, Func<int, int> building)
         {
             long today = TownClock.DayOf(Now);
+            long todayStart = DayStart(today);
             var entries = new List<Dictionary<string, object>>();
             Dictionary<string, object> Entry(long at, Purpose why, Place to, string mode, string status, string note = null) => new Dictionary<string, object>
             {
@@ -289,14 +292,56 @@ namespace Porchlight.Life
                 ["status"] = status,
                 ["note"] = note,
             };
+            // Where the day started: at home (every day's plan starts there).
+            entries.Add(new Dictionary<string, object>
+            {
+                ["at"] = todayStart,
+                ["time"] = TownClock.Format(todayStart),
+                ["tomorrow"] = false,
+                ["what"] = $"At home: {PlaceText(p.home, building)}",
+                ["place"] = PlaceMap(p.home, building),
+                ["mode"] = null,
+                ["status"] = "start",
+                ["note"] = "the day begins",
+            });
+            // What they've done today and what they're doing, as it went.
+            var made = new List<TripMade>();
             if (p.recent != null)
                 foreach (var t in p.recent)
+                    if (TownClock.DayOf(t.started) == today) made.Add(t);
+            if (p.trip != null && TownClock.DayOf(p.trip.started) == today) made.Add(TripMade.Of(p.trip));
+            var matched = new HashSet<int>();
+            Dictionary<string, object> Made(TripMade t) => t.ended < 0
+                ? Entry(t.started, t.purpose, t.to, $"by {ModeText(t.mode)}", "now", LegsText(p))
+                : Entry(t.started, t.purpose, t.to, $"by {ModeText(t.mode)}", t.made ? "done" : "failed",
+                    t.made ? $"there at {TownClock.Format(t.ended)}" : $"couldn't be made{(t.failed != null ? $": {t.failed}" : "")}");
+            // Today's plan, each trip with how it went: made (matched to its record), under way, or still to come.
+            var plan = PlanOf(p, today);
+            int done = p.day > today ? plan.Count : p.day == today ? p.next : 0;
+            var upcoming = new List<Dictionary<string, object>>();
+            for (int k = 0; k < plan.Count; k++)
+            {
+                var n = plan[k];
+                if (n.depart < 0) continue;
+                long due = todayStart + n.depart;
+                int record = made.FindIndex(t => t.purpose == n.purpose && t.to.Same(n.to) && t.started >= due - TownClock.MINUTE);
+                while (record >= 0 && matched.Contains(record))
+                    record = made.FindIndex(record + 1, t => t.purpose == n.purpose && t.to.Same(n.to) && t.started >= due - TownClock.MINUTE);
+                if (record >= 0)
                 {
-                    if (TownClock.DayOf(t.started) != today) continue;
-                    string note = t.made ? $"there at {TownClock.Format(t.ended)}" : $"couldn't be made{(t.failed != null ? $": {t.failed}" : "")}";
-                    entries.Add(Entry(t.started, t.purpose, t.to, $"by {ModeText(t.mode)}", t.made ? "done" : "failed", note));
+                    matched.Add(record);
+                    entries.Add(Made(made[record]));
                 }
-            if (p.trip != null) entries.Add(Entry(p.trip.started, p.trip.purpose, p.trip.to, $"by {ModeText(p.trip.mode)}", "now", LegsText(p)));
+                else if (k < done) entries.Add(Entry(due, n.purpose, n.to, null, "done"));
+                else
+                {
+                    string note = due < Now ? $"due at {TownClock.Format(due)}: as soon as they're there" : null;
+                    upcoming.Add(Entry(Math.Max(due, Now), n.purpose, n.to, null, "later", note));
+                }
+            }
+            // Trips made that weren't in the plan (back to their day after a player let them go, say).
+            for (int k = 0; k < made.Count; k++) if (!matched.Contains(k)) entries.Add(Made(made[k]));
+            entries.AddRange(upcoming);
             // The times a player stopped them today, among their trips (by when): how long chatting and following.
             if (p.met != null)
                 foreach (var e in p.met)
@@ -314,19 +359,23 @@ namespace Porchlight.Life
                     });
                 }
             entries.Sort((a, b) => ((long)a["at"]).CompareTo((long)b["at"]) != 0 ? ((long)a["at"]).CompareTo((long)b["at"]) : Rank(a).CompareTo(Rank(b)));
+            // Tomorrow's plan, as it will be drawn up at midnight.
+            long tomorrowStart = DayStart(today + 1);
+            foreach (var n in PlanOf(p, today + 1))
+                if (n.depart >= 0) entries.Add(Entry(tomorrowStart + n.depart, n.purpose, n.to, null, "later"));
+            // The first still to come is next.
+            var first = entries.Find(e => (string)e["status"] == "later");
+            if (first != null) first["status"] = "next";
+            // What's next, for the sentence: their plan's next trip, today's or tomorrow's.
             long nextAt = -1;
             Planned? next = null;
             for (int k = p.next; k < p.plan.Count; k++)
             {
                 var n = p.plan[k];
                 if (n.depart < 0) continue;
-                long due = DayStart(p.day) + n.depart;
-                if (next == null)
-                {
-                    next = n;
-                    nextAt = due;
-                }
-                entries.Add(Entry(due, n.purpose, n.to, null, next.Value.depart == n.depart && nextAt == due ? "next" : "later"));
+                next = n;
+                nextAt = DayStart(p.day) + n.depart;
+                break;
             }
             string decides;
             string nextText = next == null ? "" : $"{(TownClock.DayOf(nextAt) > today ? "tomorrow " : "")}at {TownClock.Format(nextAt)}, {Lower(PurposeText(next.Value.purpose))} ({PlaceText(next.Value.to, building)})";
@@ -349,7 +398,7 @@ namespace Porchlight.Life
         }
 
         /// <summary>A day's entries at the same moment: what's been before what's under way, before what's to come.</summary>
-        static int Rank(Dictionary<string, object> e) => (string)e["status"] switch { "done" => 0, "failed" => 0, "met" => 1, "now" => 2, "next" => 3, _ => 4 };
+        static int Rank(Dictionary<string, object> e) => (string)e["status"] switch { "start" => -1, "done" => 0, "failed" => 0, "met" => 1, "now" => 2, "next" => 3, _ => 4 };
 
         /// <summary>Where they are in the trip under way: "leg 2 of 3, driving".</summary>
         string LegsText(Person p)

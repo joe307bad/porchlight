@@ -36,6 +36,8 @@ namespace Porchlight.Rendering
         const double SIGN_SCALE = 0.6, BILLBOARD_SCALE = 0.4, AC_SCALE = 0.2, FLAGPOLE_SCALE = 0.17, ROOF_FLAGPOLE_SCALE = 0.12;
         /// <summary>The sign bracket's and billboard's panels (furniture.py: SIGN_OUT, SIGN_DROP, SIGN_W, SIGN_H; BOARD_Z, BOARD_W, BOARD_H), in metres.</summary>
         const double SIGN_OUT = 0.62, SIGN_DROP = 0.42, SIGN_W = 0.86, SIGN_H = 0.58, SIGN_ARM_DOWN = 0.78, SIGN_DEPTH_MID = 0.59;
+        /// <summary>How far a hung sign's board keeps off the wall (tiles).</summary>
+        const double SIGN_GAP = 0.03;
         const double BOARD_Z = 3.1, BOARD_W = 4.4, BOARD_H = 2.1, BOARD_DEPTH_MID = -0.245;
         /// <summary>A flagpole's hoist, just under its ball (furniture.py), in metres.</summary>
         const double FLAG_HOIST = 6.95;
@@ -280,6 +282,14 @@ namespace Porchlight.Rendering
             double mount = Math.Min(storey + 0.12, TopOf(p) - 0.04);
             if (mount < 0.35) return;
             double rot = DetMath.Atan2(p.Out.x, p.Out.y);
+            // A one-storey building has no room for a sign this size on its front: it stands on the roof, over the
+            // middle of it, facing the street, the shop's name in full.
+            if (p.house.floors <= 1 && p.house.style != HouseStyle.Office)
+            {
+                double w = Math.Min(p.len * 0.9, 3.2), ht = Math.Min(0.4, w * 0.6);
+                Board(glow, p.Point(0, 0), p.Out, TopOf(p) + ht / 2 + 0.02, w, ht, 0.03, f, f.name.Length <= 22 ? f.name : f.sign, true);
+                return;
+            }
             if (f.style.mount == SignMount.Fascia)
             {
                 // Flat on the wall just over the shop front, most of its width.
@@ -289,13 +299,16 @@ namespace Porchlight.Rendering
                 return;
             }
             const double s = SIGN_SCALE;
+            // Out from the wall it's drawn shorter than it's tall and wide: the board, twice the model's size,
+            // hangs just clear of the wall (SIGN_GAP), not out over the street at the end of an arm twice as long.
+            const double so = (SIGN_W * s / 2 + SIGN_GAP) / SIGN_OUT;
             var m = library.Get(Catalog.SIGN_BRACKET);
             double side = Layout.Hash(id, 83) < 0.5 ? -1 : 1;
             var wall = p.Point(side * (p.len / 2 - 0.16), fwd);
             // Its footprint's middle is SIGN_DEPTH_MID out from the wall, and its arm SIGN_ARM_DOWN over its foot.
-            var foot = new Vec2(wall.x + p.Out.x * SIGN_DEPTH_MID * s, wall.y + p.Out.y * SIGN_DEPTH_MID * s);
-            Dress(p, m, foot.x, foot.y, rot, s, s, s, mount - SIGN_ARM_DOWN * s);
-            var mid = new Vec2(wall.x + p.Out.x * SIGN_OUT * s, wall.y + p.Out.y * SIGN_OUT * s);
+            var foot = new Vec2(wall.x + p.Out.x * SIGN_DEPTH_MID * so, wall.y + p.Out.y * SIGN_DEPTH_MID * so);
+            Dress(p, m, foot.x, foot.y, rot, s, s, so, mount - SIGN_ARM_DOWN * s);
+            var mid = new Vec2(wall.x + p.Out.x * SIGN_OUT * so, wall.y + p.Out.y * SIGN_OUT * so);
             // The board lies along the way out from the wall: its faces look up and down the street.
             Board(glow, mid, p.Along, mount - SIGN_DROP * s, SIGN_W * s, SIGN_H * s, 0.02 * s, f, f.sign, true);
         }

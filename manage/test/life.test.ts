@@ -205,7 +205,7 @@ test('given a house or an older server, then a building is called what it is and
   assert.equal(buildingFacts({ town: 'a', building: 3, kind: 'House', floors: 1, homes: 2, inside: [] }), '1 floor · 2 homes');
 });
 
-test("given a long day, then it's cut to the hours round now, and opened out it's all of it, each place to click", () => {
+test("given a long day, then all of it is listed, each place to click", () => {
   const entry = (status: DayEntry['status'], i: number, place?: DayEntry['place']): DayEntry => ({ at: i, time: `${i}:00`, tomorrow: false, what: `Shop: ${i}`, mode: null, status, note: null, place });
   const day: DayView = {
     who: 'Worker',
@@ -217,15 +217,10 @@ test("given a long day, then it's cut to the hours round now, and opened out it'
       ...Array.from({ length: 7 }, (_, i) => entry(i === 0 ? 'next' : 'later', 9 + i, i === 2 ? { market: true } : { building: 20 + i })),
     ],
   };
-  const cut = dayLines(day);
-  assert.equal(cut.earlier, 3);
-  assert.equal(cut.later, 3);
-  assert.equal(cut.lines.length, 5 + 1 + 4);
-  const all = dayLines(day, true);
-  assert.equal(all.lines.length, 16, 'every entry');
-  assert.equal(all.earlier + all.later, 0, 'nothing left out');
-  assert.equal(all.lines[0].building, 0, 'a place to open');
-  assert.equal(all.lines[8].building, null, 'a gate: nothing to open');
-  assert.equal(all.lines[11].building, null, 'the market: nothing to open');
-  assert.equal(all.lines[12].building, 23);
+  const all = dayLines(day);
+  assert.equal(all.length, 16, 'every entry');
+  assert.equal(all[0].building, 0, 'a place to open');
+  assert.equal(all[8].building, null, 'a gate: nothing to open');
+  assert.equal(all[11].building, null, 'the market: nothing to open');
+  assert.equal(all[12].building, 23);
 });

@@ -29,6 +29,24 @@ namespace Porchlight.Net
         public const string MSG_MISSION_DONE = "mission_done";
         /// <summary>{ c }: the townsfolk you've stopped or who follow you (Explore/Company.cs), every COMPANY_MS while any, once when none.</summary>
         public const string MSG_COMPANY = "company";
+        /// <summary>{ to, kind }: ask another player for a hug or a high five ("hug", "five"); they're sent `asked`.</summary>
+        public const string MSG_ASK = "ask";
+        /// <summary>{ from, kind, yes }: yes or no to someone's ask.</summary>
+        public const string MSG_ANSWER = "answer";
+        /// <summary>{ kind, record }: a hug or high five with a townsperson in your company (no asking: they've stopped for you).</summary>
+        public const string MSG_ACT = "act";
+        /// <summary>{ x, z, yaw }: lay a picnic there and sit down at it (seat 0).</summary>
+        public const string MSG_PICNIC = "picnic";
+        /// <summary>{ picnic, seat }: sit down at someone's picnic.</summary>
+        public const string MSG_SIT = "sit";
+        /// <summary>{}: get up from a picnic (the last up packs it away).</summary>
+        public const string MSG_STAND = "stand";
+        /// <summary>{ from, name, kind }: another player asks you for a hug or a high five.</summary>
+        public const string MSG_ASKED = "asked";
+        /// <summary>{ by, name, kind, yes }: what came of your ask (no: turned down, walked off or timed out).</summary>
+        public const string MSG_ANSWERED = "answered";
+        /// <summary>An ask unanswered this long lapses (ms).</summary>
+        public const double ASK_MS = 10000;
 
         public const string MSG_SPAWN = "spawn";
         public const string MSG_CORRECT = "correct";

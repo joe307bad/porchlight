@@ -172,10 +172,14 @@ the building, so every player's game, the server and Manage agree):
   scalloped, a marquee of bulbs that glow at night), a face, a board colour with an ink picked to
   read on it (3:1 contrast or better), and a mount (bracket or fascia).
 
-**Size.** Signs are drawn big enough to read from the street at the game's camera: a bracket
-sign at twice its model's size (`SIGN_SCALE` 0.6 tiles a metre, in `Rendering/Skyline.cs`), a
-fascia board up to 0.4 tiles tall across up to 90% of the front, and a rooftop billboard at twice
-its model's size (`BILLBOARD_SCALE` 0.4), no wider than the building's front.
+**Size.** Signs are drawn big enough to read from the street at the game's camera
+(`Rendering/Skyline.cs`). A bracket sign is twice its model's height and width (`SIGN_SCALE` 0.6
+tiles a metre). Its depth out from the wall is only what keeps the board `SIGN_GAP` (0.03 tiles)
+clear of the wall, so it hangs close in, not out over the street. A fascia board is up to 0.4 tiles
+tall across up to 90% of the front. A one-storey shop (not an office) has no room for either on
+its front, so its board, the same size as a fascia, stands on the roof over the middle, facing the
+street. A rooftop billboard is twice its model's size (`BILLBOARD_SCALE` 0.4), no wider than the
+building's front.
 
 To keep a town's signs coherent, the town picks a palette family (heritage, seaside pastel or
 neon) and five faces: always Inter, one script, and three more. Each trade leans towards the

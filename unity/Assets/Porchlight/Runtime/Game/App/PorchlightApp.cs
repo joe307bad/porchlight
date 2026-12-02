@@ -2247,6 +2247,18 @@ namespace Porchlight.App
             iso = new ExploreView(camera3d, ModelLibrary.Instance, overlay, input);
             iso.SetWeather(raining, snowing);
             iso.OnTake = car => net?.Take(car);
+            // Hugs, high fives and picnics to the room, a picnic's spot in its terms (ExploreView.Together.cs).
+            iso.OnTogether = (type, m) =>
+            {
+                if (net == null) return false;
+                if (netFrame != null && m.TryGetValue("x", out var x) && m.TryGetValue("z", out var z) && x is double mx && z is double mz)
+                {
+                    var (rx, rz) = netFrame.ToRoom(mx, mz);
+                    m["x"] = rx;
+                    m["z"] = rz;
+                }
+                return net.Together(type, m);
+            };
             // A car you're riding in that's out of sight is only gone once you're in a room and not waiting on the space ahead.
             iso.RideSettled = () => (net == null || netState == "online") && county?.Waiting == null;
             iso.OnTripEnd = () =>
