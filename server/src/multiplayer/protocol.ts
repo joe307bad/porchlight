@@ -54,9 +54,16 @@ export const CLOSE_IN_USE = 4102;
 export const CLOSE_TOWN_REBUILT = 4103;
 /** Joined, but never acked the room's JOIN_ROOM (a hidden web tab's loop doesn't run): sent off, to join again once it's running. */
 export const CLOSE_JOIN_UNACKED = 4104;
+/** A join older than the session it would take over, from the same tab (its `joinAt`): turned down (STALE_JOIN). */
+export const CLOSE_STALE_JOIN = 4105;
 
 /** A join refused because someone else is playing this character (the game knows this message: Protocol.IN_USE). */
 export const IN_USE = 'That character is being played on another device.';
+/**
+ * A join turned down because the same game has joined somewhere since (its `joinAt` is older than the session it would
+ * take over): one it gave up on while it was still on its way here. The game knows this message (Protocol.STALE_JOIN).
+ */
+export const STALE_JOIN = 'This game has joined somewhere newer.';
 
 /** Player.anim. */
 export const ANIM_IDLE = 0;

@@ -92,9 +92,18 @@ namespace Porchlight.App
         Portraits portraits;
         int carModel;
         double playersAt;
-        /// <summary>Who you've joined (by the button under your name), until they're found.</summary>
-        string joining, joiningSession;
+        /// <summary>Who you've joined (by the button under your name), until they're found: their name, session and character.</summary>
+        string joining, joiningSession, joiningId;
         double joiningUntil;
+        /// <summary>
+        /// A Join on its way: asking where they are (JoinWhereverNow, till this time, ms), then loading their town (GoTo).
+        /// One at a time: a second press while the first was still asking (a second or more on a slow connection, with
+        /// nothing to show for it yet) loaded the town twice over at once, two builds of one view interleaved, and the
+        /// view was left half built (its camera stood still while you walked; on the web, a crash).
+        /// </summary>
+        double joinAskingUntil;
+        bool goingTo;
+        const double JOIN_ASK_MS = 10000;
         /// <summary>The "Join" buttons showing, and when to look again.</summary>
         string joinsShown = "";
         double joinsAt;
@@ -3192,10 +3201,14 @@ namespace Porchlight.App
         /// <summary>A Join button: they may have moved on since it appeared, so ask where they are now.</summary>
         void JoinWhereverNow(string id)
         {
+            // Already on the way to someone, or a town loading: this press is the same one again.
+            if (platform.Now() < joinAskingUntil || goingTo || buildingTown || Loading) return;
+            joinAskingUntil = platform.Now() + JOIN_ASK_MS;
             string mine = playing?.id;
             Account.ListCharacters(platform, origin, (list, _) =>
             {
-                if (list == null || playing?.id != mine) return;
+                joinAskingUntil = 0;
+                if (list == null || playing?.id != mine || goingTo || buildingTown || Loading) return;
                 var them = list.Find(c => c.id == id);
                 if (them != null && them.inUse && !string.IsNullOrEmpty(them.town) && them.town != TownKey && them.town != net?.RoomKey) Join(them);
                 else OfferJoins();
@@ -3211,15 +3224,33 @@ namespace Porchlight.App
 
         async void GoTo(Character them)
         {
+            if (goingTo) return;
+            goingTo = true;
             joining = them.name;
             joiningSession = them.session;
+            joiningId = them.id;
             joiningUntil = platform.Now() + JOIN_FIND_MS;
+            try
+            {
+                await GoToNow(them);
+            }
+            finally
+            {
+                goingTo = false;
+            }
+        }
+
+        async Task GoToNow(Character them)
+        {
             if (!OutOfTown(them.town))
             {
                 sendingTo = null;
+                // A town the street editor changed grows from its skeleton, as going home does (EnterAs): grown from its
+                // key alone it isn't the town the room and its townsfolk are in.
+                await FetchSkeleton(them.town);
                 await Run(ShowTownSteps(them.town), "town/");
                 enteringTown = true;
-                _ = Explore();
+                await Explore();
                 return;
             }
             // Out at the junction or on its plots (the north room): there's no town of theirs to load. In the
@@ -3474,8 +3505,10 @@ namespace Porchlight.App
             if (joining != null)
             {
                 // Joined someone: beside them as soon as they're on the map (or not, after a while).
+                // By their session, or (they've moved rooms since: a new session) their character; by name only if the room
+                // doesn't say whose character each is. Two accounts can have characters of the same name.
                 var them = iso.Others.FirstOrDefault(o => o.key == joiningSession);
-                if (them.key == null) them = iso.Others.FirstOrDefault(o => o.name == joining);
+                if (them.key == null) them = iso.Others.FirstOrDefault(o => o.id != null ? o.id == joiningId : o.name == joining);
                 if (them.key != null && net?.Spawned == true)
                 {
                     iso.JumpBeside(new Vec2(them.x, them.y));

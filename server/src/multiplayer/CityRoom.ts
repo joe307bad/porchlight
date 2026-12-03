@@ -41,6 +41,7 @@ import {
   IN_USE,
   CLOSE_KICKED,
   CLOSE_SIGNED_IN_ELSEWHERE,
+  CLOSE_STALE_JOIN,
   CLOSE_TOWN_REBUILT,
   HOST_SILENT_MS,
   MSG_ACT,
@@ -70,6 +71,7 @@ import {
   MSG_WORLD,
   MSG_WORLD_DELTA,
   MSG_WORLD_WANT,
+  STALE_JOIN,
   SERVER_HOST,
   UNLOCKS,
   lookAllowed,
@@ -144,6 +146,12 @@ interface JoinOptions {
   arrive?: unknown;
   /** Which tab or device this is (it makes this up, and keeps it for as long as the tab lasts). */
   tab?: unknown;
+  /**
+   * When the game set out on this join (ms since 1970, its own clock, each later than the last). A game moving from
+   * room to room can have two joins on their way at once, and they can arrive in either order: this is how the
+   * server tells the one it gave up on from the one it wants. Older games don't say.
+   */
+  joinAt?: unknown;
   /** The game follows the server's town by its deltas (MSG_WORLD_DELTA). Older games don't say so. */
   follows?: unknown;
   /** What it's played on (telemetry.ts ClientInfo). Older games don't say. */
@@ -204,13 +212,32 @@ interface PlayerRuntime {
   companyAt: number;
 }
 
+/** Who's playing a character: the room and session, the tab or device, and when that game set out on the join (null: an older game). */
+interface Presence {
+  room: CityRoom;
+  sessionId: string;
+  tab: string;
+  joinAt: number | null;
+}
+
 /** Characters being played right now, across every room in this process. */
-const online = new Map<string, { room: CityRoom; sessionId: string; tab: string }>();
+const online = new Map<string, Presence>();
 
 export const isOnline = (characterId: string): boolean => online.has(characterId);
 
 /** Is someone other than this tab playing this character, and still connected? */
-const inUse = (o: { room: CityRoom; sessionId: string; tab: string } | undefined, tab: string): boolean => !!o && o.tab !== tab && o.room.connected(o.sessionId);
+const inUse = (o: Presence | undefined, tab: string): boolean => !!o && o.tab !== tab && o.room.connected(o.sessionId);
+
+/**
+ * Is this a join the same game has given up on? The session it would take over is from the same tab, and was set out
+ * on later. A game moving on from room to room before its last join has landed leaves that one on its way (beta #3's
+ * desktop game, joining two rooms in the same millisecond): arriving after the newer one, it mustn't take over from it.
+ */
+export const staleJoin = (prior: { tab: string; joinAt: number | null } | undefined, tab: string, joinAt: number | null): boolean =>
+  !!prior && prior.tab === tab && tab !== '' && prior.joinAt !== null && joinAt !== null && prior.joinAt > joinAt;
+
+/** A join's `joinAt`, if the game said one. */
+const parseJoinAt = (raw: unknown): number | null => (typeof raw === 'number' && Number.isFinite(raw) ? raw : null);
 
 /** This character right now, as `tab` sees it: the town (its room's key) and session they're playing in, and whether someone else has them. */
 export const presence = (characterId: string, tab: string): { town: string | null; session: string | null; inUse: boolean } => {
@@ -595,17 +622,28 @@ export class CityRoom extends Room<{ state: CityState }> {
   async onJoin(client: Client, options: JoinOptions, auth: JoinAuth): Promise<void> {
     const d = this.deps;
     const tab = typeof options.tab === 'string' ? options.tab.slice(0, 64) : '';
-    // One person to a character: someone connected on another tab or device keeps them.
-    const prior = online.get(auth.characterId);
-    if (inUse(prior, tab)) throw new ServerError(CLOSE_IN_USE, IN_USE);
-    // This tab again (a reload, or another town), or someone who's lost their connection:
-    // saved and signed out first, so what's loaded below is up to date.
-    if (prior) {
-      await prior.room.evict(prior.sessionId);
-      const since = online.get(auth.characterId);
-      if (since && since.sessionId !== prior.sessionId) throw new ServerError(CLOSE_IN_USE, IN_USE); // someone was quicker
+    const joinAt = parseJoinAt(options.joinAt);
+    // This tab again (a reload, or another town), or someone who's lost their connection: saved and signed out
+    // first, so what's loaded below is up to date. Another join can land while that's being done (the same game's,
+    // on its way to two rooms at once): then it's looked at again, the newer of the two going ahead.
+    let prior: Presence | undefined;
+    for (let tries = 0; ; tries++) {
+      const now = online.get(auth.characterId);
+      if (!now) break;
+      // One person to a character: someone connected on another tab or device keeps them.
+      if (inUse(now, tab)) throw new ServerError(CLOSE_IN_USE, IN_USE);
+      // One this game has left behind: the newer session stays.
+      if (staleJoin(now, tab, joinAt)) {
+        console.log(`city: a join for character ${short(auth.characterId)} in ${this.roomId} turned down: older than its session in ${now.room.roomId} (the same game moved on before it landed)`);
+        throw new ServerError(CLOSE_STALE_JOIN, STALE_JOIN);
+      }
+      if (tries >= 3) throw new ServerError(CLOSE_IN_USE, IN_USE); // round and round: someone else is quicker each time
+      prior ??= now;
+      await now.room.evict(now.sessionId);
+      // Still joining there (nothing to evict yet): this one takes over, as ever.
+      if (online.get(auth.characterId) === now) break;
     }
-    online.set(auth.characterId, { room: this, sessionId: client.sessionId, tab });
+    online.set(auth.characterId, { room: this, sessionId: client.sessionId, tab, joinAt });
 
     try {
       const saved = await d.persistence.loadState(auth.characterId);
