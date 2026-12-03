@@ -12,6 +12,7 @@
 //   dotnet run --project "unity/Tools~/Checks" -- plan [key ...]    # is the town planned like a real one: road hierarchy, ring, eras, transect, neighbourhoods, second centre (TownPlanCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- measure <seed> 'width=256&riverCount=0'   # how big and built up a town is
 //   dotnet run --project "unity/Tools~/Checks" -- county [vectors-file] # the county: its spaces, highways and rooms (CountyCheck.cs)
+//   dotnet run --project "unity/Tools~/Checks" -- build             # what the county builds as you drive, and when you wait behind the loading bar: never at a road space (BuildCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- trips <key> [key] [key] # directions to a house in each of these towns (your slots), driven on the roads
 //   dotnet run --project "unity/Tools~/Checks" -- arrivals [town]   # into each town by each highway, then to its houses (those by the edge and a sample), driven as the game drives a trip
 //   dotnet run --project "unity/Tools~/Checks" -- doors             # houses whose front door is near the edge of their town
@@ -63,6 +64,7 @@ static class Program
         if (args.Length > 2 && args[0] == "traffic") return TrafficCheck(args[1], args[2]);
         if (args.Length > 0 && args[0] == "county") return CountyCheck.Run(args.Length > 1 ? args[1] : null);
         if (args.Length > 0 && args[0] == "rail") return RailCheck.Run(args.Length > 1 ? args[1] : null);
+        if (args.Length > 0 && args[0] == "build") return BuildCheck.Run();
         if (args.Length > 0 && args[0] == "doors") return CountyCheck.Doors();
         if (args.Length > 0 && args[0] == "arrivals")
         {
