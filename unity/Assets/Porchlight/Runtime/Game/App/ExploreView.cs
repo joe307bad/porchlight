@@ -142,10 +142,12 @@ namespace Porchlight.App
         const double CAR_REACH = 1.0;
         const double DRIVING_CHASE = 1.7;
         const double PAD_SWING_RATE = 2.4;
-        /// <summary>How long the right stick's click is held to get on or off your ride (a tap swings the camera behind you).</summary>
-        const double RIDE_HOLD = 0.35;
-        double rightStickHeld;
-        bool rightStickUsed;
+        /// <summary>
+        /// The pad buttons that are one thing tapped and another held a moment (PadHold.HOLD): the right stick's click (a tap
+        /// swings the camera behind you, held it gets you on or off your ride) and X (a tap is V, but only ever in, and
+        /// behind you; held, a hug).
+        /// </summary>
+        PadHold rightStickHold, xHold;
         const double PAD_ZOOM_RATE = 1.4;
         /// <summary>How fast a turn of the close camera (right stick, Q / E) comes in, on foot.</summary>
         const double FOOT_SWING = 8;
@@ -1033,6 +1035,28 @@ namespace Porchlight.App
             MoveTo(to.x, to.y);
         }
 
+        /// <summary>How far out from your front door you come in at, so the close camera behind you is clear of the house (not in its wall).</summary>
+        const double DOOR_CLEAR = 1.3;
+
+        /// <summary>
+        /// Where to come in at your front door (just outside it, facing out): stepped on out from it till the camera behind you
+        /// has the room it needs (DOOR_CLEAR), or as far as you can stand (a fence, the road's kerb).
+        /// </summary>
+        public Vec2 ClearOfDoor(Vec2 at, double heading)
+        {
+            if (world == null) return at;
+            double dx = Math.Sin(heading), dy = Math.Cos(heading);
+            var best = at;
+            for (double out_ = 0.1; out_ <= DOOR_CLEAR + 1e-9; out_ += 0.1)
+            {
+                var next = new Vec2(at.x + dx * out_, at.y + dy * out_);
+                if (open.Length > 0 && !Player.Standable(next.x, next.y, open, world.model, world.solids, walkPaved)) break;
+                if (world.kerbs.Edge(next.x, next.y) < 0.15) break;
+                best = next;
+            }
+            return best;
+        }
+
         Vec2 StandableNear(Vec2 at)
         {
             var model = world.model;
@@ -1091,7 +1115,7 @@ namespace Porchlight.App
             if (look != null && look != player.look && Catalog.IsLook(look)) Spawn(look);
             if (HomeDoor?.Invoke(at != null) is (Vec2 door, double facing))
             {
-                var to = StandableNear(door);
+                var to = StandableNear(ClearOfDoor(door, facing));
                 MoveTo(to.x, to.y);
                 player.heading = facing;
                 playerAvatar?.SnapYaw(facing);
@@ -2778,19 +2802,20 @@ namespace Porchlight.App
             if (s.Pressed(Button.A) && !(OnPadA?.Invoke() ?? false)) Jump();
             if (s.Pressed(Button.LeftStick)) sprintLatch = true;
             // The right stick's click: a tap swings the camera round behind you, held a moment it gets you on or off your ride.
-            if (s.Held(Button.RightStick))
+            switch (rightStickHold.Update(s.Held(Button.RightStick), dt))
             {
-                rightStickHeld += dt;
-                if (!rightStickUsed && rightStickHeld >= RIDE_HOLD) { rightStickUsed = true; ToggleRide(); }
+                case PadHold.Tapped: CameraBehind(); break;
+                case PadHold.Held: ToggleRide(); break;
             }
-            else
+            // X: a tap's the close camera behind you (V, but only ever in), or yes to a hug you've been asked for; held, a hug.
+            if (s.Pressed(Button.X) && HugAsked) { GesturePress(ActKind.Hug, false); xHold.Spend(); }
+            switch (xHold.Update(s.Held(Button.X), dt))
             {
-                if (rightStickHeld > 0 && !rightStickUsed) CameraBehind();
-                rightStickHeld = 0;
-                rightStickUsed = false;
+                case PadHold.Tapped: OnPadAction?.Invoke(PadAction.Center); break;
+                case PadHold.Held: GesturePress(ActKind.Hug, true); break;
             }
-            var actions = new[] { (Button.B, PadAction.Car), (Button.X, PadAction.Center), (Button.Y, PadAction.Night), (Button.View, PadAction.NewCharacter) };
-            // X, Y and B go to a hug, a high five or a picnic when there's one to be had (ExploreView.Together.cs).
+            var actions = new[] { (Button.B, PadAction.Car), (Button.Y, PadAction.Night), (Button.View, PadAction.NewCharacter) };
+            // Y and B go to a high five or a picnic when there's one to be had (ExploreView.Together.cs).
             foreach (var (b, action) in actions) if (s.Pressed(b) && !PadTogether(b)) OnPadAction?.Invoke(action);
             if (s.Pressed(Button.Menu)) ToggleMap();
             if (s.Pressed(Button.RB)) FindNearest();

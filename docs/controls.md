@@ -12,7 +12,8 @@ How the keys and the controller turn into movement, on foot and at the wheel. Th
 | Steer | A / D | Left stick across |
 | Gas / brake and reverse | W / S | RT / LT (analog), or the stick pushed up / pulled back while no trigger is touched |
 | Boost (at the wheel) | Shift | Hold A |
-| Hug (someone in reach, or yes to their ask) | H | X |
+| Close camera behind you (only ever in: V switches back out) | V | X |
+| Hug (someone in reach), or yes to their ask | H | Hold X, or X to say yes |
 | High five (likewise) | 5 | Y |
 | Picnic: lay one and sit, sit at one, get up | P (G gets up too) | B, with no car in reach |
 | On / off your skateboard or bike | R | Hold the right stick in |
@@ -27,7 +28,11 @@ How the keys and the controller turn into movement, on foot and at the wheel. Th
 
 **Riding a skateboard or a bike** (once `wheels` is unlocked: `docs/skateboards-and-bikes.md`), push where you want to go as on foot. The ride turns toward that direction as fast as its speed allows, and pushing back against it brakes. A board cruises at 7 tiles/s and a bike at 8; Shift (or RT) pushes or pedals harder, to 9.4 and 10.5. Let go and you coast to a stop.
 
-**Hugs, high fives and picnics** borrow the pad's X (centre the camera), Y (night) and B (car) only while there's one to be had: someone in reach to hug, an ask to answer, a picnic seat beside you or room to lay one, and no car in reach for B. Otherwise those buttons do what they always did. [interactions.md](interactions.md) has the rest.
+**X is the close camera behind you, always**: a tap zooms in (as V does, but never back out) and swings it straight behind you. Held a moment it's a hug, and while someone's asked you for one a tap says yes (`PadHold`, as the right stick's click). **High fives and picnics** borrow the pad's Y (night) and B (car) only while there's one to be had: someone in reach, an ask to answer, a picnic seat beside you or room to lay one, and no car in reach for B. Otherwise those buttons do what they always did.
+
+**You come in at your front door stood out from it** (`ExploreView.ClearOfDoor`, `DOOR_CLEAR` 1.3 tiles, short of a fence or the kerb), so the close camera behind you isn't in the house's wall.
+
+**R** gets you on or off your board or bike if you have one; with none it's still streets only. [interactions.md](interactions.md) has the rest.
 
 ## What it replaced
 

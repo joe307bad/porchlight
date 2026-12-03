@@ -645,11 +645,23 @@ namespace Porchlight.App
             {
                 var r = RoleAt(h.room, h.door, parking);
                 if (r == null) continue;
+                if (skateShop >= 0) r.within = InShop(world.rooms[h.room], r);
                 if (roles.TryGetValue(role, out var old)) Forget(old);
                 roles[role] = r;
                 return r.street;
             }
             throw new Exception(parking ? $"couldn't find a {what} by a street with room to park" : $"couldn't find a {what} by a street");
+        }
+
+        /// <summary>Where the skate shop's owner waits: well in from the door (clear of you coming in), still in the room.</summary>
+        static Vec2? InShop(Room room, Role r)
+        {
+            for (double inward = 1.2; inward > 0.45; inward -= 0.15)
+            {
+                var at = new Vec2(r.door.x - r.outward.x * inward, r.door.y - r.outward.y * inward);
+                if (Interiors.InRoom(room, at, -0.3)) return at;
+            }
+            return null;
         }
 
         /// <summary>A building as a role: its door, the pavement in front, the street, and if asked, room to park outside (or null without).</summary>
@@ -2326,12 +2338,16 @@ namespace Porchlight.App
         Role TalkTarget()
         {
             var you = view.PlayerPosition;
-            if (you == null || view.InDialogue || view.InRoom) return null;
+            if (you == null || view.InDialogue) return null;
             double reach = view.InCar ? S("talk_reach_car") : S("talk_reach");
             foreach (var w in script.Waits)
             {
                 if (w.kind != "talk" || !roles.TryGetValue(w.role, out var r) || r.person == null || r.person.steps.Count > 0) continue;
-                if (Geo.Dist(you.Value, new Vec2(r.person.walker.x, r.person.walker.y)) < reach) return r;
+                var them = new Vec2(r.person.walker.x, r.person.walker.y);
+                // Indoors, only to someone in there with you (the skate shop's owner, behind the counter), not through a wall.
+                if (view.InRoom && (r.room < 0 || !Interiors.InRoom(view.world.rooms[r.room], you.Value, Interiors.LEAVE_MARGIN)
+                    || !Interiors.InRoom(view.world.rooms[r.room], them, Interiors.LEAVE_MARGIN))) continue;
+                if (Geo.Dist(you.Value, them) < reach) return r;
             }
             return null;
         }

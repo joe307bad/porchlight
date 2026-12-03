@@ -1997,7 +1997,7 @@ namespace Porchlight.App
             // In your own town (the space you're in, not just the last town you drove through): straight to the door.
             if (InHomeTown(home) && DoorOfHome() is (Vec2 at, double heading))
             {
-                iso.PutPlayer(at, heading);
+                iso.PutPlayer(iso.ClearOfDoor(at, heading), heading);
                 return;
             }
             // Anywhere else (another town, out on the highways, the junction): your town afresh, at your door.
@@ -2010,7 +2010,7 @@ namespace Porchlight.App
                 isoTown = null;
                 enteringTown = true;
                 await Explore();
-                if (DoorOfHome() is (Vec2 door, double facing)) iso?.PutPlayer(door, facing);
+                if (DoorOfHome() is (Vec2 door, double facing)) iso?.PutPlayer(iso.ClearOfDoor(door, facing), facing);
                 // Still joining the town's room, its spawn puts you at the door too; already in it, nothing will.
                 if (net == null || net.Spawned) preferHome = false;
             });
@@ -3563,7 +3563,8 @@ namespace Porchlight.App
                 // A conversation takes the keys (Enter also starts one, beside someone waiting to talk).
                 if (code != Key.Escape && mission != null && mission.OnKey(code)) return;
                 if (code == Key.N) ToggleNight();
-                if (code == Key.R) ToggleWalkMode();
+                // R: on or off your board or bike if you've one (ExploreView), else streets only.
+                if (code == Key.R && iso.RideModel == null && !iso.OnWheels) ToggleWalkMode();
                 if (code == Key.T) ToggleAutoWalk();
                 if (code == Key.V && !repeat) ToggleCloseUp();
                 if (code == Key.C) NewLook();
