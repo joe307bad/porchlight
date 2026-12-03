@@ -254,6 +254,9 @@ namespace Porchlight.EditorTools
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
             PlayerSettings.WebGL.decompressionFallback = true;
             PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.ExplicitlyThrownExceptionsOnly;
+            // The function names in a file of their own beside the build (not in it: no bigger download), fetched by the
+            // page only when there's an error, so the errors it reports name the game's functions (index.html, #40).
+            PlayerSettings.WebGL.debugSymbolMode = WebGLDebugSymbolMode.External;
             PlayerSettings.WebGL.dataCaching = true;
             PlayerSettings.WebGL.nameFilesAsHashes = false;
             PlayerSettings.WebGL.initialMemorySize = 256;

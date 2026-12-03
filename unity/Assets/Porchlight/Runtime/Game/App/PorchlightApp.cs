@@ -115,6 +115,7 @@ namespace Porchlight.App
 
         void Awake()
         {
+            ErrorReporter.Install();
             Application.targetFrameRate = -1;
             QualitySettings.vSyncCount = 1;
             timers = new Timers(platform.Now);
@@ -2062,6 +2063,7 @@ namespace Porchlight.App
             FollowScreenScale();
             platform.Pump();
             timers.Tick();
+            ErrorReporter.Pump(platform, origin, net?.RoomId);
             input.Update();
             UpdateLoader();
             if (attract != null)

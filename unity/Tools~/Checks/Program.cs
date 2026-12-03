@@ -22,6 +22,7 @@
 //   dotnet run --project "unity/Tools~/Checks" -- ride              # riding in someone's car over a town line, on the web and on desktop (RideCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- ways              # one way shown at a time: a spot on the map is instead of following someone or a trip (WayCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- steering          # the controls: one steering model, turns widen with speed, the stick walks then runs (SteeringCheck.cs)
+//   dotnet run --project "unity/Tools~/Checks" -- errors            # the game's errors for the server's logs: repeats folded, capped, sent every few seconds (ErrorReportsCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- where             # the line under your name says where you are now (WhereCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- calendar [dir]    # weekends, holidays, 180 school days, the school run, market day (CalendarCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- company [dir]     # townsfolk stopped and led about by a player: held where they're said to be, then back to their day (CompanyCheck.cs)
@@ -79,6 +80,7 @@ static class Program
         if (args.Length > 0 && args[0] == "camera") return CameraCheck.Run();
         if (args.Length > 0 && args[0] == "sky") return SkyCheck.Run();
         if (args.Length > 0 && args[0] == "clock") return ClockCheck.Run();
+        if (args.Length > 0 && args[0] == "errors") return ErrorReportsCheck.Run();
         if (args.Length > 0 && args[0] == "corner") return CornerCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "crowd") return CrowdCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "company") return CompanyCheck.Run(args.Length > 1 ? args[1] : "server/towns");

@@ -6,6 +6,7 @@
 //   GET  /auth/me                        who's signed in (200), or 401
 //   POST /auth/logout                    clear the cookie, end the Keycloak session
 //   GET  /auth/health
+//   POST /auth/errors                    the game's exceptions and the page's script errors, logged (clientErrors.ts)
 //
 // The desktop app (desktop/, no browser cookies of its own) signs in through
 // the system browser and a loopback address, as native apps do (RFC 8252):
@@ -25,6 +26,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Config } from './config.ts';
 import { clearCookie, parseCookies, seal, serializeCookie, unseal } from './cookies.ts';
 import { isAdmin, type AdminRoleSync } from './admins.ts';
+import { describeErrors, MAX_BODY, parseErrorReport, ReportLimiter } from './clientErrors.ts';
 import { authorizeUrl, codeChallenge, exchangeCode, logoutUrl, randomToken, type Identity } from './oidc.ts';
 
 export const SESSION_COOKIE = 'pl_session';
@@ -92,13 +94,20 @@ export function safeReturnTo(raw: string | null): string {
 
 type Exchange = (config: Config, code: string, verifier: string, nonce: string) => Promise<Identity>;
 
-export function createHandler(config: Config, exchange: Exchange = exchangeCode, now: () => number = Date.now, roles: AdminRoleSync | null = null) {
+export function createHandler(
+  config: Config,
+  exchange: Exchange = exchangeCode,
+  now: () => number = Date.now,
+  roles: AdminRoleSync | null = null,
+  log: (line: string) => void = (line) => console.log(line),
+) {
   const signinCookie = { path: '/auth', secure: config.secureCookies };
   // The desktop app's codes waiting to be traded: in memory, as they last two minutes at most.
   const handoffs = new Map<string, Handoff>();
   const sweep = () => {
     for (const [code, h] of handoffs) if (h.until <= now()) handoffs.delete(code);
   };
+  const errorReports = new ReportLimiter(undefined, now);
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? '/', config.appUrl);
@@ -115,6 +124,20 @@ export function createHandler(config: Config, exchange: Exchange = exchangeCode,
 
     try {
       if (req.method === 'GET' && url.pathname === '/auth/health') return send(200, { ok: true });
+
+      if (req.method === 'POST' && url.pathname === '/auth/errors') {
+        // Anyone may report (an error before sign-in matters as much), so it's held to a few reports a minute an address.
+        // Behind Caddy the address is the first X-Forwarded-For.
+        const forwarded = req.headers['x-forwarded-for'];
+        const address = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0].trim() || req.socket.remoteAddress || '-';
+        if (!errorReports.allow(address)) return send(429, { error: 'too many reports' });
+        const report = parseErrorReport(await readJson(req, MAX_BODY), typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null);
+        if (!report) return send(400, { error: 'not an error report' });
+        for (const line of describeErrors(report)) log(line);
+        res.writeHead(204, { 'cache-control': 'no-store' });
+        res.end();
+        return;
+      }
 
       if (req.method === 'GET' && url.pathname === '/auth/me') {
         const s = session();

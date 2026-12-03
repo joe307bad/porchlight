@@ -132,6 +132,8 @@ namespace Porchlight.App
         readonly INetPlatform platform;
         readonly Timers timers;
         Room room;
+        /// <summary>The room it's in, if any (for the error reports: ErrorReporter).</summary>
+        public string RoomId => room?.roomId;
         TownKey town;
         int seq;
         double epoch;

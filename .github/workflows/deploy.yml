@@ -194,6 +194,9 @@ jobs:
           dotnet run --project "unity/Tools~/Checks" -c Release -- ride
           dotnet run --project "unity/Tools~/Checks" -c Release -- ways
           dotnet run --project "unity/Tools~/Checks" -c Release -- where
+      # The game's errors for the server's logs (POST /auth/errors): repeats folded into one, capped, a report every few seconds.
+      - name: Game — errors gathered for the server's logs
+        run: dotnet run --project "unity/Tools~/Checks" -c Release -- errors
       # The desktop app's server: the released app always plays on the live one, whatever a dev build left
       # behind (the cause of a released app on a Mac hitting a dev server); desktop/dev-mac.sh's can be pointed anywhere.
       - name: Desktop — the released app plays live whatever's left behind; dev and prod Mac scripts
