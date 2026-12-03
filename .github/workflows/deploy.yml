@@ -198,6 +198,9 @@ jobs:
           dotnet run --project "unity/Tools~/Checks" -c Release -- aboard
           dotnet run --project "unity/Tools~/Checks" -c Release -- ways
           dotnet run --project "unity/Tools~/Checks" -c Release -- where
+      # Joining a room: a join the game has left behind isn't tried again, each join's stamped later than the last (issue #40).
+      - name: Game — one join at a time, the newest one wins
+        run: dotnet run --project "unity/Tools~/Checks" -c Release -- joining
       # The game's errors for the server's logs (POST /auth/errors): repeats folded into one, capped, a report every few seconds.
       - name: Game — errors gathered for the server's logs
         run: dotnet run --project "unity/Tools~/Checks" -c Release -- errors
