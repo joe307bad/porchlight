@@ -2865,7 +2865,9 @@ namespace Porchlight.App
                 // Walked for (aboard a train), till you move yourself.
                 if (WalkFor != null && steering) WalkFor = null;
                 if (p != null && WalkFor != null) push = WalkFor();
-                if (p != null && OnFoot != null && OnFoot(push, dt)) { }
+                // Aboard, the train walks you instead of Update, so a jump's flight is stepped here: without it, a jump
+                // aboard never came down (stuck in the air, and unable to jump again, till you got off).
+                if (p != null && OnFoot != null && OnFoot(push, dt)) p.Fall(dt);
                 else p?.Update(push, dt, world.model, open, world.solids, walkPaved);
             }
             UpdateDoors(dt);
