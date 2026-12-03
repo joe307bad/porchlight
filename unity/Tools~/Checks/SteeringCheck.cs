@@ -17,7 +17,12 @@ using Porchlight.Model;
 static class SteeringCheck
 {
     const double DT = 1.0 / 60;
-    const double TOP = Vehicle.TOP_SPEED, BOOSTED = Vehicle.TOP_SPEED * Vehicle.CAR_BOOST, SLOW = Vehicle.TOP_SPEED * 0.45;
+    /// <summary>
+    /// The speeds the feel is judged at: the old top speed (5.2, what steering is tuned to, and still a car's
+    /// pace in town traffic), slowed down to under half that, and full boost. Today's top speed (11) is
+    /// checked to sit between the old top speed and boost.
+    /// </summary>
+    const double TOP = Vehicle.OLD_TOP_SPEED, BOOSTED = Vehicle.TOP_SPEED * Vehicle.CAR_BOOST, SLOW = Vehicle.OLD_TOP_SPEED * 0.45, CRUISE = Vehicle.TOP_SPEED;
 
     public static int Run()
     {
@@ -37,7 +42,7 @@ static class SteeringCheck
             void Step(double s)
             {
                 v.speed = speed;
-                v.Drive(0, s, DT, open, Math.Abs(speed) > TOP);
+                v.Drive(0, s, DT, open, Math.Abs(speed) > CRUISE);
             }
             for (double t = 0; t < secs; t += DT) Step(steer);
             for (double t = 0; t < after; t += DT) Step(0);
@@ -46,19 +51,22 @@ static class SteeringCheck
 
         // A tap (a tenth of a second): a nudge, smaller the faster you go.
         double slowTap = Turned(SLOW, 1, 0.1).turned, tap = Turned(TOP, 1, 0.1).turned, boostTap = Turned(BOOSTED, 1, 0.1).turned;
-        Console.WriteLine($"   a tap turns the car {slowTap:0.0}° slowed down, {tap:0.0}° at top speed, {boostTap:0.0}° on boost");
+        Console.WriteLine($"   a tap turns the car {slowTap:0.0}° slowed down, {tap:0.0}° at the old top speed, {boostTap:0.0}° on boost");
         Expect(tap < 6, "at top speed a tap is a nudge");
         Expect(boostTap < tap * 0.7, "on boost a tap is less still");
         Expect(slowTap > tap, "slowed down a tap turns it more");
 
         // Held a second: tight slowed down, wider the faster.
         double slowHeld = Turned(SLOW, 1, 1, 0).turned, held = Turned(TOP, 1, 1, 0).turned, boostHeld = Turned(BOOSTED, 1, 1, 0).turned;
-        Console.WriteLine($"   held a second: {slowHeld:0}° slowed down, {held:0}° at top speed, {boostHeld:0}° on boost");
+        Console.WriteLine($"   held a second: {slowHeld:0}° slowed down, {held:0}° at the old top speed, {boostHeld:0}° on boost");
         Expect(slowHeld > 150, "slowed down a held turn comes most of the way round in a second");
         Expect(held > 110, "at top speed a held turn still turns the car round");
         Expect(boostHeld > 50 && boostHeld < held * 0.7, "on boost a held turn is wider, but still a turn");
+        double cruiseHeld = Turned(CRUISE, 1, 1, 0).turned;
+        Console.WriteLine($"   held a second at today's top speed ({CRUISE:0.#}): {cruiseHeld:0}°");
+        Expect(cruiseHeld < held && cruiseHeld > boostHeld, "at today's top speed a held turn sits between the old top speed's and boost's");
         double r1 = SLOW / Vehicle.CarTurn(SLOW), r2 = TOP / Vehicle.CarTurn(TOP), r3 = BOOSTED / Vehicle.CarTurn(BOOSTED);
-        Console.WriteLine($"   tightest turn: {r1:0.0} tiles across slowed down, {r2:0.0} at top speed, {r3:0.0} on boost (radius)");
+        Console.WriteLine($"   tightest turn: {r1:0.0} tiles across slowed down, {r2:0.0} at the old top speed, {r3:0.0} on boost (radius)");
         Expect(r1 < r2 && r2 < r3, "the faster it goes, the wider it turns");
 
         // Let go: straight again at once.

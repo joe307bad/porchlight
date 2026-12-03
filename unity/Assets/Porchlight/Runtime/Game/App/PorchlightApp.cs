@@ -1997,7 +1997,7 @@ namespace Porchlight.App
             // In your own town (the space you're in, not just the last town you drove through): straight to the door.
             if (InHomeTown(home) && DoorOfHome() is (Vec2 at, double heading))
             {
-                iso.PutPlayer(at, heading);
+                iso.PutPlayer(iso.ClearOfDoor(at, heading), heading);
                 return;
             }
             // Anywhere else (another town, out on the highways, the junction): your town afresh, at your door.
@@ -2010,7 +2010,7 @@ namespace Porchlight.App
                 isoTown = null;
                 enteringTown = true;
                 await Explore();
-                if (DoorOfHome() is (Vec2 door, double facing)) iso?.PutPlayer(door, facing);
+                if (DoorOfHome() is (Vec2 door, double facing)) iso?.PutPlayer(iso.ClearOfDoor(door, facing), facing);
                 // Still joining the town's room, its spawn puts you at the door too; already in it, nothing will.
                 if (net == null || net.Spawned) preferHome = false;
             });
@@ -2078,6 +2078,11 @@ namespace Porchlight.App
                 iso.viewport = ScreenRect(isoHost);
                 if (exploring) ZoomWithWheel();
                 iso.FastSprint = Unlocks.Contains("sprint");
+                bool wheels = Unlocks.Contains("wheels");
+                iso.WheelsUnlocked = wheels;
+                // Your ride's yours once unlocked (the first, till you choose); a mission's loan is the mission's.
+                if (wheels && iso.RideModel == null && mission == null) iso.RideModel = RideOfYours();
+                if (overlay != null && portraits != null && exploring) overlay.ShowRideBox(wheels, wheels ? portraits.RideStills()[Math.Max(0, Array.IndexOf(Catalog.RIDES, RideOfYours()))] : null);
                 TownWorld.Feasting = Unlocks.Contains("feast");
                 TownWorld.Christmassy = Unlocks.Contains("christmas");
                 iso.Update();
@@ -2291,6 +2296,7 @@ namespace Porchlight.App
             missionPanel = new MissionPanel(isoHost);
             overlay.OnPersonBox = ChooseLook;
             overlay.OnCarBox = ChooseCar;
+            overlay.OnRideBox = ChooseRide;
             overlay.OnMapOpened = RefreshNeighbours;
             iso.OnPadAction = action =>
             {
@@ -2313,6 +2319,8 @@ namespace Porchlight.App
                 // LB: the characters' grid, then on through them; RB (with a grid open): the cars', then on through those.
                 if (action == PadAction.Characters) StepChooser("look", ChooseLook);
                 if (action == PadAction.Cars) StepChooser("car", ChooseCar);
+                // X (with a grid open, wheels unlocked): the rides'.
+                if (action == PadAction.Rides && Unlocks.Contains("wheels")) StepChooser("ride", ChooseRide);
                 if (action == PadAction.ChooserPick) overlay.PickHighlighted();
                 if (action == PadAction.ChooserClose) overlay.CloseChooser();
             };
@@ -3404,12 +3412,37 @@ namespace Porchlight.App
             SayUnlocked(what);
         }
 
+        /// <summary>The ride you chose (kept on this device), or the first.</summary>
+        string RideOfYours()
+        {
+            string kept = PlayerPrefs.GetString(RIDE_PREF, "");
+            return Catalog.IsRide(kept) ? kept : Catalog.RIDES[0];
+        }
+
+        const string RIDE_PREF = "porchlight.ride";
+
+        /// <summary>The ride box: every skateboard and bike, and the one picked is yours (and you're on it).</summary>
+        void ChooseRide()
+        {
+            if (iso == null || !Unlocks.Contains("wheels")) return;
+            var models = Catalog.GarageRides(Unlocks);
+            var stills = portraits.RideStills();
+            overlay.Choose("Choose your ride", models.Select(m => stills[Array.IndexOf(Catalog.RIDES, m)]).ToArray(), models.Select(Catalog.RideName).ToList(), Array.IndexOf(models, RideOfYours()), i =>
+            {
+                PlayerPrefs.SetString(RIDE_PREF, models[i]);
+                iso.RideModel = models[i];
+                if (!iso.OnWheels && !iso.ToggleRide()) overlay.Flash("Yours. Press R (or hold the right stick in) to get on it outdoors.");
+                else overlay.Notify(null);
+            }, "ride");
+        }
+
         void SayUnlocked(string what)
         {
             if (what == "animals") overlay?.Notify("Unlocked for all your characters: the zoo's animals. Choose one from the character box.");
             if (what == "firefighter") overlay?.Notify("Unlocked for all your characters: the firefighter and the fire engine. Find them in the character and car boxes.");
             if (what == "sprint") overlay?.Notify("Unlocked for all your characters: a faster sprint. Hold Shift (or RT) to try it.");
             if (what == "feast") overlay?.Notify("Unlocked for all your characters: Thanksgiving dinner on every house's table. Look in through a window.");
+            if (what == "wheels") overlay?.Notify("Unlocked for all your characters: skateboards and bikes, and the skate park's gate is open. Choose one from the ride box; R (or the right stick held in) gets you on and off.");
             if (what == "christmas") overlay?.Notify("Unlocked for all your characters: a Christmas tree with presents under it in most houses. Look in through a window.");
         }
 
@@ -3530,7 +3563,8 @@ namespace Porchlight.App
                 // A conversation takes the keys (Enter also starts one, beside someone waiting to talk).
                 if (code != Key.Escape && mission != null && mission.OnKey(code)) return;
                 if (code == Key.N) ToggleNight();
-                if (code == Key.R) ToggleWalkMode();
+                // R: on or off your board or bike if you've one (ExploreView), else streets only.
+                if (code == Key.R && iso.RideModel == null && !iso.OnWheels) ToggleWalkMode();
                 if (code == Key.T) ToggleAutoWalk();
                 if (code == Key.V && !repeat) ToggleCloseUp();
                 if (code == Key.C) NewLook();

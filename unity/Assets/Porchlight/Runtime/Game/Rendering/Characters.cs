@@ -66,6 +66,10 @@ namespace Porchlight.Rendering
         bool visible = true;
         /// <summary>Sat in a seat (SeatPose), or null with no seat to sit in (an animal, or a rig without the bones).</summary>
         SeatPose seatPose;
+        /// <summary>The person's model (under the body), and on a skateboard or a bike, the ride and the rider's pose (RidePose).</summary>
+        Transform figure;
+        RidePose ridePose;
+        double rideLean;
         bool noSeat;
         /// <summary>
         /// Where the root was last frame (a scene position), whether it was sat in a seat (Seated) then, and how far it's
@@ -108,6 +112,7 @@ namespace Porchlight.Rendering
             model.localScale = Vector3.one * k;
             model.localPosition = new Vector3(0, -person.minY * k, 0);
             model.localRotation = Quaternion.Euler(0, person.turn, 0);
+            figure = model;
             animator = model.GetComponent<Animator>();
             animator.Update((float)(phase * 2));
         }
@@ -152,8 +157,9 @@ namespace Porchlight.Rendering
         static double Ease(double from, double to, double rate, double dt) => from + (to - from) * (1 - Math.Exp(-rate * dt));
 
         /// <summary>Pose the model where the walker is.</summary>
-        public void Update(Walker w, double dt)
+        public void Update(Walker w, double dt, RideState? ride = null)
         {
+            Mount(ride);
             double k = Math.Max(1e-3, dt);
             // Sat (or sitting down, or getting up) on a seat whose top is their floor: no lift for their feet's soles.
             // On the ground (floor 0: not up on a roof), its height under them: down a kerb on the road, easing over the kerb.
@@ -191,6 +197,22 @@ namespace Porchlight.Rendering
             double run = Smoothstep(WALK_TOP, RUN_FROM, pace);
             double walkRate = Math.Pow(Math.Max(0.05, pace) / NATURAL_WALK, CADENCE);
             double runRate = Math.Pow(Math.Max(0.05, pace) / NATURAL_RUN, CADENCE);
+            if (ridePose != null)
+            {
+                // Riding: stood still on it as the Animator has them (RidePose bends them onto it), tipped with the
+                // ground's slope and leaning into the turn.
+                var r = ride.Value;
+                ridePose.Drive(r.speed, r.turning, r.flip, r.push, r.crank, r.braking, dt);
+                animator.SetFloat(Speed, 0);
+                animator.SetFloat(Cadence, 1);
+                animator.SetBool(Air, false);
+                animator.SetBool(Falling, false);
+                double leanTo = Math.Max(-0.6, Math.Min(0.6, Math.Atan(r.speed * r.turning / 9.8 * (ridePose.IsBoard ? 0.6 : 1))));
+                rideLean = Ease(rideLean, air ? rideLean : leanTo, 8, dt);
+                body.localRotation = Quaternion.Euler((float)(-r.pitch * Mathf.Rad2Deg), 0, (float)(-rideLean * Mathf.Rad2Deg));
+                body.localScale = Vector3.one;
+                return;
+            }
             if (creature != null) creature.Update((float)(pace / creatureScale), air, (float)dt);
             else
             {
@@ -211,6 +233,30 @@ namespace Porchlight.Rendering
             double sy = 1 + stretch - squash;
             float side = (float)(1 / Math.Sqrt(sy));
             body.localScale = new Vector3(side, (float)sy, side);
+        }
+
+        /// <summary>On `ride` (its model), or off (null): the ride and the pose come or go. An animal doesn't ride.</summary>
+        void Mount(RideState? ride)
+        {
+            string want = ride?.model;
+            if (ridePose != null && ridePose.model == want) return;
+            if (ridePose != null)
+            {
+                ridePose.Unbind();
+                UnityEngine.Object.Destroy(ridePose);
+                ridePose = null;
+            }
+            if (want == null || figure == null || creature != null) return;
+            ridePose = root.AddComponent<RidePose>();
+            if (!ridePose.Bind(root.transform, body, figure, want))
+            {
+                ridePose.Unbind();
+                UnityEngine.Object.Destroy(ridePose);
+                ridePose = null;
+                return;
+            }
+            Companion();
+            if (root.layer == LayerMask.NameToLayer(PLAYER_LAYER)) SeeThrough();
         }
 
         /// <summary>How far sat down (0 stood, 1 sat): SeatPose, over the Animator.</summary>

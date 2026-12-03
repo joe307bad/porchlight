@@ -61,8 +61,8 @@ namespace Porchlight.Explore
         const double ACCEL = 14;
         const double BRAKE = 22;
         const double AIR_ACCEL = 4;
-        const double JUMP_SPEED = 1.5;
-        const double RUN_JUMP = 0.06;
+        public const double JUMP_SPEED = 1.5;
+        public const double RUN_JUMP = 0.06;
         public const double GRAVITY = 5.5;
         const double FALL_GRAVITY = 8.5;
         const double RELEASE_GRAVITY = 14;
@@ -78,6 +78,8 @@ namespace Porchlight.Explore
         public double sprint = SPRINT;
         /// <summary>Fences you can't walk through (a race course's ribbon), or null.</summary>
         public Barrier barrier;
+        /// <summary>Riding a skateboard or a bike (Wheels.cs), or null on foot.</summary>
+        public Wheels wheels;
         double vx, vy;
         double buffered;
 
@@ -86,6 +88,11 @@ namespace Porchlight.Explore
         /// <summary>Jump if their feet are on the ground; in the air, jump again as soon as they land.</summary>
         public void Jump()
         {
+            if (wheels != null && auto == null)
+            {
+                wheels.Jump(this);
+                return;
+            }
             if (lift > 0)
             {
                 buffered = JUMP_BUFFER;
@@ -100,6 +107,15 @@ namespace Porchlight.Explore
         {
             vx = 0;
             vy = 0;
+            wheels?.Halt();
+        }
+
+        /// <summary>On a skateboard or a bike (`model`, one of Catalog.RIDES), or back on foot (null), stood still.</summary>
+        public void Ride(string model)
+        {
+            vx = vy = 0;
+            wheels = model != null ? new Wheels(model) : null;
+            if (wheels == null) return;
         }
 
         public bool IsAuto => auto != null;
@@ -136,9 +152,26 @@ namespace Porchlight.Explore
             else if (d.x * road.x + d.y * road.y > 0.5) auto.CrossStreet();
         }
 
-        /// <summary>Walk in a world direction (its length the share of a run: or stand still), only onto open tiles and clear of solids, sliding along them.</summary>
-        public void Update(Vec2? dir, double dt, TownModel model, byte[] open, Solids solids = null, Func<double, double, bool> paved = null)
+        /// <summary>
+        /// Walk in a world direction (its length the share of a run: or stand still), only onto open tiles and clear of
+        /// solids, sliding along them; or ride that way (Wheels). `ground`: the height under a point (the skate park's
+        /// ramps), or null for flat: on foot you walk up and down its slopes but not up a step that's a wall, and step
+        /// off a deck's edge into a fall.
+        /// </summary>
+        public void Update(Vec2? dir, double dt, TownModel model, byte[] open, Solids solids = null, Func<double, double, bool> paved = null, Wheels.Ground ground = null)
         {
+            if (wheels != null && auto == null)
+            {
+                bool Move(double ax, double ay, double bx, double by)
+                {
+                    if (bx < EDGE || by < EDGE || bx > model.width - EDGE || by > model.height - EDGE) return false;
+                    bool trapped = !CanStand(ax, ay, open, model, paved) || (solids != null && solids.Hits(ax, ay, PLAYER_RADIUS));
+                    return trapped || CanStand(bx, by, open, model, paved) && (solids == null || !solids.Hits(bx, by, PLAYER_RADIUS)) && (barrier == null || !barrier.Blocks(ax, ay, bx, by, PLAYER_RADIUS));
+                }
+                wheels.Step(this, dir, dt, Move, ground);
+                return;
+            }
+            double groundHere = ground != null ? ground(x, y).height : 0;
             buffered = Math.Max(0, buffered - dt);
             if (lift > 0)
             {
@@ -206,7 +239,8 @@ namespace Porchlight.Explore
                     if (mx == 0 && my == 0) continue;
                     double nx = ClampX(x + mx);
                     double ny = ClampY(y + my);
-                    if (trapped || CanStand(nx, ny, open, model, paved) && (solids == null || !solids.Hits(nx, ny, PLAYER_RADIUS)) && (barrier == null || !barrier.Blocks(x, y, nx, ny, PLAYER_RADIUS)))
+                    if (trapped || CanStand(nx, ny, open, model, paved) && (solids == null || !solids.Hits(nx, ny, PLAYER_RADIUS)) && (barrier == null || !barrier.Blocks(x, y, nx, ny, PLAYER_RADIUS))
+                        && (ground == null || ground(nx, ny).height - (groundHere + lift) <= Wheels.STEP + Numbers.Hypot(mx, my)))
                     {
                         dx = nx - x;
                         dy = ny - y;
@@ -221,6 +255,19 @@ namespace Porchlight.Explore
                 y += dy;
             }
             Moved(dx, dy, dt);
+            if (ground != null)
+            {
+                // Up and down the ramps underfoot; off a drop, falling (a jump's lift, from where you were).
+                double under = ground(x, y).height;
+                if (lift <= 0 && under < groundHere - Wheels.STEP)
+                {
+                    lift = groundHere - under;
+                    rise = 0;
+                }
+                else if (lift > 0) lift = Math.Max(0, lift + groundHere - under);
+                if (lift > 0 && lift < 1e-6) lift = 0;
+                floor = under;
+            }
         }
 
         /// <summary>

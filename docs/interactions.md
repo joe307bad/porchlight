@@ -6,7 +6,7 @@ What players do together (issue #11). A hug or a high five takes two players, an
 
 | | Keys | Controller |
 | --- | --- | --- |
-| Ask for a hug, or hug back | H | X |
+| Ask for a hug, or hug back | H | Hold X to ask; X to hug back (a tap of X otherwise is the camera behind you) |
 | Ask for a high five, or high five back | 5 | Y |
 | Lay a picnic and sit at it, sit at someone's, or get up | P | B, with no car in reach |
 | Get up from a picnic | P, G, a jump, or walk off | B, A, or the stick |

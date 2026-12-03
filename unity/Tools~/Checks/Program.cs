@@ -56,6 +56,8 @@ static class Program
         if (args.Length > 2 && args[0] == "measure") return Measure(args[1], args[2]);
         if (args.Length > 1 && args[0] == "town") return RegenerateTown(args[1], args.Length > 2 ? args[2] : null);
         if (args.Length > 2 && args[0] == "roadmap") return RoadMap(args[1], args[2]);
+        if (args.Length > 0 && args[0] == "skatepark") return SkateParkCheck.Run(args.Length > 1 ? args[1] : "server/towns", args.Length > 2 ? args[2] : System.IO.File.Exists("unity/Tools~/skatepark/profiles.json") ? "unity/Tools~/skatepark/profiles.json" : null);
+        if (args.Length > 0 && args[0] == "wheels") return WheelsCheck.Run();
         if (args.Length > 0 && args[0] == "zoning") return ZoningCheck.Run(args.Skip(1).ToArray());
         if (args.Length > 0 && args[0] == "plan") return TownPlanCheck.Run(args.Skip(1).ToArray());
         if (args.Length > 2 && args[0] == "traffic") return TrafficCheck(args[1], args[2]);

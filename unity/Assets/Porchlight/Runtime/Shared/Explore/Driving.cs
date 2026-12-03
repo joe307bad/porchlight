@@ -19,17 +19,25 @@ namespace Porchlight.Explore
 
     public sealed class Vehicle
     {
-        public const double TOP_SPEED = 5.2;
+        /// <summary>
+        /// A car's top speed without boost (tiles a second): past a skateboard and a bike flat out (9 and 10.5,
+        /// Wheels.cs), which are past the fastest sprint (8.2), so a car's still the quickest way round town.
+        /// </summary>
+        public const double TOP_SPEED = 11;
+        /// <summary>What a car's top speed was before boards and bikes (tiles a second): steering and chasers are tuned to it.</summary>
+        public const double OLD_TOP_SPEED = 5.2;
         const double REVERSE_SPEED = 1.6;
         public const double BOOST_SPEED = 1.7;
         const double BOOST_ACCEL = 1.6;
         /// <summary>
-        /// A car on boost (shift, RT, A held): twice the old boost's top speed (17.7 tiles a second, under the
-        /// server's MAX_SPEED, movement.ts), and a harder push to get there. Boats and chasers keep BOOST_SPEED.
+        /// A car on boost (shift, RT, A held): 17.7 tiles a second flat out (under the server's MAX_SPEED,
+        /// movement.ts), and a harder push to get there. Boats and chasers keep BOOST_SPEED.
         /// </summary>
-        public const double CAR_BOOST = 3.4;
-        const double CAR_BOOST_ACCEL = 3.0;
-        const double ACCEL = 3.2;
+        public const double CAR_BOOST = 17.68 / TOP_SPEED;
+        /// <summary>Boost's push, times ACCEL: the same push as before cars went faster (9.6 tiles a second squared).</summary>
+        const double CAR_BOOST_ACCEL = 9.6 / ACCEL;
+        /// <summary>Gas (tiles a second squared): naught to top speed in about two and a half seconds.</summary>
+        const double ACCEL = 4.5;
         /// <summary>Back pressed while going forward: hard, so a car at full boost (17.7) stops in about a second.</summary>
         public const double BRAKE = 16;
         const double DRAG = 1.4;
@@ -42,19 +50,20 @@ namespace Porchlight.Explore
         /// <summary>How much of the turn a wheel just off straight gives (the rest comes in towards full lock): fine control for a stick or a tap, full lock unchanged.</summary>
         const double CENTRE = 0.4;
         /// <summary>
-        /// A car's turn at full lock (radians a second): MAX_TURN slowed down, TURN_AT_TOP at top speed, and
-        /// falling with the square root of speed past that (about 1.4 at full boost), so the faster it goes the
-        /// wider it turns and a straight line at speed holds itself. Under FULL_STEER_SPEED it turns less (a car
-        /// doesn't spin on the spot).
+        /// A car's turn at full lock (radians a second): MAX_TURN slowed down, TURN_AT_OLD_TOP at the old top
+        /// speed (5.2: OLD_TOP_SPEED), and falling with the square root of speed past that (1.8 at today's top
+        /// speed, about 1.4 at full boost), so the faster it goes the wider it turns and a straight line at speed
+        /// holds itself. Under FULL_STEER_SPEED it turns less (a car doesn't spin on the spot). Measured from the
+        /// old top speed, so a car turns at any speed just as it did before cars went faster.
         /// </summary>
-        const double MAX_TURN = 3.6, TURN_AT_TOP = 2.6, FULL_STEER_SPEED = 1.0;
+        const double MAX_TURN = 3.6, TURN_AT_OLD_TOP = 2.6, FULL_STEER_SPEED = 1.0;
 
         /// <summary>How hard a car turns at full lock at this speed (radians a second, whichever way it rolls).</summary>
         public static double CarTurn(double speed)
         {
             double v = Math.Abs(speed);
             if (v < 1e-9) return 0;
-            return Math.Min(MAX_TURN, TURN_AT_TOP * Math.Sqrt(TOP_SPEED / v)) * Math.Min(1, v / FULL_STEER_SPEED);
+            return Math.Min(MAX_TURN, TURN_AT_OLD_TOP * Math.Sqrt(OLD_TOP_SPEED / v)) * Math.Min(1, v / FULL_STEER_SPEED);
         }
 
         /// <summary>The wheel's turn for a steering input -1..1 (the centre curve), before the speed's.</summary>

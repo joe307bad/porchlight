@@ -9,7 +9,9 @@
 //   favourite, the nearest building of that kind no other edit has. So a favourite lasts through a regeneration,
 //   perhaps a few doors along. A plain kind change or removal stays where it was made (or is no more).
 //
-// Pure: no random numbers. `Checks buildingedits` tests it.
+// - SkateShop: which shop is the town's skate shop (one of the high street's, from the town's seed).
+//
+// Pure: the skate shop's pick from its own stream, else no random numbers. `Checks buildingedits` tests it.
 
 using System.Collections.Generic;
 using Porchlight.Core;
@@ -77,16 +79,43 @@ namespace Porchlight.Gen
             return kept;
         }
 
-        /// <summary>The names and trades an editor gave the town's buildings, by building id (TownLife.buildingOverrides).</summary>
+        /// <summary>
+        /// The names and trades an editor gave the town's buildings, by building id (TownLife.buildingOverrides); and the
+        /// town's skate shop (SkateShop), unless an editor gave its building a trade of its own.
+        /// </summary>
         public static Dictionary<int, (string name, Explore.Trade? trade)> NamesOf(TownModel model)
         {
             var o = new Dictionary<int, (string, Explore.Trade?)>();
-            foreach (var kv in Match(model.@params?.skeleton, model.buildings))
+            var edits = Match(model.@params?.skeleton, model.buildings);
+            foreach (var kv in edits)
             {
                 Explore.Trade? trade = kv.Value.trade != null && System.Enum.TryParse<Explore.Trade>(kv.Value.trade, out var t) ? t : (Explore.Trade?)null;
                 if (kv.Value.name != null || trade != null) o[kv.Key] = (kv.Value.name, trade);
             }
+            int skate = SkateShop(model, edits);
+            if (skate >= 0) o[skate] = (o.TryGetValue(skate, out var named) ? named.Item1 : null, Explore.Trade.Skate);
             return o;
+        }
+
+        /// <summary>
+        /// The town's skate shop (where Drop in starts): a shop on the high street (any shop, without one), picked from
+        /// the town's seed, that an editor hasn't given a trade; or -1 for a town with no shop. Its building id.
+        /// </summary>
+        public static int SkateShop(TownModel model, Dictionary<int, BuildingOverride> edits = null)
+        {
+            edits ??= Match(model.@params?.skeleton, model.buildings);
+            bool Free(int id) => id >= 0 && id < model.buildings.Count && model.buildings[id].kind == BuildingKind.Shop
+                && !(edits.TryGetValue(id, out var e) && e.trade != null);
+            // An editor's own skate shop is the town's.
+            foreach (var kv in edits)
+                if (kv.Value.trade == nameof(Explore.Trade.Skate) && kv.Key >= 0 && kv.Key < model.buildings.Count) return kv.Key;
+            var pool = new List<int>();
+            foreach (int id in model.services.highStreet) if (Free(id)) pool.Add(id);
+            if (pool.Count == 0)
+                for (int id = 0; id < model.buildings.Count; id++) if (Free(id)) pool.Add(id);
+            if (pool.Count == 0) return -1;
+            pool.Sort();
+            return pool[(int)(new Rng($"{model.seed}::skate-shop").Next() * pool.Count)];
         }
 
         /// <summary>The town's favourites (an editor's, Skeleton.buildings), by building id, with their names.</summary>

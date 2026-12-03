@@ -617,6 +617,8 @@ namespace Porchlight.App
             // Aboard a train you walk about (its tag's only for the room: Remotes puts you aboard by it).
             if (!string.IsNullOrEmpty(s.ride) && !s.ride.StartsWith("train:")) return Protocol.ANIM_RIDE;
             if (s.car != 0) return Protocol.ANIM_DRIVE;
+            int wheels = s.wheels != null ? Array.IndexOf(Porchlight.Explore.Catalog.RIDES, s.wheels) : -1;
+            if (wheels >= 0) return Protocol.ANIM_WHEELS + wheels;
             if (s.y > 0) return Protocol.ANIM_JUMP;
             if (s.speed > 2.5) return Protocol.ANIM_RUN;
             return s.speed > 0.05 ? Protocol.ANIM_WALK : Protocol.ANIM_IDLE;

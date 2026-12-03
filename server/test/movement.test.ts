@@ -8,7 +8,7 @@ const move = (over: Partial<MoveMessage> = {}): MoveMessage => ({ seq: 1, t: 0, 
 
 test('parseMove rejects junk', () => {
   assert.ok(parseMove(move()));
-  for (const bad of [null, 'x', {}, move({ t: -1 }), move({ t: 1.5 }), move({ x: NaN }), move({ z: Infinity }), move({ anim: 9 }), move({ seq: 70000 }), { ...move(), y: '1' }]) {
+  for (const bad of [null, 'x', {}, move({ t: -1 }), move({ t: 1.5 }), move({ x: NaN }), move({ z: Infinity }), move({ anim: 14 }), move({ seq: 70000 }), { ...move(), y: '1' }]) {
     assert.equal(parseMove(bad), null, JSON.stringify(bad));
   }
 });

@@ -209,6 +209,8 @@ namespace Porchlight.Rendering
         sealed class Remote
         {
             public Walker walker;
+            /// <summary>How fast they're turning (radians a second, eased), and their bike's cranks, for drawing them on a ride.</summary>
+            public double turnRate, rideCrank;
             public Avatar avatar;
             public string look;
             public Interp.SnapshotBuffer buffer;
@@ -313,7 +315,9 @@ namespace Porchlight.Rendering
                 w.x = p.x;
                 w.y = p.z;
                 w.lift = p.y > 0.004 ? p.y : 0;
-                w.heading += Interp.TurnBetween(w.heading, p.yaw);
+                double turned = Interp.TurnBetween(w.heading, p.yaw);
+                r.turnRate += (turned / k - r.turnRate) * Math.Min(1, dt * 6);
+                w.heading += turned;
                 // Aboard a train: where this client has the train (what they send lags it, at its speed, by a train's length).
                 var aboard = OnTrain != null && r.state.ride != null && r.state.ride.StartsWith("train:") ? OnTrain(r.state.ride) : null;
                 if (aboard != null)
@@ -330,9 +334,18 @@ namespace Porchlight.Rendering
                 var act = Act.Parse(r.state.act);
                 Seat(r, act, dt);
                 r.avatar.Visible = !driving && !riding && !HideAll;
+                // On their own board or bike (ANIM_WHEELS + which): drawn on it, its wheels turning as fast as they
+                // go and leaning into their turns (a board's pushes and flips are theirs to see, not ours).
+                int which = r.state.anim - Protocol.ANIM_WHEELS;
+                RideState? wheels = null;
+                if (which >= 0 && which < Catalog.RIDES.Length)
+                {
+                    r.rideCrank += w.speed * dt / 0.3;
+                    wheels = new RideState { model = Catalog.RIDES[which], speed = w.speed, turning = r.turnRate, flip = -1, push = -1, crank = r.rideCrank };
+                }
                 if (r.avatar.Visible)
                 {
-                    r.avatar.Update(w, dt);
+                    r.avatar.Update(w, dt, wheels);
                     Pose(r, act);
                 }
                 PlaceCar(r, driving);

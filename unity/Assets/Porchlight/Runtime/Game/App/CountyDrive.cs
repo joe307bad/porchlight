@@ -731,6 +731,7 @@ namespace Porchlight.App
                 case "parked": return 0.78;
                 case "airport": return 0.781;
                 case "zoo": return 0.782;
+                case "skatepark": return 0.7825;
                 case "ports": return 0.783;
                 case "sheds": return 0.785;
                 case "lamps": return 0.79;

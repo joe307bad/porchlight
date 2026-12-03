@@ -40,7 +40,7 @@ namespace Porchlight.UI
         readonly VisualElement hudSteps;
         readonly Label prompt;
         readonly Label notice;
-        readonly VisualElement garage, personBox, carBox;
+        readonly VisualElement garage, personBox, carBox, rideBox;
         readonly VisualElement compass;
         /// <summary>The arrow at the edge of the view towards where a mission wants you (SetPointer): where, which way, and whether it's shown.</summary>
         readonly VisualElement pointer;
@@ -53,7 +53,7 @@ namespace Porchlight.UI
         double compassBearing = double.NaN;
         VisualElement chooser;
         /// <summary>The character box or the car box was clicked.</summary>
-        public Action OnPersonBox, OnCarBox;
+        public Action OnPersonBox, OnCarBox, OnRideBox;
         Texture2D baseTexture;
         TownModel model;
         List<Vec2> others = new List<Vec2>();
@@ -498,8 +498,12 @@ namespace Porchlight.UI
             garage.Add(compass);
             personBox = Box("You", "Your character: click to choose someone else", () => OnPersonBox?.Invoke());
             carBox = Box("Car", "Your car: click to choose one, and have it brought right beside you", () => OnCarBox?.Invoke());
+            // Your skateboard or bike: once they're unlocked (ShowRideBox).
+            rideBox = Box("Ride", "Your skateboard or bike: click to choose one (R, or the right stick held in, gets you on and off)", () => OnRideBox?.Invoke());
+            rideBox.style.display = DisplayStyle.None;
             garage.Add(personBox);
             garage.Add(carBox);
+            garage.Add(rideBox);
             host.Add(garage);
 
             hud = new VisualElement();
@@ -712,6 +716,13 @@ namespace Porchlight.UI
         {
             personBox.style.backgroundImage = Background.FromRenderTexture(person as RenderTexture);
             carBox.style.backgroundImage = Background.FromRenderTexture(car as RenderTexture);
+        }
+
+        /// <summary>The ride box, shown (with the ride you have's picture) once wheels are unlocked, else hidden.</summary>
+        public void ShowRideBox(bool shown, Texture2D still)
+        {
+            rideBox.style.display = shown ? DisplayStyle.Flex : DisplayStyle.None;
+            if (shown && still != null && rideBox.style.backgroundImage.value.texture != still) rideBox.style.backgroundImage = Background.FromTexture2D(still);
         }
 
         public bool Choosing => chooser != null;

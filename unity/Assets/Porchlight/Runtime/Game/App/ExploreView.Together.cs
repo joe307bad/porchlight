@@ -1,5 +1,5 @@
 // Hugs, high fives and picnics (docs/interactions.md). Walk up to another player
-// and ask them for a hug (H, or X on the pad) or a high five (5, or Y); they're
+// and ask them for a hug (H, or X held on the pad) or a high five (5, or Y); they're
 // asked, and only if they say yes (the same key back) do you both do it. A
 // townsperson stopped to chat with you needs no asking. One press (P, or B with
 // no car in reach) lays out a picnic in front of you and sits you down at it;
@@ -85,7 +85,9 @@ namespace Porchlight.App
         double noteUntil;
 
         bool PadShown => input.Connected;
-        string HugKey => PadShown ? "X" : "H";
+        string HugKey => PadShown ? (HugAsked ? "X" : "Hold X") : "H";
+        /// <summary>Someone's asked you for a hug (X's tap is a yes, not the camera).</summary>
+        bool HugAsked => inbox.Exists(a => a.kind == ActKind.Hug);
         string FiveKey => PadShown ? "Y" : "5";
         string PicnicKey => PadShown ? "B" : "P";
         string KeyFor(ActKind k) => k == ActKind.Hug ? HugKey : FiveKey;
@@ -535,7 +537,6 @@ namespace Porchlight.App
         /// <summary>The pad's X, Y and B, given to hugs, high fives and picnics when there's one to be had. True if they were.</summary>
         bool PadTogether(int button)
         {
-            if (button == Button.X) return GesturePress(ActKind.Hug, false);
             if (button == Button.Y) return GesturePress(ActKind.Five, false);
             if (button == Button.B)
             {

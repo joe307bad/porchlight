@@ -264,6 +264,8 @@ namespace Porchlight.App
             // A chase: how fast its cars go after you on foot, and while you drive (past a car's top speed, they use its boost).
             ["chase_speed"] = 4.4,
             ["chase_speed_car"] = 6.4,
+            // ... and while you're on a skateboard or a bike (a little under a board's cruising speed: you can get away).
+            ["chase_speed_ride"] = 6.0,
             // A chase car pulls up this far (tiles) from you, and its driver gets out and runs at you this fast
             // (tiles a second), giving up once you're this far off.
             ["pull_up"] = 1.6,
@@ -339,6 +341,9 @@ namespace Porchlight.App
         readonly Firefight fight;
         /// <summary>The car you had before the story gave you one (your_car): -1 none; null if it hasn't.</summary>
         int? carBefore;
+        /// <summary>The ride you had before your_ride lent you one (null: none yet lent; "" you had none), and the tricks you'd landed when the mission began.</summary>
+        string rideBefore;
+        int tricksBefore;
         readonly Palette palette = new Palette();
         static Material spotMaterial, beaconMaterial, redMaterial, blueMaterial;
         GameObject cargoRoot;
@@ -511,6 +516,7 @@ namespace Porchlight.App
             fight = new Firefight(view, library, input, rng, S);
             view.CameraOverride = Camera;
             StartSky();
+            tricksBefore = view.TricksLanded;
             script = new MissionScript(story, this);
         }
 
@@ -535,6 +541,7 @@ namespace Porchlight.App
             view.Closed = null;
             fight.Dispose();
             GiveCarBack();
+            GiveRideBack();
             view.Obstacles.Clear();
             view.LookOverride = null;
             view.YourPace = 1;
@@ -588,6 +595,16 @@ namespace Porchlight.App
         {
             if (string.IsNullOrEmpty(role)) throw new Exception("a role needs a name");
             if (kind == "zoo") return PlaceZoo(role, parking);
+            if (kind == "skatepark") return PlaceSkatePark(role, parking);
+            int skateShop = -1;
+            if (kind == "skate_shop")
+            {
+                // The town's skate shop (Gen.BuildingEdits.SkateShop): its own room, wherever it is.
+                int building = Porchlight.Gen.BuildingEdits.SkateShop(view.world.model);
+                skateShop = view.world.rooms.FindIndex(rm => rm.buildingId == building && rm.style == HouseStyle.Shop);
+                if (skateShop < 0) throw new Exception("there's no skate shop in this town");
+                kind = "shop";
+            }
             HouseStyle? style = null;
             if (!string.IsNullOrEmpty(kind))
             {
@@ -604,7 +621,7 @@ namespace Porchlight.App
             for (int i = 0; i < world.rooms.Count; i++)
             {
                 var room = world.rooms[i];
-                if ((style != null && room.style != style.Value) || taken.Contains(i)) continue;
+                if ((style != null && room.style != style.Value) || taken.Contains(i) || (skateShop >= 0 && i != skateShop)) continue;
                 var doors = Interiors.Doors(room);
                 if (doors.Count == 0) continue;
                 var door = doors.FirstOrDefault(d => d.side == room.facing);
@@ -628,11 +645,23 @@ namespace Porchlight.App
             {
                 var r = RoleAt(h.room, h.door, parking);
                 if (r == null) continue;
+                if (skateShop >= 0) r.within = InShop(world.rooms[h.room], r);
                 if (roles.TryGetValue(role, out var old)) Forget(old);
                 roles[role] = r;
                 return r.street;
             }
             throw new Exception(parking ? $"couldn't find a {what} by a street with room to park" : $"couldn't find a {what} by a street");
+        }
+
+        /// <summary>Where the skate shop's owner waits: well in from the door (clear of you coming in), still in the room.</summary>
+        static Vec2? InShop(Room room, Role r)
+        {
+            for (double inward = 1.2; inward > 0.45; inward -= 0.15)
+            {
+                var at = new Vec2(r.door.x - r.outward.x * inward, r.door.y - r.outward.y * inward);
+                if (Interiors.InRoom(room, at, -0.3)) return at;
+            }
+            return null;
         }
 
         /// <summary>A building as a role: its door, the pavement in front, the street, and if asked, room to park outside (or null without).</summary>
@@ -686,6 +715,63 @@ namespace Porchlight.App
             if (roles.TryGetValue(role, out var old)) Forget(old);
             roles[role] = r;
             return r.street;
+        }
+
+        /// <summary>The skate park as a role: its gate its door, the yard inside the fence its "inside".</summary>
+        string PlaceSkatePark(string role, bool parking)
+        {
+            var park = view.world.skatePark ?? throw new Exception("there's no skate park in this town");
+            var r = new Role { room = -1, door = park.gate, outward = park.outward, holds = p => park.Inside(p.x, p.y), street = "the skate park" };
+            r.within = new Vec2(park.gate.x - park.outward.x * 1.0, park.gate.y - park.outward.y * 1.0);
+            r.kerb = new Vec2(park.gate.x + park.outward.x * 1.2, park.gate.y + park.outward.y * 1.2);
+            double bestD = KERB_REACH * 3;
+            foreach (var path in view.world.sidewalks.paths)
+            {
+                var hit = Geo.ClosestOnPolyline(r.Outside, path.points);
+                if (hit.d >= bestD) continue;
+                bestD = hit.d;
+                r.kerb = hit.point;
+                r.street = StreetName(path.road);
+            }
+            if (parking)
+            {
+                r.spot = SpotFor(r);
+                if (r.spot == null) throw new Exception("no room to park outside the skate park");
+            }
+            if (roles.TryGetValue(role, out var old)) Forget(old);
+            roles[role] = r;
+            return r.street;
+        }
+
+        public void YourRide(string ride)
+        {
+            if (string.IsNullOrEmpty(ride))
+            {
+                GiveRideBack();
+                return;
+            }
+            if (!Catalog.IsRide(ride)) throw new Exception($"no such ride '{ride}' ({string.Join(", ", Catalog.RIDES)})");
+            rideBefore ??= view.RideModel ?? "";
+            view.RideModel = ride;
+            if (!view.OnWheels) view.ToggleRide();
+        }
+
+        /// <summary>The ride you had before your_ride, back (none: off it, on your feet).</summary>
+        void GiveRideBack()
+        {
+            if (rideBefore == null) return;
+            if (rideBefore == "")
+            {
+                if (view.OnWheels) view.ToggleRide();
+                view.RideModel = null;
+            }
+            else view.RideModel = rideBefore;
+            rideBefore = null;
+        }
+
+        public int Tricks()
+        {
+            return view.TricksLanded - tricksBefore;
         }
 
         string StreetName(int road)
@@ -1688,6 +1774,7 @@ namespace Porchlight.App
                 return true;
             }
             if (wait == "alighted") return alightings > alightedBefore;
+            if (wait == "riding") return view.OnWheels;
             if (wait == "finished") return races.TryGetValue(role ?? "", out var race) && race.run.Finished;
             if (wait == "out") return fight.Out(role);
             if (wait == "doused") return fight.TakeDoused(role);
@@ -2251,12 +2338,16 @@ namespace Porchlight.App
         Role TalkTarget()
         {
             var you = view.PlayerPosition;
-            if (you == null || view.InDialogue || view.InRoom) return null;
+            if (you == null || view.InDialogue) return null;
             double reach = view.InCar ? S("talk_reach_car") : S("talk_reach");
             foreach (var w in script.Waits)
             {
                 if (w.kind != "talk" || !roles.TryGetValue(w.role, out var r) || r.person == null || r.person.steps.Count > 0) continue;
-                if (Geo.Dist(you.Value, new Vec2(r.person.walker.x, r.person.walker.y)) < reach) return r;
+                var them = new Vec2(r.person.walker.x, r.person.walker.y);
+                // Indoors, only to someone in there with you (the skate shop's owner, behind the counter), not through a wall.
+                if (view.InRoom && (r.room < 0 || !Interiors.InRoom(view.world.rooms[r.room], you.Value, Interiors.LEAVE_MARGIN)
+                    || !Interiors.InRoom(view.world.rooms[r.room], them, Interiors.LEAVE_MARGIN))) continue;
+                if (Geo.Dist(you.Value, them) < reach) return r;
             }
             return null;
         }
@@ -2438,7 +2529,7 @@ namespace Porchlight.App
             var you = view.PlayerPosition;
             if (you == null) return;
             bool still = view.InDialogue;
-            double top = view.IsDriving ? S("chase_speed_car") : S("chase_speed");
+            double top = view.IsDriving ? S("chase_speed_car") : view.OnWheels ? S("chase_speed_ride") : S("chase_speed");
             var roads = view.world.layout.roads;
             bool flash = (Time.realtimeSinceStartupAsDouble * 3) % 1 < 0.5;
             // How far you reach out from where you are: yourself, or the car you're in.

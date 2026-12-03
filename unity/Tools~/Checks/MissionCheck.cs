@@ -18,9 +18,9 @@ static class MissionCheck
         static readonly string[] HINTS = { "always", "no_car", "near", "near_driving", "off_course" };
         static readonly string[] SETTINGS = { "talk_reach", "talk_reach_car", "park_reach", "park_speed", "park_angle", "car_reach", "walk_speed",
             "your_pace", "chase_speed", "chase_speed_car", "pull_up", "officer_speed", "officer_reach", "ring", "catch_reach", "catch_time",
-            "douse_time", "water_speed", "aim_speed" };
-        static readonly string[] UNLOCKS = { "animals", "firefighter", "sprint", "feast", "christmas", "train" };
-        static readonly string[] KINDS = { "", "house", "workshop", "shop", "office", "hall", "church", "zoo" };
+            "douse_time", "water_speed", "aim_speed", "chase_speed_ride" };
+        static readonly string[] UNLOCKS = Porchlight.Explore.Catalog.UNLOCKS;
+        static readonly string[] KINDS = { "", "house", "workshop", "shop", "office", "hall", "church", "zoo", "skate_shop", "skatepark" };
         static readonly string[] COUNTDOWNS = { "always", "inside", "outside" };
         static readonly string[] PLACES = { "inside", "door", "kerb", "car", "bin", "back" };
         static readonly string[] BINS = { "props/wheelie-bin-trash", "props/wheelie-bin-recycle" };
@@ -45,7 +45,9 @@ static class MissionCheck
         string look = "";
         /// <summary>Each burning role's windows still alight, the role the turret's offered for, and the car the story gave you.</summary>
         readonly Dictionary<string, int> burning = new Dictionary<string, int>();
-        string turret = "", car = "";
+        string turret = "", car = "", ride = "";
+        /// <summary>Tricks landed: each time they're counted, one more (as if you'd just landed one).</summary>
+        int tricks;
         /// <summary>Courses, and the stopwatch ("" none) and which course it's on.</summary>
         readonly HashSet<string> courses = new HashSet<string>();
         string stopwatch = "", stopwatchOn = "";
@@ -114,7 +116,7 @@ static class MissionCheck
             landed.Remove(role);
             trees.Remove(role);
             log.Add($"place {role} {kind} {(near == "" ? "you" : near)} {min}..{max}{(parking ? " parking" : "")}");
-            return kind == "zoo" ? "the zoo" : role == "drop" ? "Elm Street" : "Mill Road";
+            return kind == "zoo" ? "the zoo" : kind == "skatepark" ? "the skate park" : role == "drop" ? "Elm Street" : "Mill Road";
         }
         public string Spawn(string role, string name, string look)
         {
@@ -433,6 +435,17 @@ static class MissionCheck
         public double TownRecord() => 0;
         public string TownRecordHolder() => "";
         public string NameOf(string role) => names.TryGetValue(role, out var n) ? n : null;
+        public void YourRide(string model)
+        {
+            if (model != "" && !Porchlight.Explore.Catalog.IsRide(model)) throw new Exception($"no such ride '{model}' ({string.Join(", ", Porchlight.Explore.Catalog.RIDES)})");
+            ride = model;
+            log.Add(model == "" ? "your ride back" : $"your ride: {model}");
+        }
+        public int Tricks()
+        {
+            if (ride == "") throw new Exception("tricks without a ride (call your_ride first)");
+            return ++tricks;
+        }
 
         // The County Loop: the doors as the story says, the way to the station, aboard and off.
         bool? trainDoors;
@@ -474,6 +487,7 @@ static class MissionCheck
             // On at a station (shown the way there, the doors open to you), and off at the next.
             if (wait == "boarded" && (onTrain || trainDoors != true || !toStation)) return false;
             if (wait == "alighted" && (!onTrain || trainDoors != true)) return false;
+            if (wait == "riding" && ride == "") return false;
             if (wait == "finished" && (!courses.Contains(role) || stopwatchOn != role)) return false;
             // A fire goes out a window at a time, and only with the turret there to do it.
             if ((wait == "doused" || wait == "out") && (turret != role || !burning.TryGetValue(role, out int left) || left == 0 || (wait == "doused") != (left > 1))) return false;
@@ -521,7 +535,7 @@ static class MissionCheck
         public int Cargo => cargo;
         /// <summary>Still looking like something else, or chased, at the end.</summary>
         public string Loose => look != "" ? $"still looking like {look}" : chases.Count > 0 ? $"still chased by {string.Join(", ", chases)}" : clock ? "a countdown still running"
-            : car != "" ? $"still in the story's {car}" : plane != "" ? $"still flying the story's {plane}" : turret != "" ? "a turret still offered" : burning.Count > 0 ? "a fire still burning" : stopwatch != "" ? "a stopwatch still showing" : null;
+            : car != "" ? $"still in the story's {car}" : ride != "" ? $"still on the story's {ride}" : plane != "" ? $"still flying the story's {plane}" : turret != "" ? "a turret still offered" : burning.Count > 0 ? "a fire still burning" : stopwatch != "" ? "a stopwatch still showing" : null;
     }
 
     public static int Run(string path)

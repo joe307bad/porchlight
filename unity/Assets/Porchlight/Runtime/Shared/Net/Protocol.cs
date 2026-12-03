@@ -82,6 +82,8 @@ namespace Porchlight.Net
         public const int ANIM_JUMP = 3;
         public const int ANIM_DRIVE = 4;
         public const int ANIM_RIDE = 5;
+        /// <summary>On a skateboard or a bike of their own: this plus its index in Catalog.RIDES.</summary>
+        public const int ANIM_WHEELS = 6;
 
         public const int CAR_SEATS = 4;
 

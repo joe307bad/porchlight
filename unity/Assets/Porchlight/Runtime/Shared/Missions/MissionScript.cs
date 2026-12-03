@@ -42,7 +42,7 @@ namespace Porchlight.Missions
         /// <summary>Tune how the town plays the mission (talk_reach, park_reach, walk_speed and so on).</summary>
         void Setting(string name, double value);
         /// <summary>
-        /// Choose a building for a role: of the kind asked ("" any), its front door
+        /// Choose a building for a role: of the kind asked ("" any; zoo, skate_shop or skatepark the town's one), its front door
         /// min..max tiles from the player ("" near) or from another role's, with room
         /// to park outside if asked. Returns its street's name.
         /// </summary>
@@ -167,7 +167,14 @@ namespace Porchlight.Missions
         string GuideStation(string label);
         /// <summary>The train you're aboard ("": none).</summary>
         string TrainName();
-        /// <summary>Is this wait met yet? talk, parked, idle, inside, outside, caught, doused, out, finished, ring, landed, chimney or gift for a role; countdown, aboard, boarded or alighted.</summary>
+        /// <summary>
+        /// Lend you a ride (Catalog.RIDES: a skateboard or a bike), and you're on it; "" takes it back (and puts you on
+        /// your feet). A ride you have of your own stays yours.
+        /// </summary>
+        void YourRide(string ride);
+        /// <summary>How many tricks you've landed riding (a kickflip, a bike's hop, air off a ramp) since the mission began.</summary>
+        int Tricks();
+        /// <summary>Is this wait met yet? talk, parked, idle, inside, outside, caught, doused, out, finished, ring, landed, chimney or gift for a role; countdown, aboard, boarded, alighted or riding.</summary>
         bool Met(string wait, string role);
         /// <summary>Who plays the role, for their lines (null: no such role).</summary>
         string NameOf(string role);
@@ -193,10 +200,10 @@ namespace Porchlight.Missions
     {
         /// <summary>
         /// The waits the town knows (@talk, @parked, @idle, @inside, @outside, @caught, @doused, @out, @finished,
-        /// @ring, @landed, @chimney and @gift a role, @countdown, @aboard, @boarded, @alighted, @wait seconds).
+        /// @ring, @landed, @chimney and @gift a role, @countdown, @aboard, @boarded, @alighted, @riding, @wait seconds).
         /// </summary>
         public static readonly string[] WAITS = { "talk", "parked", "idle", "inside", "outside", "caught", "doused", "out", "finished",
-            "ring", "landed", "chimney", "gift", "countdown", "aboard", "boarded", "alighted", "wait" };
+            "ring", "landed", "chimney", "gift", "countdown", "aboard", "boarded", "alighted", "riding", "wait" };
 
         readonly Story story;
         readonly IMissionWorld world;
@@ -288,6 +295,8 @@ namespace Porchlight.Missions
             Bind("train_doors", a => { world.TrainDoors(Num(a, 0) != 0); return null; });
             Bind("guide_station", a => world.GuideStation(Str(a, 0)) ?? "");
             Bind("train_name", a => world.TrainName() ?? "");
+            Bind("your_ride", a => { world.YourRide(Str(a, 0)); return null; });
+            Bind("tricks", a => world.Tricks());
             Pump();
         }
 

@@ -153,8 +153,10 @@ static class ParksCheck
             Expect(overlapping == 0, $"{name}: no piece overlaps another ({overlapping} pairs do)");
             Expect(facingOut == 0, $"{name}: every bench faces into its park ({facingOut} not)");
 
-            // Every park has somewhere to sit and a bin; a playground only in a big park, its pieces together.
-            int bare = parks.Count(pk => !pieces.Any(p => p.blockId == pk.blockId && p.kind == ParkKit.Bench) || !pieces.Any(p => p.blockId == pk.blockId && p.kind == ParkKit.Bin));
+            // Every park has somewhere to sit and a bin (but the skate park, which has its own kit); a playground only in a big park, its pieces together.
+            int skateBlock = SkatePark.Find(model)?.blockId ?? -1;
+            Expect(!pieces.Any(p => p.blockId == skateBlock), $"{name}: no bench, table or playground in the skate park");
+            int bare = parks.Count(pk => pk.blockId != skateBlock && (!pieces.Any(p => p.blockId == pk.blockId && p.kind == ParkKit.Bench) || !pieces.Any(p => p.blockId == pk.blockId && p.kind == ParkKit.Bin)));
             Expect(bare == 0, $"{name}: every park has a bench and a bin ({bare} without)");
             int playgrounds = 0, small = 0, scattered = 0;
             foreach (var pk in parks)

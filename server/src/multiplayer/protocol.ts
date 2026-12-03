@@ -66,7 +66,9 @@ export const ANIM_JUMP = 3;
 export const ANIM_DRIVE = 4;
 /** A passenger in someone else's car. */
 export const ANIM_RIDE = 5;
-export const ANIM_MAX = 5;
+/** On a skateboard or a bike of their own: ANIM_WHEELS plus its index in the game's Catalog.RIDES (eight of them). */
+export const ANIM_WHEELS = 6;
+export const ANIM_MAX = ANIM_WHEELS + 7;
 
 /**
  * Player.act: what they're doing with someone, '' for nothing.
@@ -124,8 +126,8 @@ export interface SpawnMessage {
   unlocks: string[];
 }
 
-/** What an account can unlock, for all its characters: `animals`, to look like one of the zoo's animals; `firefighter`, to look like the firefighter (and drive the fire engine); `sprint`, to sprint faster on foot; `feast`, Thanksgiving dinner on every house's dining table; `christmas`, a Christmas tree with presents under it in most houses; `train`, the County Loop's doors open for you (All aboard). */
-export const UNLOCKS = ['animals', 'firefighter', 'sprint', 'feast', 'christmas', 'train'];
+/** What an account can unlock, for all its characters: `animals`, to look like one of the zoo's animals; `firefighter`, to look like the firefighter (and drive the fire engine); `sprint`, to sprint faster on foot; `feast`, Thanksgiving dinner on every house's dining table; `christmas`, a Christmas tree with presents under it in most houses; `train`, the County Loop's doors open for you (All aboard); `wheels`, skateboards and bikes (and the skate park's gate open). */
+export const UNLOCKS = ['animals', 'firefighter', 'sprint', 'feast', 'christmas', 'train', 'wheels'];
 
 /** What each unlock is, for the Journal. */
 export const UNLOCK_NAMES: Record<string, string> = {
@@ -135,6 +137,7 @@ export const UNLOCK_NAMES: Record<string, string> = {
   feast: "Thanksgiving dinner on every house's table",
   christmas: 'A Christmas tree with presents in most houses',
   train: "The County Loop's doors open for you at every station",
+  wheels: 'Skateboards and bikes, and the skate park',
 };
 
 /** The firefighter's look, which needs `firefighter`. */

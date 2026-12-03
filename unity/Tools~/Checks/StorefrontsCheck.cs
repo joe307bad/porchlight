@@ -53,12 +53,17 @@ static class StorefrontsCheck
             var kit = Storefronts.TownKit(model.seed);
             var townFonts = new HashSet<int>();
             var names = new List<string>();
+            // The town's overrides: an editor's names and trades, and its skate shop (BuildingEdits.NamesOf).
+            var overrides = BuildingEdits.NamesOf(model);
+            int skateShops = overrides.Count(o => o.Value.trade == Trade.Skate);
+            Expect(skateShops == 1, $"{town}: one skate shop ({skateShops})");
             foreach (var b in model.buildings)
             {
-                var f = Storefronts.Of(model.seed, b.id, 0, b.kind);
+                overrides.TryGetValue(b.id, out var o);
+                var f = Storefronts.Of(model.seed, b.id, 0, b.kind, o.name, o.trade);
                 if (b.kind == BuildingKind.House || b.kind == BuildingKind.Church) { if (f != null) Expect(false, $"{town}: building {b.id} ({b.kind}) has no shop, yet has one"); continue; }
                 if (f == null) { Expect(false, $"{town}: building {b.id} ({b.kind}) should have a shop"); continue; }
-                var again = Storefronts.Of(model.seed, b.id, 0, b.kind);
+                var again = Storefronts.Of(model.seed, b.id, 0, b.kind, o.name, o.trade);
                 if (again.name != f.name || again.style.font != f.style.font || again.style.board != f.style.board) Expect(false, $"{town}: building {b.id}'s shop is the same every time");
                 shops++;
                 if (string.IsNullOrWhiteSpace(f.name) || string.IsNullOrWhiteSpace(f.sign)) unnamed++;
