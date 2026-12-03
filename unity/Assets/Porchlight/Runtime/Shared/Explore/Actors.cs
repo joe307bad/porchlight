@@ -96,6 +96,28 @@ namespace Porchlight.Explore
             jumpHeld = true;
         }
 
+        /// <summary>
+        /// A step of a jump's flight: up, over and back down onto whatever they stand on, and off again at once if they
+        /// asked to jump on the way down. Walking on the ground does this itself (Update). Anything else that walks them
+        /// in its own terms (a train, aboard it) has to call it too, or a jump started there never comes down.
+        /// </summary>
+        public void Fall(double dt)
+        {
+            buffered = Math.Max(0, buffered - dt);
+            if (lift <= 0) return;
+            double g = rise < 0 ? FALL_GRAVITY : jumpHeld ? GRAVITY : RELEASE_GRAVITY;
+            rise -= g * dt;
+            lift += rise * dt;
+            if (lift > 0) return;
+            lift = 0;
+            rise = 0;
+            if (buffered > 0)
+            {
+                buffered = 0;
+                Jump();
+            }
+        }
+
         public void Halt()
         {
             vx = 0;
@@ -139,23 +161,7 @@ namespace Porchlight.Explore
         /// <summary>Walk in a world direction (its length the share of a run: or stand still), only onto open tiles and clear of solids, sliding along them.</summary>
         public void Update(Vec2? dir, double dt, TownModel model, byte[] open, Solids solids = null, Func<double, double, bool> paved = null)
         {
-            buffered = Math.Max(0, buffered - dt);
-            if (lift > 0)
-            {
-                double g = rise < 0 ? FALL_GRAVITY : jumpHeld ? GRAVITY : RELEASE_GRAVITY;
-                rise -= g * dt;
-                lift += rise * dt;
-                if (lift <= 0)
-                {
-                    lift = 0;
-                    rise = 0;
-                    if (buffered > 0)
-                    {
-                        buffered = 0;
-                        Jump();
-                    }
-                }
-            }
+            Fall(dt);
             if (auto != null)
             {
                 var next = auto.Advance(AUTO_SPEED * dt);

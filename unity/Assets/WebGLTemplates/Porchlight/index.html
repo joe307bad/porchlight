@@ -33,6 +33,54 @@
     <canvas id="unity-canvas" tabindex="-1"></canvas>
     <div id="loading"><div><div class="text"></div><div class="bar"><div class="fill"></div></div></div></div>
     <script>
+      // Script errors, sent to the server's logs (POST /auth/errors, server/src/clientErrors.ts): the ones the
+      // game itself never sees, as the WebAssembly runtime aborting (a null dereference in this build is that,
+      // not a C# exception), the loader failing, or a browser API throwing in the .jslib (#40). The game sends
+      // its own exceptions (ErrorReporter.cs). Repeats fold into one with a count, a report goes every few
+      // seconds at most, and a page sends no more than 30. The stacks name the game's functions once the build's
+      // symbols (made alongside it) are fetched, the first time there's an error.
+      const reportErrors = (() => {
+        const pending = new Map();
+        let reports = 0, timer = 0, symbols = null;
+        const device = () => { try { return localStorage.getItem('porchlight.device') || ''; } catch { return ''; } };
+#if SYMBOLS_FILENAME
+        const symbolsFile = {{{ JSON.stringify(SYMBOLS_FILENAME) }}};
+#else
+        const symbolsFile = null;
+#endif
+        const named = (stack) => symbols && stack ? stack.replace(/wasm-function\[(\d+)\]/g, (m, i) => symbols[i] || m) : stack;
+        const send = async () => {
+          timer = 0;
+          if (!pending.size || reports >= 30) return;
+          reports++;
+          if (symbolsFile && symbols === null) {
+            symbols = {};
+            try { symbols = await (await fetch((window.PL_BUILD || 'Build/') + symbolsFile)).json(); } catch { /* raw function numbers, then */ }
+          }
+          const errors = [...pending.values()].slice(0, 20).map((e) => ({ ...e, stack: named(e.stack) }));
+          pending.clear();
+          const body = JSON.stringify({
+            client: { platform: 'web', build: {{{ JSON.stringify(PRODUCT_VERSION) }}}, device: device(), screen: `${innerWidth}x${innerHeight}` },
+            errors,
+          });
+          try { navigator.sendBeacon('/auth/errors', new Blob([body], { type: 'text/plain' })); } catch { /* nothing more to be done */ }
+        };
+        return (kind, message, stack) => {
+          message = String(message || '').slice(0, 500);
+          if (!message || reports >= 30) return;
+          stack = String(stack || '').slice(0, 1500);
+          const key = `${kind}\n${message}\n${stack.split('\n')[0]}`;
+          const e = pending.get(key);
+          if (e) e.count++;
+          else if (pending.size < 20) pending.set(key, { kind, message, stack, count: 1, where: 'page' });
+          if (!timer) timer = setTimeout(send, 3000);
+        };
+      })();
+      addEventListener('error', (e) => reportErrors('js', e.message || (e.error && String(e.error)), e.error && e.error.stack ? e.error.stack : `${e.filename || ''}:${e.lineno || 0}:${e.colno || 0}`));
+      addEventListener('unhandledrejection', (e) => {
+        const r = e.reason;
+        reportErrors('rejection', r && r.message ? `${r.name || 'Error'}: ${r.message}` : String(r), r && r.stack);
+      });
       const canvas = document.querySelector('#unity-canvas');
       const loading = document.querySelector('#loading');
       const fill = loading.querySelector('.fill');
@@ -73,7 +121,7 @@
       // cdn.<domain>), and only the CDN: the box serves /Build/* to CloudFront alone, so a crawler
       // or anyone else pulling the build over and over is served from CloudFront's cache instead of
       // costing this box's egress (#26). Elsewhere (dev) it's the page's own server.
-      const build = location.hostname === 'porchlight.joebad.com' ? 'https://cdn.porchlight.joebad.com/Build/' : 'Build/';
+      const build = window.PL_BUILD = location.hostname === 'porchlight.joebad.com' ? 'https://cdn.porchlight.joebad.com/Build/' : 'Build/';
       // The loader comes from the same place as the rest, so a page never mixes two builds.
       const loadScript = (src) => new Promise((resolve, reject) => {
         const script = document.createElement('script');
@@ -119,6 +167,7 @@
         requestAnimationFrame(() => requestAnimationFrame(() => loading.remove()));
         canvas.focus();
       }).catch((err) => {
+        reportErrors('js', `couldn't start: ${err}`, err && err.stack);
         loading.querySelector('.text').className = 'error';
         loading.querySelector('.error').textContent = `Porchlight couldn't start: ${err}`;
         loading.querySelector('.bar').remove();

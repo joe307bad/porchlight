@@ -41,18 +41,7 @@ namespace Porchlight.App
 {
     public sealed class CountyDrive
     {
-        /// <summary>Road spaces (stretches of highway, the junction, plots) are built this close to you (tiles)...</summary>
-        const double ROAD_REACH = 240;
-        /// <summary>...a town once you're this close to its edge: the time it takes to grow and build, at a car's top speed and more.</summary>
-        const double TOWN_REACH = 330;
-        /// <summary>A space you've left is let go this far off (more than it's built from, so nothing comes and goes).</summary>
-        const double RELEASE = 400;
-        /// <summary>Towns built at once (they're the big ones): the one you're in and the next.</summary>
-        const int MAX_TOWNS = 2;
-        /// <summary>Building, each frame, while you play (ms).</summary>
-        const double BUDGET_MS = 5;
-        /// <summary>...and while you wait at the edge of a space that isn't ready: more, still a frame at a time (the loading bar moves).</summary>
-        const double WAIT_BUDGET_MS = 28;
+        // What's built when, how far off, and how much a frame: CountyBuild (Shared), where `Checks build` holds it.
         /// <summary>A space that failed to build is tried again after this long (ms).</summary>
         const double RETRY_MS = 5000;
         /// <summary>
@@ -139,7 +128,17 @@ namespace Porchlight.App
         public readonly CountyMap map;
         readonly Func<string, (string seed, GenParams p)> parseKey;
         readonly Dictionary<int, Built> built = new Dictionary<int, Built>();
-        Built job;
+        /// <summary>
+        /// The road space and the town being built now, side by side (CountyBuild): one at a time, a town held up
+        /// the junction ahead for a minute on the web. A space set aside for another keeps what it's built and
+        /// carries on from there.
+        /// </summary>
+        Built roadJob, townJob;
+        bool roadSoon, townSoon;
+        /// <summary>How long frames are taking (ms, smoothed), for how much to build in one.</summary>
+        double frameMs = 1000.0 / 60;
+        /// <summary>When you were first held at the edge of the space you're waiting for (ms; NaN: you aren't).</summary>
+        double heldSince = double.NaN;
         /// <summary>Spaces let go, being taken apart a share a frame (TownWorld.DisposeSteps).</summary>
         readonly List<IEnumerator<string>> retiring = new List<IEnumerator<string>>();
         int retireNext;
@@ -172,7 +171,14 @@ namespace Porchlight.App
         /// <summary>How many spaces are built or building (the smoke run watches it).</summary>
         public int BuiltCount => built.Count;
         /// <summary>The space being built now, if any (the smoke run says what a long frame was spent on).</summary>
-        public string Building => job == null ? null : job.space.name ?? job.space.kind.ToString();
+        public string Building
+        {
+            get
+            {
+                var names = string.Join(" and ", new[] { roadJob, townJob }.Where(b => b != null).Select(b => b.space.name ?? b.space.kind.ToString()));
+                return names.Length > 0 ? names : null;
+            }
+        }
         static double Now => Time.realtimeSinceStartupAsDouble * 1000;
 
         /// <summary>The county, with you in `start` (the town on screen, already built, at the origin).</summary>
@@ -292,7 +298,7 @@ namespace Porchlight.App
             built.Clear();
             foreach (var r in retiring) while (r.MoveNext()) { }
             retiring.Clear();
-            job = null;
+            roadJob = townJob = null;
             foreach (var f in countryside.GetComponentsInChildren<MeshFilter>()) UnityEngine.Object.Destroy(f.sharedMesh);
             UnityEngine.Object.Destroy(countryside);
             view.Countryside = null;
@@ -338,26 +344,75 @@ namespace Porchlight.App
             // Out of the towns, the view opens out over the fields to the haze (Sky).
             Sky.OpenCountry = active.kind != SpaceKind.Town;
             StandIns();
+            // How long frames are taking, for how much to build in one (a long one, a stall, counts for no more than a quarter second).
+            frameMs += (Math.Min(250, Time.unscaledDeltaTime * 1000) - frameMs) * 0.1;
             var local = view.PlayerPosition;
             if (local == null || view.world == null) return;
             var at = active.ToWorld(local.Value);
-            Plan(at);
-            if (sendTo != null && Send()) return;
+            var soon = Soon(at);
             // Over the line into a space that isn't ready: you wait at its edge, and it's built faster meanwhile.
             var ahead = Paused ? null : map.SpaceAt(at, active);
+            bool waiting = CountyBuild.Holds(active, ahead, StateOf(ahead));
+            Plan(at, waiting ? ahead : null, soon);
+            if (sendTo != null && Send()) return;
             Built wanted = null;
             if (ahead != null && ahead != active) built.TryGetValue(ahead.id, out wanted);
-            bool waiting = ahead != null && ahead != active && (wanted == null || !wanted.ready || wanted.world == null);
-            Waiting = waiting ? (ahead.name, wanted == null ? 0 : Progress(wanted)) : ((string, double)?)null;
-            Step(waiting ? WAIT_BUDGET_MS : BUDGET_MS);
+            // Being sent somewhere, Send has built this frame's share and said what you're waiting for.
+            if (sendTo == null)
+            {
+                Held(waiting, waiting ? (ahead.name ?? map.Where(ahead), wanted == null ? 0 : Progress(wanted)) : ((string, double)?)null);
+                double budget = CountyBuild.Budget(frameMs, waiting), t0 = Now;
+                Step(budget, waiting ? wanted : null);
 #if NO_THREADS
-            if (job == null) PreGrow(BUDGET_MS);
+                // Nothing to build for a town: the next one grown ahead with what's left of the frame's share.
+                if (townJob == null && !waiting) PreGrow(Math.Max(0, budget - (Now - t0)));
 #endif
+            }
             Retire();
             Freshen();
-            if (!waiting && wanted != null) Switch(wanted);
+            if (!waiting && wanted != null && wanted.ready && wanted.world != null) Switch(wanted);
             Trains?.Update(Time.deltaTime);
             Rooms(active.ToWorld(view.PlayerPosition ?? local.Value));
+        }
+
+        /// <summary>
+        /// Held at an edge (or not): what the network and the smoke run see at once (Waiting), and the loading
+        /// bar only once it's gone on a moment (Loading), so a space a frame or two from ready never flashes one up.
+        /// </summary>
+        void Held(bool held, (string name, double progress)? what)
+        {
+            if (!held) heldSince = double.NaN;
+            else if (double.IsNaN(heldSince)) heldSince = Now;
+            Waiting = what;
+            Loading = held && CountyBuild.ShowLoading(Now - heldSince) ? what : null;
+        }
+
+        /// <summary>The loading bar to show (Waiting, once you've been held a moment); null if none.</summary>
+        public (string name, double progress)? Loading { get; private set; }
+
+        Vec2? lastAt;
+        Vec2 velocity;
+
+        /// <summary>Where you'll be in a few seconds at the speed you're going (world tiles), for what's built first.</summary>
+        Vec2 Soon(Vec2 at)
+        {
+            double dt = Time.unscaledDeltaTime;
+            if (lastAt is Vec2 was && dt > 0)
+            {
+                var v = new Vec2((at.x - was.x) / dt, (at.y - was.y) / dt);
+                // A jump (a hand-over's shift, a teleport) isn't a speed.
+                if (Geo.Dist(v, new Vec2(0, 0)) < RideFollow.FASTEST * 2)
+                    velocity = new Vec2(velocity.x + (v.x - velocity.x) * 0.2, velocity.y + (v.y - velocity.y) * 0.2);
+            }
+            lastAt = at;
+            return new Vec2(at.x + velocity.x * CountyBuild.SOON_S, at.y + velocity.y * CountyBuild.SOON_S);
+        }
+
+        /// <summary>How far along a space is, for CountyBuild.</summary>
+        BuildState StateOf(Space s)
+        {
+            if (s == null || !built.TryGetValue(s.id, out var b)) return BuildState.None;
+            return b.failed ? BuildState.Failed : b.ready && b.world != null ? BuildState.Ready : BuildState.Building;
         }
 
         /// <summary>Into the space you're being sent to, if it's ready (built faster till it is): true once you're there.</summary>
@@ -368,15 +423,15 @@ namespace Porchlight.App
             if (to != null && to != active) built.TryGetValue(to.id, out there);
             if (to != null && to != active && (there == null || !there.ready || there.world == null))
             {
-                Waiting = (to.name ?? map.Where(to), there == null ? 0 : Progress(there));
-                Step(WAIT_BUDGET_MS);
+                Held(true, (to.name ?? map.Where(to), there == null ? 0 : Progress(there)));
+                Step(CountyBuild.Budget(frameMs, true), there);
                 return false;
             }
             var world = sendTo.Value;
             var arrived = sent;
             sendTo = null;
             sent = null;
-            Waiting = null;
+            Held(false, null);
             if (there != null) Switch(there);
             arrived?.Invoke(active.ToLocal(world));
             // Into its room now, from where you've been put: left in the room you were in, the jump there
@@ -391,91 +446,39 @@ namespace Porchlight.App
 
         // Building --------------------------------------------------------------------------------
 
-        /// <summary>What should be built from here: the road spaces near you, the nearest towns, and the one you're in.</summary>
-        void Plan(Vec2 at)
+        /// <summary>
+        /// What should be built from here (CountyBuild.Plan): the road spaces near you, the nearest towns, and the
+        /// one you're in; what's let go; and the road space and the town to build now. `ahead`: the space you're
+        /// held at the edge of, if any; `soon`: where you'll be in a few seconds.
+        /// </summary>
+        void Plan(Vec2 at, Space ahead, Vec2 soon)
         {
-            var towns = new List<(Space s, double d)>();
-            var want = new HashSet<int> { active.id };
-            var head = Heading?.Invoke();
-            // Being sent somewhere: its space before anything else.
-            var send = sendTo != null ? map.SpaceAt(sendTo.Value) : null;
-            if (send != null && send != active)
-            {
-                if (send.kind == SpaceKind.Town) head = send;
-                else want.Add(send.id);
-            }
-            foreach (var s in map.spaces)
-            {
-                double d = CountyMap.DistanceTo(s, at);
-                if (s.kind == SpaceKind.Town)
-                {
-                    // The town you're heading for comes first, however far.
-                    if (s == head && s != active) towns.Add((s, -1));
-                    else if (s != active && d < TOWN_REACH) towns.Add((s, d));
-                }
-                else if (d < ROAD_REACH) want.Add(s.id);
-            }
             // One that failed is tried again a while later.
             foreach (var id in built.Where(kv => kv.Value.failed && Now - kv.Value.failedAt > RETRY_MS).Select(kv => kv.Key).ToList()) built.Remove(id);
-            towns.Sort((a, b) => a.d.CompareTo(b.d));
-            int room = MAX_TOWNS - (active.kind == SpaceKind.Town ? 1 : 0);
-            for (int i = 0; i < towns.Count && i < room; i++) want.Add(towns[i].s.id);
-
-            // Let go of what's well behind (and of a town, when there'd be more than MAX_TOWNS).
-            int townsBuilt = 0;
-            foreach (var b in built.Values) if (b.space.kind == SpaceKind.Town) townsBuilt++;
-            var drop = new List<int>();
-            foreach (var kv in built)
+            var head = Heading?.Invoke();
+            var send = sendTo != null ? map.SpaceAt(sendTo.Value) : null;
+            var plan = CountyBuild.Plan(map, active, at, id => StateOf(map.spaces[id]), head, send, ahead, soon);
+            foreach (int id in plan.letGo)
             {
-                var s = kv.Value.space;
-                if (s == active || want.Contains(s.id) || kv.Value == job) continue;
-                bool far = CountyMap.DistanceTo(s, at) > RELEASE;
-                bool tooMany = s.kind == SpaceKind.Town && townsBuilt > MAX_TOWNS;
-                if (far || tooMany)
-                {
-                    drop.Add(kv.Key);
-                    if (s.kind == SpaceKind.Town) townsBuilt--;
-                }
-            }
-            foreach (int id in drop)
-            {
-                LetGo(built[id]);
+                if (!built.TryGetValue(id, out var b)) continue;
+                LetGo(b);
                 built.Remove(id);
+                if (roadJob == b) roadJob = null;
+                if (townJob == b) townJob = null;
             }
-            // A job no longer wanted (you turned round) stops, so the one you want starts.
-            if (job != null && !want.Contains(job.space.id))
-            {
-                LetGo(job);
-                built.Remove(job.space.id);
-                job = null;
-            }
-            if (job != null) return;
-            // Next: the nearest wanted space not built yet.
-            Space best = null;
-            double bestD = double.PositiveInfinity;
-            foreach (int id in want)
-            {
-                if (built.ContainsKey(id)) continue;
-                var s = map.spaces[id];
-                double d = s == head ? -1 : CountyMap.DistanceTo(s, at);
-                if (d < bestD)
-                {
-                    bestD = d;
-                    best = s;
-                }
-            }
-            if (best == null) return;
-            // Room for another town: let go of the farthest one you're not in first.
-            if (best.kind == SpaceKind.Town && townsBuilt >= MAX_TOWNS)
-            {
-                Built farthest = null;
-                foreach (var b in built.Values)
-                    if (b.space.kind == SpaceKind.Town && b.space != active && b.space != head && (farthest == null || CountyMap.DistanceTo(b.space, at) > CountyMap.DistanceTo(farthest.space, at))) farthest = b;
-                if (farthest == null || best != head && CountyMap.DistanceTo(farthest.space, at) < CountyMap.DistanceTo(best, at)) return;
-                LetGo(farthest);
-                built.Remove(farthest.space.id);
-            }
-            job = new Built { space = best, startedAt = Now };
+            roadJob = Take(plan.road, at);
+            townJob = Take(plan.town, at);
+            roadSoon = plan.roadSoon;
+            townSoon = plan.townSoon;
+        }
+
+        /// <summary>The space to build now: carried on with where it was if it's begun, else begun.</summary>
+        Built Take(int id, Vec2 at)
+        {
+            if (id < 0) return null;
+            if (built.TryGetValue(id, out var had)) return had.ready || had.failed ? null : had;
+            var best = map.spaces[id];
+            var job = new Built { space = best, startedAt = Now };
             Log?.Invoke($"building {best.name ?? best.kind.ToString()} ({best.kind}) {CountyMap.DistanceTo(best, at):0} tiles off, from {active.name ?? active.kind.ToString()}");
             built[best.id] = job;
             if (best.kind == SpaceKind.Town) Grow(job);
@@ -498,6 +501,7 @@ namespace Porchlight.App
                 b.growing = RoadSpaces.BuildSteps(map, best, m => b.model = m).GetEnumerator();
             }
 #endif
+            return job;
         }
 
         /// <summary>A space you've no more use for: taken apart over the next frames (all at once stalls the game).</summary>
@@ -743,13 +747,37 @@ namespace Porchlight.App
             }
         }
 
-        /// <summary>The job in hand, a few milliseconds' worth.</summary>
-        void Step(double budget)
+        /// <summary>
+        /// The jobs in hand, `budget` ms' worth between them (CountyBuild.Split); `first`, the space you're held at
+        /// the edge of, all of it.
+        /// </summary>
+        void Step(double budget, Built first = null)
         {
-            double until = Now + budget;
-            while (job != null && Now < until)
+            double start = Now;
+            if (first != null)
             {
-                var b = job;
+                Step(first, start + budget);
+                return;
+            }
+            var (road, town) = CountyBuild.Split(budget, roadJob != null, townJob != null, roadSoon, townSoon);
+            // Each in turn, then whatever's left of the frame's share (one done, or waiting on a worker thread) to the other.
+            if (roadJob != null && road > 0) Step(roadJob, start + road);
+            if (townJob != null) Step(townJob, start + budget);
+            if (roadJob != null) Step(roadJob, start + budget);
+        }
+
+        /// <summary>A job finished (or failed): its kind's next is chosen next frame.</summary>
+        void Done(Built b)
+        {
+            if (roadJob == b) roadJob = null;
+            if (townJob == b) townJob = null;
+        }
+
+        /// <summary>A space's building, till `until` (ms), it's ready, or it's waiting on a worker thread.</summary>
+        void Step(Built b, double until)
+        {
+            while (!b.ready && !b.failed && Now < until)
+            {
                 double t0 = Now;
                 string phase = b.model == null ? "growing" : b.world == null ? "preparing" : b.steps != null ? null : "ways";
                 try
@@ -849,7 +877,7 @@ namespace Porchlight.App
                         continue;
                     }
                     b.ready = true;
-                    job = null;
+                    Done(b);
                     Log?.Invoke($"built {b.space.name ?? b.space.kind.ToString()} in {(Now - b.startedAt) / 1000:0.0} s ({b.work:0} ms of work), the longest step {b.longest:0} ms ({b.longestAt}); by part: {string.Join(", ", b.byPart.OrderByDescending(kv => kv.Value).Take(10).Select(kv => $"{kv.Key} {kv.Value:0}"))}; {(b.world != null ? $"{b.world.rooms.Count} rooms, {b.world.root.GetComponentsInChildren<Transform>(true).Length} objects, {b.world.root.GetComponentsInChildren<MeshFilter>(true).Length} mesh filters" : "")}");
                 }
                 catch (Exception err)
@@ -860,7 +888,7 @@ namespace Porchlight.App
                     b.world = null;
                     b.failed = true;
                     b.failedAt = Now;
-                    job = null;
+                    Done(b);
                 }
                 finally
                 {

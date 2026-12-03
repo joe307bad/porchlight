@@ -12,6 +12,7 @@
 //   dotnet run --project "unity/Tools~/Checks" -- plan [key ...]    # is the town planned like a real one: road hierarchy, ring, eras, transect, neighbourhoods, second centre (TownPlanCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- measure <seed> 'width=256&riverCount=0'   # how big and built up a town is
 //   dotnet run --project "unity/Tools~/Checks" -- county [vectors-file] # the county: its spaces, highways and rooms (CountyCheck.cs)
+//   dotnet run --project "unity/Tools~/Checks" -- build             # what the county builds as you drive, and when you wait behind the loading bar: never at a road space (BuildCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- trips <key> [key] [key] # directions to a house in each of these towns (your slots), driven on the roads
 //   dotnet run --project "unity/Tools~/Checks" -- arrivals [town]   # into each town by each highway, then to its houses (those by the edge and a sample), driven as the game drives a trip
 //   dotnet run --project "unity/Tools~/Checks" -- doors             # houses whose front door is near the edge of their town
@@ -20,8 +21,10 @@
 //   dotnet run --project "unity/Tools~/Checks" -- hitches [limit ms] [show ms] # every space of the county built a share at a time, as the web build does: no share too long, and the same as all at once (Hitches.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- fingerprint [towns] # a hash of each county space (and of `towns` check towns): the same before and after a change, the same towns
 //   dotnet run --project "unity/Tools~/Checks" -- ride              # riding in someone's car over a town line, on the web and on desktop (RideCheck.cs)
+//   dotnet run --project "unity/Tools~/Checks" -- aboard            # a jump aboard a train comes down; others aboard stand on its floor (AboardCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- ways              # one way shown at a time: a spot on the map is instead of following someone or a trip (WayCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- steering          # the controls: one steering model, turns widen with speed, the stick walks then runs (SteeringCheck.cs)
+//   dotnet run --project "unity/Tools~/Checks" -- errors            # the game's errors for the server's logs: repeats folded, capped, sent every few seconds (ErrorReportsCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- where             # the line under your name says where you are now (WhereCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- calendar [dir]    # weekends, holidays, 180 school days, the school run, market day (CalendarCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- company [dir]     # townsfolk stopped and led about by a player: held where they're said to be, then back to their day (CompanyCheck.cs)
@@ -61,6 +64,7 @@ static class Program
         if (args.Length > 2 && args[0] == "traffic") return TrafficCheck(args[1], args[2]);
         if (args.Length > 0 && args[0] == "county") return CountyCheck.Run(args.Length > 1 ? args[1] : null);
         if (args.Length > 0 && args[0] == "rail") return RailCheck.Run(args.Length > 1 ? args[1] : null);
+        if (args.Length > 0 && args[0] == "build") return BuildCheck.Run();
         if (args.Length > 0 && args[0] == "doors") return CountyCheck.Doors();
         if (args.Length > 0 && args[0] == "arrivals")
         {
@@ -72,13 +76,16 @@ static class Program
         if (args.Length > 0 && args[0] == "hitches") return Hitches.Run(args.Length > 1 ? double.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 100, args.Length > 2 ? double.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 20);
         if (args.Length > 0 && args[0] == "fingerprint") return Fingerprint.Run(args.Length > 1 ? int.Parse(args[1]) : 0);
         if (args.Length > 0 && args[0] == "ride") return RideCheck.Run();
+        if (args.Length > 0 && args[0] == "aboard") return AboardCheck.Run();
         if (args.Length > 0 && args[0] == "servers") return ServersCheck.Run();
+        if (args.Length > 0 && args[0] == "joining") return JoiningCheck.Run();
         if (args.Length > 0 && args[0] == "displays") return ShopDisplaysCheck.Run();
         if (args.Length > 0 && args[0] == "buildingedits") return BuildingEditsCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "storefronts") return StorefrontsCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "camera") return CameraCheck.Run();
         if (args.Length > 0 && args[0] == "sky") return SkyCheck.Run();
         if (args.Length > 0 && args[0] == "clock") return ClockCheck.Run();
+        if (args.Length > 0 && args[0] == "errors") return ErrorReportsCheck.Run();
         if (args.Length > 0 && args[0] == "corner") return CornerCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "crowd") return CrowdCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "company") return CompanyCheck.Run(args.Length > 1 ? args[1] : "server/towns");
