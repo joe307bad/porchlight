@@ -73,6 +73,7 @@ static class Program
         if (args.Length > 0 && args[0] == "fingerprint") return Fingerprint.Run(args.Length > 1 ? int.Parse(args[1]) : 0);
         if (args.Length > 0 && args[0] == "ride") return RideCheck.Run();
         if (args.Length > 0 && args[0] == "servers") return ServersCheck.Run();
+        if (args.Length > 0 && args[0] == "joining") return JoiningCheck.Run();
         if (args.Length > 0 && args[0] == "displays") return ShopDisplaysCheck.Run();
         if (args.Length > 0 && args[0] == "buildingedits") return BuildingEditsCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "storefronts") return StorefrontsCheck.Run(args.Length > 1 ? args[1] : "server/towns");

@@ -75,6 +75,8 @@ namespace Porchlight.Net
 
         /// <summary>A join refused because someone else is playing this character.</summary>
         public const string IN_USE = "That character is being played on another device.";
+        /// <summary>A join turned down because this game has joined somewhere since (it's older than the session it would take over): Joining.</summary>
+        public const string STALE_JOIN = "This game has joined somewhere newer.";
 
         public const int ANIM_IDLE = 0;
         public const int ANIM_WALK = 1;

@@ -385,7 +385,11 @@ namespace Porchlight.Net
             if (socket != null && open) socket.Send(new[] { Wire.LEAVE_ROOM });
             else
             {
-                socket?.Close(CloseCode.NORMAL_CLOSURE);
+                // Between sockets (dropped, and trying again): a reconnection on its way is closed as a consented leave, as
+                // LeaveNow's is. Any other code reads to the server as one more drop, and it holds the seat for its
+                // reconnection window till the next join takes over from it. (One already dropped can't be told: the next
+                // join takes over from it, "kicked, 1 drop" in the log.)
+                socket?.Close(CloseCode.CONSENTED);
                 Finish(CloseCode.CONSENTED);
             }
         }

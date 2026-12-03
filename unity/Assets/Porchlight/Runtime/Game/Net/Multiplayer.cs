@@ -155,6 +155,8 @@ namespace Porchlight.App
         /// <summary>A join's in flight (matchmaking or connecting): Enter for the same town waits on it rather than join twice.</summary>
         bool joining;
         int generation;
+        /// <summary>When each join set out (its `joinAt`): always later than the last.</summary>
+        readonly JoinStamps stamps = new JoinStamps();
         readonly INetHost host;
         public readonly Character character;
         public Action<NetStatus> onStatus;
@@ -339,17 +341,24 @@ namespace Porchlight.App
             var t = town;
             if (t == null) return;
             int gen = generation;
-            var options = new Dictionary<string, object> { ["town"] = t.key, ["width"] = t.width, ["height"] = t.height, ["character"] = character.id, ["tab"] = Account.Tab, ["follows"] = 1, ["client"] = Telemetry.Client() };
+            var options = new Dictionary<string, object>
+            {
+                ["town"] = t.key, ["width"] = t.width, ["height"] = t.height, ["character"] = character.id, ["tab"] = Account.Tab, ["follows"] = 1, ["client"] = Telemetry.Client(),
+                // When this join set out (Joining): one given up on that lands after it is turned down, not taken for the newer.
+                ["joinAt"] = stamps.Next(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
+            };
             // Never a NaN (JSON can't carry one: the server turns the whole join down): start where it saved you.
             if (arriving != null && Array.TrueForAll(arriving, double.IsFinite))
                 options["arrive"] = new Dictionary<string, object> { ["x"] = arriving[0], ["y"] = arriving[1], ["z"] = arriving[2], ["yaw"] = arriving[3] };
             SetStatus(NetStatus.Joining);
             joining = true;
-            // The room can fill up between matchmaking and joining: try once more.
+            // The room can fill up between matchmaking and joining: try once more, if it's still the room wanted (a
+            // second go at one left behind would be another join on its way, to land after the newer one).
             client.JoinOrCreate(Protocol.CITY_ROOM, options, (r, err) =>
             {
-                if (r == null) client.JoinOrCreate(Protocol.CITY_ROOM, options, (r2, err2) => Joined(gen, r2, err2));
-                else Joined(gen, r, null);
+                if (r == null && Joining.Failed(gen == generation, true, err) == Joining.Next.AgainNow)
+                    client.JoinOrCreate(Protocol.CITY_ROOM, options, (r2, err2) => Joined(gen, r2, err2));
+                else Joined(gen, r, err);
             });
         }
 
@@ -358,8 +367,9 @@ namespace Porchlight.App
             if (gen == generation) joining = false;
             if (r == null)
             {
-                if (gen != generation) return;
-                if (err == Protocol.IN_USE)
+                var next = Joining.Failed(gen == generation, false, err);
+                if (next == Joining.Next.Ignore) return;
+                if (next == Joining.Next.InUse)
                 {
                     stopped = true;
                     SetStatus(NetStatus.Offline("playing somewhere else"));

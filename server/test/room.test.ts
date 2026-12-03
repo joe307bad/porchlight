@@ -10,7 +10,7 @@ import { startGameServer, type GameServer } from '../src/multiplayer/index.ts';
 import { joinAck } from '../src/multiplayer/CityRoom.ts';
 import { played } from '../src/multiplayer/played.ts';
 import { MemoryPersistence, STARTER_TOWNS } from '../src/multiplayer/persistence.ts';
-import { CLOSE_JOIN_UNACKED, CLOSE_SIGNED_IN_ELSEWHERE, HOST_SILENT_MS, IN_USE, MSG_CAR, MSG_COMPANY, MSG_CORRECT, MSG_DOTS, MSG_GOTO, MSG_LOOK, MSG_MISSION_DONE, MSG_NIGHT, MSG_PERF, MSG_PING, MSG_PONG, MSG_SPAWN, MSG_TAKE, MSG_UNLOCK, MSG_UNLOCKS, MSG_WORLD, type CorrectMessage, type GotoMessage, type SpawnMessage } from '../src/multiplayer/protocol.ts';
+import { CLOSE_JOIN_UNACKED, CLOSE_SIGNED_IN_ELSEWHERE, HOST_SILENT_MS, IN_USE, STALE_JOIN, MSG_CAR, MSG_COMPANY, MSG_CORRECT, MSG_DOTS, MSG_GOTO, MSG_LOOK, MSG_MISSION_DONE, MSG_NIGHT, MSG_PERF, MSG_PING, MSG_PONG, MSG_SPAWN, MSG_TAKE, MSG_UNLOCK, MSG_UNLOCKS, MSG_WORLD, type CorrectMessage, type GotoMessage, type SpawnMessage } from '../src/multiplayer/protocol.ts';
 
 const SECRET = 'x'.repeat(40);
 const APP = 'http://localhost:5173';
@@ -377,6 +377,58 @@ test('a character plays on one device at a time; the others see where, and can j
   assert.equal((await list('phone')).inUse, true);
   await laptop.leave();
   assert.deepEqual([(await list('phone')).inUse, (await list('phone')).town], [false, null]);
+});
+
+test('a join the game gave up on, landing after its newer one, is turned down and the newer session stays', async () => {
+  const me = (await api('mover', 'POST', '/mp/characters', { name: 'Mover' })).json;
+  const near = { ...town, town: 'seed=mover-a', character: me.id, tab: 'mac' };
+  const far = { ...near, town: 'seed=mover-b' };
+  // Beta #3's desktop game: on its way into one room, it moved on to the next; the first join landed last.
+  const newer = await client('mover').joinOrCreate('city', { ...far, joinAt: 2000 });
+  newer.onMessage(MSG_SPAWN, () => {});
+  let newerLeft: number | null = null;
+  newer.onLeave((code) => (newerLeft = code));
+  await assert.rejects(client('mover').joinOrCreate('city', { ...near, joinAt: 1000 }), new RegExp(STALE_JOIN));
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(newerLeft, null, 'the stale join signed the newer session out');
+  assert.equal((await api('mover', 'GET', '/mp/characters?tab=mac')).json.characters[0].session, newer.sessionId);
+
+  // A newer join from the same game takes over, as ever, wherever it is.
+  const left = new Promise<number>((r) => newer.onLeave(r));
+  const newest = await client('mover').joinOrCreate('city', { ...near, joinAt: 3000 });
+  newest.onMessage(MSG_SPAWN, () => {});
+  assert.equal(await left, CLOSE_SIGNED_IN_ELSEWHERE);
+
+  // An older game, which says no joinAt, takes over too (it can't be told apart).
+  const left2 = new Promise<number>((r) => newest.onLeave(r));
+  const old = await client('mover').joinOrCreate('city', { ...far });
+  old.onMessage(MSG_SPAWN, () => {});
+  assert.equal(await left2, CLOSE_SIGNED_IN_ELSEWHERE);
+
+  // And it's only the same tab's order that counts: another device is turned down as in use, joinAt or not.
+  await assert.rejects(client('mover').joinOrCreate('city', { ...near, tab: 'phone', joinAt: 9e12 }), new RegExp(IN_USE));
+  await old.leave();
+});
+
+test('two joins on their way at once from one game: whichever lands first, the newer is the one left playing', async () => {
+  const me = (await api('racer', 'POST', '/mp/characters', { name: 'Racer' })).json;
+  const base = { ...town, character: me.id, tab: 'mac' };
+  const settled = (p: Promise<Room>) => p.then((room) => { room.onMessage(MSG_SPAWN, () => {}); return room; }, () => null);
+  for (let round = 0; round < 4; round++) {
+    const at = 10_000 * (round + 1);
+    // Both on their way at once, the older one set out on (or, every other round, sent) a moment after the newer.
+    const lateOlder = round % 2 === 0;
+    const newer = settled(client('racer').joinOrCreate('city', { ...base, town: `seed=race-b${round}`, joinAt: at + 1 }));
+    if (lateOlder) await new Promise((r) => setTimeout(r, 5));
+    const older = settled(client('racer').joinOrCreate('city', { ...base, town: `seed=race-a${round}`, joinAt: at }));
+    const [o, n] = await Promise.all([older, newer]);
+    assert.ok(n, `round ${round}: the newer join was turned down`);
+    await until(`round ${round}: the older one gone`, () => !o || !o.connection.isOpen);
+    const playing = (await api('racer', 'GET', '/mp/characters?tab=mac')).json.characters[0];
+    assert.deepEqual([playing.session, playing.town], [n!.sessionId, `seed=race-b${round}`]);
+    assert.ok(n!.connection.isOpen, `round ${round}: the newer session was signed out`);
+    await n!.leave();
+  }
 });
 
 test('passengers ride with a driver, up to three to a car', async () => {
