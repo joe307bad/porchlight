@@ -108,6 +108,14 @@ namespace Porchlight.Explore
             dy /= d;
             return (new Vec2(them.x + dx * gap, them.y + dy * gap), DetMath.Atan2(-dx, -dy));
         }
+
+        /// <summary>
+        /// How high someone's feet are while they sit down on a picnic's bench or get up from it: from the floor they
+        /// stand on (0 on the ground, a carriage's floor aboard a train) to the seat's top, by how far sat they are
+        /// (`k`, 0 stood to 1 sat, eased). Stood, it's the floor they stand on, whatever seat they last left. Easing
+        /// from 0 instead put anyone stood aboard a train on the ground under it, sunk through its floor.
+        /// </summary>
+        public static double SittingFloor(double standing, double seat, double k) => standing + (seat - standing) * k;
     }
 
     /// <summary>

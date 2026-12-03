@@ -20,6 +20,7 @@
 //   dotnet run --project "unity/Tools~/Checks" -- hitches [limit ms] [show ms] # every space of the county built a share at a time, as the web build does: no share too long, and the same as all at once (Hitches.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- fingerprint [towns] # a hash of each county space (and of `towns` check towns): the same before and after a change, the same towns
 //   dotnet run --project "unity/Tools~/Checks" -- ride              # riding in someone's car over a town line, on the web and on desktop (RideCheck.cs)
+//   dotnet run --project "unity/Tools~/Checks" -- aboard            # a jump aboard a train comes down; others aboard stand on its floor (AboardCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- ways              # one way shown at a time: a spot on the map is instead of following someone or a trip (WayCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- steering          # the controls: one steering model, turns widen with speed, the stick walks then runs (SteeringCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- where             # the line under your name says where you are now (WhereCheck.cs)
@@ -72,6 +73,7 @@ static class Program
         if (args.Length > 0 && args[0] == "hitches") return Hitches.Run(args.Length > 1 ? double.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 100, args.Length > 2 ? double.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 20);
         if (args.Length > 0 && args[0] == "fingerprint") return Fingerprint.Run(args.Length > 1 ? int.Parse(args[1]) : 0);
         if (args.Length > 0 && args[0] == "ride") return RideCheck.Run();
+        if (args.Length > 0 && args[0] == "aboard") return AboardCheck.Run();
         if (args.Length > 0 && args[0] == "servers") return ServersCheck.Run();
         if (args.Length > 0 && args[0] == "displays") return ShopDisplaysCheck.Run();
         if (args.Length > 0 && args[0] == "buildingedits") return BuildingEditsCheck.Run(args.Length > 1 ? args[1] : "server/towns");

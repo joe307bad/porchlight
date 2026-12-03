@@ -337,6 +337,8 @@ namespace Porchlight.Rendering
                 }
                 PlaceCar(r, driving);
                 double height = driving ? CAR_TAG_HEIGHT : riding ? CAR_TAG_HEIGHT + TAG_STACK * (seat.TryGetValue(key, out int st) ? st : 1) : TAG_HEIGHT;
+                // Aboard a train, over its floor (up on a bridge, that's well off the ground), not inside the carriage's underside.
+                if (aboard != null) height += w.floor;
                 r.tag.Place(w.x, height + w.lift, w.y);
                 string label = r.state.away ? $"{r.state.name} (away)" : r.state.name;
                 if (label != r.tagText)
@@ -374,10 +376,12 @@ namespace Porchlight.Rendering
             var seat = act.kind == ActKind.Sit ? PicnicSeat?.Invoke(act.picnic, act.seat) : null;
             w.sit = Math.Max(0, Math.Min(1, w.sit + (seat != null ? dt : -dt) * 3));
             double k = w.sit * w.sit * (3 - 2 * w.sit);
+            // `w.floor` is what they stand on this frame (a carriage's floor aboard a train, else 0): the bench eases from
+            // it and back to it. Set straight to the bench's share, stood aboard a train put them on the ground under it.
             if (seat == null)
             {
                 // Getting up: off the bench as they stand.
-                w.floor = r.seatFloor * k;
+                w.floor = Together.SittingFloor(w.floor, r.seatFloor, k);
                 return;
             }
             var s = seat.Value;
@@ -385,7 +389,7 @@ namespace Porchlight.Rendering
             w.x += (s.at.x - w.x) * k;
             w.y += (s.at.y - w.y) * k;
             w.heading += Orbit.ShortestTurn(w.heading, s.heading) * k;
-            w.floor = s.floor * k;
+            w.floor = Together.SittingFloor(w.floor, s.floor, k);
             w.lift = 0;
             w.speed = 0;
         }
