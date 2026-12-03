@@ -2086,7 +2086,7 @@ namespace Porchlight.App
                     // A mission holds you in the space you're in, unless it takes you out of town (on the train).
                     county.Paused = mission != null && !mission.script.Travels || missionStarting != null;
                     county.Update();
-                    overlay?.SetLoading(county.Waiting);
+                    overlay?.SetLoading(county.Loading);
                 }
                 UpdateMission();
                 UpdateGarage();
