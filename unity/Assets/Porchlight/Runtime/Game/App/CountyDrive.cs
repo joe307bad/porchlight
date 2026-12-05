@@ -371,8 +371,11 @@ namespace Porchlight.App
             Retire();
             Freshen();
             if (!waiting && wanted != null && wanted.ready && wanted.world != null) Switch(wanted);
+            ErrorReporter.Where = "county:trains";
             Trains?.Update(Time.deltaTime);
+            ErrorReporter.Where = "county:rooms";
             Rooms(active.ToWorld(view.PlayerPosition ?? local.Value));
+            ErrorReporter.Where = "county";
         }
 
         /// <summary>

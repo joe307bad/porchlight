@@ -214,6 +214,14 @@ namespace Porchlight.App
                 Still(p);
                 return true;
             }
+            if (act.IsGesture && OnTrain)
+            {
+                // Aboard a train (#40): the train still carries you (it places you each frame, stood still in its
+                // carriage), so no stepping over in the world's terms: you'd be left behind on the track.
+                if (OnFoot == null || !OnFoot(null, dt)) return false;
+                Still(p);
+                return true;
+            }
             if (act.IsGesture)
             {
                 var with = PartnerOf(act);
@@ -248,6 +256,7 @@ namespace Porchlight.App
         /// <summary>Stepping back after a hug or high five (eased off, still facing them). False once done, or walked off.</summary>
         bool HoldStepBack(Player p, Vec2 push, double dt)
         {
+            if (backLeft > 0 && OnTrain) backLeft = 0;
             if (backLeft <= 0) return false;
             if (push.x != 0 || push.y != 0)
             {
@@ -406,6 +415,12 @@ namespace Porchlight.App
                 return true;
             }
             if (act.IsGesture) return false;
+            // Not aboard a train: a picnic stays where it's laid, and the train would be gone from it (the room says no too).
+            if (OnTrain)
+            {
+                if (say) Note("No picnics aboard the train");
+                return false;
+            }
             var free = FreeSeatNear();
             if (free != null)
             {

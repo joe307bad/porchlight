@@ -36,6 +36,14 @@ static class ErrorReportsCheck
         Expect(Json.Str(json, "room") == "5Di89XhEO" && Json.Str(Json.Obj(json, "client"), "device") == "abc", "with the room and what it's played on");
         Expect(r.Waiting == 0, "and the next starts empty");
 
+        // The web build's exceptions carry no stack: the part of the frame the game says it was in tells them apart (#40).
+        var w = new ErrorReports();
+        for (int i = 0; i < 5; i++) w.Add("exception", "NullReferenceException: y", "UnityEngine.Bindings.ThrowHelper.ThrowNullReferenceException (System.Object obj)", "frame:players");
+        w.Add("exception", "NullReferenceException: y", "UnityEngine.Bindings.ThrowHelper.ThrowNullReferenceException (System.Object obj)", "county:trains");
+        var wj = Json.Arr(Json.Parse(w.Take(10_000, client, null)), "errors");
+        Expect(wj.Count == 2 && Json.Str(wj[0], "where") == "frame:players" && Json.Num(wj[0], "count") == 5 && Json.Str(wj[1], "where") == "county:trains",
+            "one stackless exception from two parts of the frame is two errors, each saying where");
+
         // Too soon after the last: it waits, then goes.
         r.Add("error", "a", "");
         Expect(r.Take(12_000, client, null) == null, "a report waits out the interval since the last");

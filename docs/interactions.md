@@ -15,6 +15,7 @@ What players do together (issue #11). A hug or a high five takes two players, an
 - **Doing it.** Each of you steps in to `Together.HUG_GAP` (0.08 tiles, middle to middle) for a hug or `FIVE_GAP` (0.17) for a high five, and turns to face the other. You're held there for `HUG_S` (3 s) or `FIVE_S` (1.6 s), and your input is ignored, including jumps. Walking out of a hug ends it for both of you. When it's over, each of you steps back a little (`STEP_BACK`, 0.1 tiles), and a townsperson steps back from you too; pushing to walk cuts the step short. While you're posed together, the other person is on the companion layer (as a mission's people are), so your orange x-ray isn't painted over them while they're pressed against you.
 - **Townsfolk.** Someone stopped to chat with you, or following you ([npc-company.md](npc-company.md)), hugs you or high-fives you straight away, with no asking. A follower can be anywhere about you (they walk behind you): you turn to them, and they stop and face you for it.
 - **Picnics.** Press P on open ground that's off the streets and their sidewalks. A picnic table, with a checked blanket under it and a pie and bowls on it, is laid out in front of you, and you're sat at it facing the table. Anyone can walk up and press P to sit at the nearest free seat. Getting up leaves the picnic to the others, and when the last person gets up it's packed away. While you stand still somewhere a picnic would fit, the prompt says "Press P for a picnic".
+- **Aboard a train.** Two players stood in the same train can hug and high five as anywhere else (issue #40). Neither steps over to the other in the world's terms: the train keeps carrying you each frame, stood still in its carriage, and you don't step back afterwards. There are no picnics aboard ("No picnics aboard the train"), since a picnic stays where it's laid and the train would be gone from it. Someone aboard is on foot: their `ride` is the train's tag (`train:<g>:<u>:<v>`), not a driver's session.
 - **Animals** have no arms to hug with, so they only turn to face the other person.
 
 ## The room (server/src/multiplayer/interact.ts)
@@ -31,10 +32,10 @@ Each player's `act` in the room's state says what they're doing with someone, or
 
 | Message | | The room checks |
 | --- | --- | --- |
-| `ask { to, kind }` | client → room; the room sends `asked { from, name, kind }` to `to` | both on foot, here, doing nothing, within `GESTURE_REACH` (2.5 tiles, the game's reach plus lag); at most one ask a second from each player |
+| `ask { to, kind }` | client → room; the room sends `asked { from, name, kind }` to `to` | both on foot (stood aboard a train counts), here, doing nothing, within `GESTURE_REACH` (2.5 tiles, the game's reach plus lag); at most one ask a second from each player. Two aboard the same train are measured in its carriages (their ride tags' `u`, `v`), not in the world: each one's position lags the train by their own round trip, at 40 tiles a second |
 | `answer { from, kind, yes }` | client → room; the room sends `answered { by, name, kind, yes }` to the asker | the ask is open and is to this player; on a yes, both are still free and near |
 | `act { kind, record }` | a hug or high five with a townsperson | the record is in the player's `company` |
-| `picnic { x, z, yaw }` | lay a picnic and sit at seat 0 | within `PICNIC_REACH` of the player, in the town, at least `PICNIC_APART` (1.2 tiles) from any other picnic, and no more than `MAX_PICNICS` (40) in the town |
+| `picnic { x, z, yaw }` | lay a picnic and sit at seat 0 | not aboard a train, within `PICNIC_REACH` of the player, in the town, at least `PICNIC_APART` (1.2 tiles) from any other picnic, and no more than `MAX_PICNICS` (40) in the town |
 | `sit { picnic, seat }` | sit at a free seat | the picnic exists, the seat's free, and the player is within reach |
 | `stand {}` | get up | |
 
