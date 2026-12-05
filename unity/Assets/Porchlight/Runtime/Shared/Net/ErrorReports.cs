@@ -49,7 +49,8 @@ namespace Porchlight.Net
             if (string.IsNullOrEmpty(message)) return;
             message = Trim(message, MAX_MESSAGE);
             stack = Trim(stack ?? "", MAX_STACK);
-            string key = kind + "\n" + message + "\n" + FirstFrame(stack);
+            // Where the game says it was is part of what makes two the same: one message from two places is two errors.
+            string key = kind + "\n" + message + "\n" + FirstFrame(stack) + "\n" + where;
             lock (gate)
             {
                 if (sent >= MAX_REPORTS) return;

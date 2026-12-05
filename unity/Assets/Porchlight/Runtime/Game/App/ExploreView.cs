@@ -1470,8 +1470,9 @@ namespace Porchlight.App
             bool tripping = Tripping;
             if (tripping) tripStop = trip(from);
             var target = FindTarget;
-            // Not known just now (a space just driven into, still settling): the way shown stays as it was.
-            if (target == null) return;
+            // Not known just now (a space just driven into, still settling): the way shown stays as it was. Nor if it
+            // isn't a number (#40: a ring drawn at NaN, which Unity complains of every time it's drawn).
+            if (target == null || !double.IsFinite(target.Value.x) || !double.IsFinite(target.Value.y)) return;
             string name = waypoint != null ? "your waypoint" : finding != null ? others.FirstOrDefault(o => o.key == finding).name ?? "them" : tripping ? tripStop.Value.name : guideName;
             if (tripping && tripStop.Value.final && Geo.Dist(from, target.Value) < TRIP_REACHED)
             {
@@ -2761,9 +2762,11 @@ namespace Porchlight.App
             while (left > 1e-6)
             {
                 double dt = Math.Min(0.05, left);
+                ErrorReporter.Where = "tick";
                 Tick(dt);
                 left -= dt;
             }
+            ErrorReporter.Where = "frame";
             simAt = now;
             // The same span the town was just stepped by (at most half a second): a shorter one here made a long
             // frame's drive (a car going 10 tiles in it) look like a jump to the cameras' followers, which held the
@@ -3104,6 +3107,25 @@ namespace Porchlight.App
                 playerAvatar.Visible = shown;
                 playerAvatar.Update(p, dt);
             }
+            // Everyone and everything else, then the camera. One part of this going wrong every frame (as after joining
+            // someone from aboard a train, issue #40) left the camera where it was while you walked off: it's caught,
+            // reported (with the part it was in), and the camera still follows you.
+            try
+            {
+                OthersFrame(p, seatedIn, dt);
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+            }
+            ErrorReporter.Where = "frame:camera";
+            CameraFrame(p, dt);
+        }
+
+        /// <summary>The frame's cars, townsfolk, other players and the town's goings-on, as drawn.</summary>
+        void OthersFrame(Player p, (Transform seat, double heading)? seatedIn, double dt)
+        {
+            ErrorReporter.Where = "frame:cars";
             for (int i = 0; i < cars.Count; i++)
             {
                 var c = cars[i];
@@ -3127,6 +3149,7 @@ namespace Porchlight.App
                 playerAvatar.Visible = true;
                 playerAvatar.Seated(seatedIn.Value.seat, seatedIn.Value.heading, p.scale, dt);
             }
+            ErrorReporter.Where = "frame:townsfolk";
             MakeAvatars(AVATARS_A_FRAME);
             for (int k = 0; k < people.Count; k++)
             {
@@ -3142,10 +3165,14 @@ namespace Porchlight.App
                 remotes.Hidden = Emptied ? Anywhere : (Func<double, double, bool>)null;
                 remotes.HideAll = Deserted;
             }
+            ErrorReporter.Where = "frame:players";
             remotes?.Update(dt, driving != null && p != null ? new Vec2(p.x, p.y) : (Vec2?)null, dusk);
+            ErrorReporter.Where = "frame:together";
             PoseTogether();
+            ErrorReporter.Where = "frame:names";
             NameNear(dt);
             if (riding != null) FollowRide();
+            ErrorReporter.Where = "frame:town";
             fleet?.Update(dusk, Emptied ? Anywhere : (Func<double, double, bool>)null);
             // Running the town here: its own lights. Following the server's: as it says they stand (the
             // town's life isn't run here, so its clock and junctions stand still).
@@ -3155,7 +3182,11 @@ namespace Porchlight.App
             if (Attract) targetYaw += dt * 0.06;
             foreach (var k in keepers.Values) if (k.avatar.Visible) k.avatar.Update(k.walker, dt);
             world.UpdateZoo(dt, lookOverride ?? player?.look, player != null ? new Vec2(player.x, player.y) : (Vec2?)null);
+        }
 
+        /// <summary>The camera on you (or the room you're in, or a mission's), and what's drawn over the view from it.</summary>
+        void CameraFrame(Player p, double dt)
+        {
             Fixed? fixedView = room != null ? RoomView(room.Value) : (Fixed?)null;
             double yawTarget = fixedView?.yaw ?? targetYaw;
             double zoomTarget = fixedView?.zoom ?? (Attract ? ATTRACT_ZOOM : zoom);
@@ -3166,7 +3197,10 @@ namespace Porchlight.App
             var target = fixedView?.focus
                 ?? (Attract ? new Vector3((float)world.model.center.x, 0.3f, (float)world.model.center.y)
                 : p != null ? new Vector3((float)FocusOf(p).x, 0.3f + (float)(InCar ? p.lift : p.floor), (float)FocusOf(p).y) : new Vector3((float)world.model.spawn.x, 0.3f, (float)world.model.spawn.y));
-            focusFollow.Update(target.x, target.y, target.z, dt, snap);
+            // A position that isn't a number (one bad frame's) would leave the camera stuck there for good: skipped, and
+            // a camera already lost to one starts again on you.
+            if (float.IsFinite(target.x) && float.IsFinite(target.y) && float.IsFinite(target.z))
+                focusFollow.Update(target.x, target.y, target.z, dt, snap || !double.IsFinite(focusFollow.ax + focusFollow.ay + focusFollow.az));
             focus = new Vector3((float)focusFollow.ax, (float)focusFollow.ay, (float)focusFollow.az);
             pitch += (pitchTarget - pitch) * (snap ? 1 : Math.Min(1, dt * 6));
             if (mode == CameraMode.Close && p != null && fixedView == null) PlaceChase(p, dt);

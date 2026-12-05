@@ -316,6 +316,8 @@ namespace Porchlight.Rendering
                 w.heading += Interp.TurnBetween(w.heading, p.yaw);
                 // Aboard a train: where this client has the train (what they send lags it, at its speed, by a train's length).
                 var aboard = OnTrain != null && r.state.ride != null && r.state.ride.StartsWith("train:") ? OnTrain(r.state.ride) : null;
+                // Never somewhere that isn't a number (it'd draw them nowhere, and the way to them at NaN: #40).
+                if (aboard != null && !(double.IsFinite(aboard.Value.at.x) && double.IsFinite(aboard.Value.at.y) && double.IsFinite(aboard.Value.floor))) aboard = null;
                 if (aboard != null)
                 {
                     w.x = aboard.Value.at.x;
@@ -418,7 +420,9 @@ namespace Porchlight.Rendering
             foreach (var key in order)
             {
                 var r = remotes[key];
-                bool onFoot = r.state.anim != Protocol.ANIM_DRIVE && r.state.anim != Protocol.ANIM_RIDE && r.state.car == 0 && string.IsNullOrEmpty(r.state.ride) && !r.state.away;
+                // Stood aboard a train is on foot too (their ride is the train's tag, not a driver's session): they can be hugged (#40).
+                bool aboardTrain = r.state.ride != null && r.state.ride.StartsWith("train:");
+                bool onFoot = r.state.anim != Protocol.ANIM_DRIVE && r.state.anim != Protocol.ANIM_RIDE && r.state.car == 0 && (string.IsNullOrEmpty(r.state.ride) || aboardTrain) && !r.state.away;
                 o.Add(new RemoteWalker { key = key, name = r.state.name, x = r.walker.x, y = r.walker.y, heading = r.walker.heading, act = Act.Parse(r.state.act), onFoot = onFoot });
             }
             return o;

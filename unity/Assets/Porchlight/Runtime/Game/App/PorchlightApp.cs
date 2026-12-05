@@ -2073,6 +2073,7 @@ namespace Porchlight.App
             platform.Pump();
             timers.Tick();
             ErrorReporter.Pump(platform, origin, net?.RoomId);
+            ErrorReporter.Where = "app";
             input.Update();
             UpdateLoader();
             if (attract != null)
@@ -2096,13 +2097,17 @@ namespace Porchlight.App
                 {
                     // A mission holds you in the space you're in, unless it takes you out of town (on the train).
                     county.Paused = mission != null && !mission.script.Travels || missionStarting != null;
+                    ErrorReporter.Where = "county";
                     county.Update();
                     overlay?.SetLoading(county.Loading);
                 }
+                ErrorReporter.Where = "mission";
                 UpdateMission();
                 UpdateGarage();
+                ErrorReporter.Where = "players";
                 UpdatePlayers();
             }
+            ErrorReporter.Where = "app";
             Follow();
             CheckHash();
             // After the town's had its turn, so a press that closes one of these isn't read by the town too.
@@ -3226,6 +3231,9 @@ namespace Porchlight.App
         {
             if (goingTo) return;
             goingTo = true;
+            // Aboard a train: off it first. The train carried you on while their town loaded, and on into the next
+            // room after you'd arrived beside them, with the camera left behind (#40).
+            county?.Trains?.TakeOff();
             joining = them.name;
             joiningSession = them.session;
             joiningId = them.id;
