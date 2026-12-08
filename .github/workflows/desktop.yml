@@ -188,4 +188,10 @@ jobs:
           export PATH="$PATH:$HOME/.dotnet/tools"
           common=(--repoUrl "$REPO_URL" --token "$GH_TOKEN" --tag "v$VERSION" --releaseName "Porchlight $VERSION" --targetCommitish "$GITHUB_SHA" --publish)
           vpk upload github "${common[@]}" --channel win -o releases-win
+          # --merge finds the release by listing them, and GitHub's list can lag a release published a moment ago
+          # (v0.0.87: it missed it, made a second draft for the tag and failed). Wait till the list shows it.
+          for i in $(seq 1 24); do
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=10" --jq '.[] | select(.draft | not) | .tag_name' | grep -qx "v$VERSION" && break
+            sleep 5
+          done
           vpk upload github "${common[@]}" --channel osx -o releases-osx --merge
