@@ -8,7 +8,7 @@ import { SESSION_COOKIE } from '../src/app.ts';
 import { seal } from '../src/cookies.ts';
 import { startGameServer, type GameServer } from '../src/multiplayer/index.ts';
 import { MemoryPersistence } from '../src/multiplayer/persistence.ts';
-import { parseAct } from '../src/multiplayer/interact.ts';
+import { apart, onFoot, parseAct } from '../src/multiplayer/interact.ts';
 import { MSG_ACT, MSG_ANSWER, MSG_ANSWERED, MSG_ASK, MSG_ASKED, MSG_COMPANY, MSG_PICNIC, MSG_SIT, MSG_SPAWN, MSG_STAND } from '../src/multiplayer/protocol.ts';
 
 const SECRET = 'x'.repeat(40);
@@ -104,6 +104,20 @@ test('Player.act reads back what the room writes', () => {
   assert.deepEqual(parseAct('sit,3,1'), { kind: 'sit', picnic: '3', seat: 1 });
   assert.equal(parseAct(''), null);
   assert.equal(parseAct('dance,abc'), null);
+});
+
+test('stood aboard a train is on foot, and two aboard the same train are measured in its carriages (#40)', () => {
+  assert.equal(onFoot({ car: 0, ride: '', away: false }), true);
+  assert.equal(onFoot({ car: 0, ride: 'train:0:4.5:1.2', away: false }), true);
+  assert.equal(onFoot({ car: 0, ride: 'some-driver', away: false }), false);
+  assert.equal(onFoot({ car: 2, ride: '', away: false }), false);
+  // Side by side in the carriage, but 20 tiles apart in the world (each one's position lags the train by their round trip).
+  const a = { x: 100, z: 0, ride: 'train:1:4.5:1.2' };
+  const b = { x: 120, z: 0, ride: 'train:1:5.5:1.2' };
+  assert.equal(apart(a, b), 1);
+  // Different trains, or one not aboard: as ever, in the world.
+  assert.equal(apart(a, { ...b, ride: 'train:0:5.5:1.2' }), 20);
+  assert.equal(apart(a, { x: 120, z: 0, ride: '' }), 20);
 });
 
 test('a high five is asked for, said yes to, and over for both at once', async () => {

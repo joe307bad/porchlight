@@ -188,6 +188,10 @@ namespace Porchlight.App
 
         public void Dispose()
         {
+            // Off the train and let go of any walk to it, before the view's hooks go: a ride carried on into the next
+            // town loaded (joining someone from aboard, #40) had nothing left to carry it.
+            TakeOff();
+            StopWalking();
             if (view.OnFoot == (Func<Vec2?, double, bool>)OnFoot) view.OnFoot = null;
             view.TrainTag = null;
             view.TrainPrompt = null;
@@ -497,6 +501,9 @@ namespace Porchlight.App
             var active = county.Active;
             if (ts.standing >= 0 && active != null)
                 view.PlaceYou(active.ToLocal(RailRide.OnPlatform(lv.line.stations[ts.standing])), 0, 0, 0);
+            else if (view.PlayerPosition is Vec2 at)
+                // Down off the carriage's floor (up over a bridge, that's well off the ground), wherever you're put next.
+                view.PlaceYou(at, lv.ride.walker.heading, 0, 0);
         }
 
         // What to say ----------------------------------------------------------------------------------------

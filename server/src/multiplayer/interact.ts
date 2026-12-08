@@ -19,6 +19,7 @@ import type { MapSchema } from '@colyseus/schema';
 import { inBounds, type Bounds } from './movement.ts';
 import { ACT_SIT, ASK_MS, GESTURES, GESTURE_MS, MSG_ANSWERED, MSG_ASKED, PICNIC_SEATS, quantizeYaw } from './protocol.ts';
 import { Picnic, type Player } from './schema.ts';
+import { isTrainRide, parseTrainRide } from '../rail.ts';
 
 /** How near (tiles) two players must be to start a hug or a high five: the game's own reach, and what the network lags. */
 export const GESTURE_REACH = 2.5;
@@ -71,8 +72,19 @@ export function parseAct(s: string): Act {
 }
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const apart = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.hypot(a.x - b.x, a.z - b.z);
-const onFoot = (p: Player): boolean => p.car === 0 && p.ride === '' && !p.away;
+/**
+ * How far apart two players are (tiles). Two aboard the same train are measured in its carriages (their ride tags'
+ * u, v): each one's world position lags the train by their own round trip, at 40 tiles a second, so side by side
+ * aboard they can be many tiles apart in the world.
+ */
+export const apart = (a: { x: number; z: number; ride?: string }, b: { x: number; z: number; ride?: string }): number => {
+  const ta = a.ride ? parseTrainRide(a.ride) : null;
+  const tb = ta && b.ride ? parseTrainRide(b.ride) : null;
+  if (ta && tb && ta.train === tb.train) return Math.hypot(ta.u - tb.u, ta.v - tb.v);
+  return Math.hypot(a.x - b.x, a.z - b.z);
+};
+/** On their own feet: not in a car (driving or riding in one) and not away. Stood aboard a train counts (#40). */
+export const onFoot = (p: Pick<Player, 'car' | 'ride' | 'away'>): boolean => p.car === 0 && (p.ride === '' || isTrainRide(p.ride)) && !p.away;
 
 interface Ask {
   to: string;
@@ -161,7 +173,8 @@ export class Interactions {
     const at = { x: m.x, z: m.z };
     // Sat at another picnic: up from it first.
     if (parseAct(p.player.act)?.kind === 'sit') this.stand(p);
-    if (!this.free(p) || !inBounds(this.host.bounds(), at.x, 0, at.z) || apart(p.player, at) > PICNIC_REACH || this.host.picnics().size >= MAX_PICNICS) return;
+    // Not aboard a train: a picnic stays where it's laid, and the train would carry them off from it.
+    if (!this.free(p) || isTrainRide(p.player.ride) || !inBounds(this.host.bounds(), at.x, 0, at.z) || apart(p.player, at) > PICNIC_REACH || this.host.picnics().size >= MAX_PICNICS) return;
     for (const other of this.host.picnics().values()) if (apart(other, at) < PICNIC_APART) return;
     const id = String(this.nextPicnic++);
     const picnic = new Picnic();
@@ -182,7 +195,7 @@ export class Interactions {
     const now = parseAct(p.player.act);
     if (now?.kind === 'sit' && now.picnic === m.picnic && now.seat === m.seat) return;
     if (now?.kind === 'sit') this.stand(p);
-    if (!this.free(p)) return;
+    if (!this.free(p) || isTrainRide(p.player.ride)) return;
     const want = `${ACT_SIT},${m.picnic},${m.seat}`;
     for (const o of this.host.parties()) if (o !== p && o.player.act === want) return;
     p.player.act = want;
@@ -199,7 +212,7 @@ export class Interactions {
     if (!act) return;
     if (act.kind === 'sit') {
       const picnic = this.host.picnics().get(act.picnic);
-      if (!onFoot(p.player) || !picnic || apart(p.player, picnic) > PICNIC_LEAVE) p.player.act = '';
+      if (!onFoot(p.player) || isTrainRide(p.player.ride) || !picnic || apart(p.player, picnic) > PICNIC_LEAVE) p.player.act = '';
       return;
     }
     const partner = act.record === null ? this.host.party(act.partner) : null;

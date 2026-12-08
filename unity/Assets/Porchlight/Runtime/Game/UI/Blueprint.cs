@@ -599,6 +599,31 @@ namespace Porchlight.UI
         {
             p.MoveTo(S(pts[0]));
             for (int i = 1; i < pts.Count; i++) p.LineTo(S(pts[i]));
+            pathSegments += pts.Count;
+        }
+
+        /// <summary>
+        /// Line segments (and dashes) in the path being built since its BeginPath. Painter2D skips any one Stroke() past
+        /// 65535 vertices (and logs an error each time: issue #40), and a round-capped segment takes a few dozen, so a
+        /// whole town's lots or streets in one path went undrawn. Flush strokes what's built every so often.
+        /// </summary>
+        static int pathSegments;
+        const int STROKE_SEGMENTS = 1200;
+
+        /// <summary>Between subpaths: stroke what's built and start again, if it's grown long.</summary>
+        static void Flush(Painter2D p)
+        {
+            if (pathSegments < STROKE_SEGMENTS) return;
+            p.Stroke();
+            p.BeginPath();
+            pathSegments = 0;
+        }
+
+        /// <summary>BeginPath, counting from nothing for Flush.</summary>
+        static void Begin(Painter2D p)
+        {
+            p.BeginPath();
+            pathSegments = 0;
         }
 
         /// <summary>A dashed polyline (screen pixels), the dash pattern restarting at the line's start.</summary>
@@ -627,6 +652,7 @@ namespace Porchlight.UI
                             open = true;
                         }
                         p.LineTo(to);
+                        pathSegments++;
                     }
                     done += step;
                     left -= step;
@@ -785,12 +811,13 @@ namespace Porchlight.UI
                 {
                     p.strokeColor = BlueprintStyle.LotEdge;
                     p.lineWidth = 0.75f;
-                    p.BeginPath();
+                    Begin(p);
                     foreach (var l in model.lots)
                     {
                         var ring = l.polygon.Select(S).ToList();
                         ring.Add(ring[0]);
                         Dashed(p, ring, 3, 2);
+                        Flush(p);
                     }
                     p.Stroke();
                     break;
@@ -803,20 +830,26 @@ namespace Porchlight.UI
                     foreach (var kind in new[] { RoadKind.Street, RoadKind.Main })
                     {
                         p.lineWidth = L(Porchlight.Gen.Raster.RoadHalfWidth(kind, model.@params) * 2 + 0.9);
-                        p.BeginPath();
-                        foreach (var e in model.roads.edges) if (e.kind == kind) Polyline(p, e.points);
+                        Begin(p);
+                        foreach (var e in model.roads.edges)
+                            if (e.kind == kind)
+                            {
+                                Polyline(p, e.points);
+                                Flush(p);
+                            }
                         p.Stroke();
                     }
                     foreach (var kind in new[] { RoadKind.Path, RoadKind.Street, RoadKind.Main })
                     {
                         p.strokeColor = BlueprintStyle.Road(kind);
                         p.lineWidth = Math.Max(L(RoadWidth(kind)), kind == RoadKind.Main ? 2 : 1);
-                        p.BeginPath();
+                        Begin(p);
                         foreach (var e in model.roads.edges)
                         {
                             if (e.kind != kind) continue;
                             if (kind == RoadKind.Path) Dashed(p, e.points.Select(S).ToList(), L(1), L(0.6));
                             else Polyline(p, e.points);
+                            Flush(p);
                         }
                         p.Stroke();
                     }
@@ -1046,7 +1079,7 @@ namespace Porchlight.UI
         void StrokeSegments(Painter2D p, List<(Vec2 a, Vec2 b)> segs)
         {
             float w = ViewW, h = ViewH;
-            p.BeginPath();
+            Begin(p);
             foreach (var (a, b) in segs)
             {
                 var sa = S(a);
@@ -1054,6 +1087,8 @@ namespace Porchlight.UI
                 if ((sa.x < -4 && sb.x < -4) || (sa.y < -4 && sb.y < -4) || (sa.x > w + 4 && sb.x > w + 4) || (sa.y > h + 4 && sb.y > h + 4)) continue;
                 p.MoveTo(sa);
                 p.LineTo(sb);
+                pathSegments++;
+                Flush(p);
             }
             p.Stroke();
         }

@@ -28,13 +28,22 @@ namespace Porchlight.App
             Application.logMessageReceivedThreaded += OnLog;
         }
 
+        /// <summary>
+        /// What the game's doing this moment, as it says ("frame:remotes", "county", "join"), sent with any error
+        /// logged meanwhile. The web build's exceptions come with no stack beyond the throw itself (only explicitly
+        /// thrown ones are caught, and a destroyed object's NullReferenceException is thrown inside Unity), so this is
+        /// the only way to tell from the logs which part of a frame it was (issue #40).
+        /// </summary>
+        public static string Where;
+
         static void OnLog(string message, string stack, LogType type)
         {
+            string where = Where;
             switch (type)
             {
-                case LogType.Exception: reports.Add("exception", message, stack); break;
-                case LogType.Error: reports.Add("error", message, stack); break;
-                case LogType.Assert: reports.Add("assert", message, stack); break;
+                case LogType.Exception: reports.Add("exception", message, stack, where); break;
+                case LogType.Error: reports.Add("error", message, stack, where); break;
+                case LogType.Assert: reports.Add("assert", message, stack, where); break;
             }
         }
 
