@@ -89,6 +89,7 @@ import { CityState, ParkedCar, Player } from './schema.ts';
 import type { Mission } from '../missions.ts';
 import { sim } from '../sim/link.ts';
 import type { SimTown } from '../sim/pool.ts';
+import { doing, timed } from '../slow.ts';
 
 /** The room's housekeeping tick (idle players, who sees whom). Moves don't wait for it. */
 const TICK_MS = 50;
@@ -394,9 +395,11 @@ export class CityRoom extends Room<{ state: CityState }> {
     try {
       const found = await this.deps.persistence.countyFor(this.town);
       if (!found) return;
-      const county = new County(
-        [...starterTowns().map((t) => ({ place: t.place, key: t.key })), ...found.mine.filter((m) => m.slot >= 0 && m.slot < 3).map((m) => ({ place: mineSlot(m.slot), key: m.key }))],
-        found.account ?? undefined,
+      const county = timed(`${this.roomId}: laying out its county`, () =>
+        County.of(
+          [...starterTowns().map((t) => ({ place: t.place, key: t.key })), ...found.mine.filter((m) => m.slot >= 0 && m.slot < 3).map((m) => ({ place: mineSlot(m.slot), key: m.key }))],
+          found.account ?? undefined,
+        ),
       );
       if (!county.rooms().includes(this.town)) return;
       const home = county.home(this.town);
@@ -419,6 +422,7 @@ export class CityRoom extends Room<{ state: CityState }> {
     this.town = town;
     this.bounds = { width, height };
     rooms.add(this);
+    doing(`room ${this.roomId} opened`);
     await this.loadCounty();
     this.state = new CityState();
     this.state.night = night;
@@ -644,6 +648,7 @@ export class CityRoom extends Room<{ state: CityState }> {
       if (online.get(auth.characterId) === now) break;
     }
     online.set(auth.characterId, { room: this, sessionId: client.sessionId, tab, joinAt });
+    doing(`join in ${this.roomId}`);
 
     try {
       const saved = await d.persistence.loadState(auth.characterId);
@@ -727,7 +732,7 @@ export class CityRoom extends Room<{ state: CityState }> {
         .catch((err: Error) => console.error('city: notices:', err.message));
       // The town as the server has it, to carry on from (then what changes, each tick).
       const town = this.state.host === SERVER_HOST && this.allFollow() ? sim()?.running(this.town) : null;
-      if (town) client.send(MSG_WORLD, this.worldOf(town));
+      if (town) timed(`${this.roomId}: a joiner's world`, () => client.send(MSG_WORLD, this.worldOf(town)));
     } catch (err) {
       if (online.get(auth.characterId)?.sessionId === client.sessionId) online.delete(auth.characterId);
       this.state.players.delete(client.sessionId);
@@ -875,6 +880,7 @@ export class CityRoom extends Room<{ state: CityState }> {
 
   async onDispose(): Promise<void> {
     rooms.delete(this);
+    doing(`room ${this.roomId} closed`);
     console.log(`city ${this.roomId}: closed after ${((Date.now() - this.createdAt) / 60_000).toFixed(1)} min${this.shuttingDown ? ' (shutting down)' : ''}`);
     // Its taken cars back into the traffic (unless another copy of the town has them).
     if (this.taken.size > 0) sim()?.takenChanged(this.town);

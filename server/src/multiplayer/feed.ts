@@ -69,6 +69,7 @@ import { starterTowns } from './persistence.ts';
 import { SERVER_HOST } from './protocol.ts';
 import type { SimLink } from '../sim/link.ts';
 import type { SimPool, SimTown, TownPark, TownZoning } from '../sim/pool.ts';
+import { doing, timed } from '../slow.ts';
 
 const COUNTY = '/mp/traffic/county';
 const FEED = '/mp/traffic/feed';
@@ -184,7 +185,7 @@ async function countyOf(deps: GameDeps, accountId: string): Promise<{ county: Co
     names.set(t.key, t.name);
     if (t.mine && t.slot !== null && t.slot >= 0 && t.slot < 3) placed.push({ place: mineSlot(t.slot), key: t.key });
   }
-  const county = new County(placed, accountId);
+  const county = County.of(placed, accountId);
   names.set(county.northRoom, 'Countryside');
   return { county, names, placed };
 }
@@ -428,19 +429,20 @@ export class TrafficFeed {
     if (account.banned) return send(403, { error: 'This account is banned.' });
 
     if (path === COUNTY) {
+      doing('the county map');
       const { county, names, placed } = await countyOf(this.deps, account.id);
       // Your own line (round your own towns): laid out by the sim worker as your game lays it out.
       const homeRail = await homeRailJson(this.sim?.pool, placed, names);
       // `sim`: whether this server runs its towns' life at all (without it, Manage has no lights, stop signs,
       // people in buildings or focus to show, and says so).
-      return send(200, {
+      return timed('the county map', () => send(200, {
         ...countyMapJson(county, names, (key) => {
           const t = this.sim?.pool.town(key);
           return t?.roads ? { roads: t.roads, roadNames: t.roadNames, zoning: t.zoning, parks: t.parks, roundabouts: t.roundabouts } : null;
         }),
         homeRail,
         sim: this.sim !== null,
-      });
+      }));
     }
 
     if (path === FOCUS) {

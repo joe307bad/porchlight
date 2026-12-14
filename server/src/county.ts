@@ -115,7 +115,27 @@ const WIND = 48, WIND_LENGTH = 380, BEND = 110;
 /** One S of the wind, p in [0, 1): parabolas, no sines, so it's the game's to the last digit. */
 const wave = (p: number): number => (p < 0.5 ? 16 * p * (0.5 - p) : -16 * (p - 0.5) * (1 - p));
 
+/**
+ * Each highway's curve, by its control points: the same for every county that has that highway (Porchlight's
+ * ring is in all of them), so laid out once. Laying one out is 4,096 steps and as many objects, and a county was
+ * laid out on every room's opening: most of the event loop's stalls in beta #3 (docs/beta-2026-12-12.md, 5).
+ * Nothing changes a highway's points once made, so they're shared.
+ */
+const curves = new Map<string, Vec[]>();
+const CURVES_KEPT = 256;
+
 function sampleBezier(p0: Vec, p1: Vec, p2: Vec, p3: Vec, step: number, wind = 0): Vec[] {
+  const key = [p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y, step, wind].join(',');
+  let made = curves.get(key);
+  if (!made) {
+    made = layOutBezier(p0, p1, p2, p3, step, wind);
+    if (curves.size >= CURVES_KEPT) curves.clear();
+    curves.set(key, made);
+  }
+  return made;
+}
+
+function layOutBezier(p0: Vec, p1: Vec, p2: Vec, p3: Vec, step: number, wind = 0): Vec[] {
   const FINE = 4096;
   let fine: Vec[] = [];
   const acc: number[] = [];
@@ -199,10 +219,29 @@ function nearest(hw: Highway, p: Vec): { s: number; d: number } {
 
 const contains = (s: Space, x: number, y: number): boolean => x >= s.x0 && y >= s.y0 && x <= s.x0 + s.width && y <= s.y0 + s.height;
 
+/** Counties as laid out, by their towns and account (County.of). */
+const counties = new Map<string, County>();
+const COUNTIES_KEPT = 128;
+
 export class County {
   readonly spaces: Space[] = [];
   readonly highways: Highway[] = [];
   readonly northRoom: string;
+
+  /**
+   * The county with these towns, laid out once and kept: a room opening (CityRoom.loadCounty), the county map and
+   * every other room of the same county share it. Nothing changes a County once it's made.
+   */
+  static of(placed: PlacedTown[], account?: string): County {
+    const key = `${account ?? ''}|${placed.map((t) => `${t.place}=${t.key}`).sort().join('|')}`;
+    let county = counties.get(key);
+    if (!county) {
+      county = new County(placed, account);
+      if (counties.size >= COUNTIES_KEPT) counties.clear();
+      counties.set(key, county);
+    }
+    return county;
+  }
 
   /** The county with these towns (Porchlight and the public ones, and whichever of an account's slots have one). */
   constructor(placed: PlacedTown[], account?: string) {

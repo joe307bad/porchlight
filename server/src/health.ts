@@ -13,6 +13,7 @@
 import { readFileSync } from 'node:fs';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { openRooms } from './multiplayer/CityRoom.ts';
+import { watchStalls } from './slow.ts';
 
 const MINUTE = 60_000;
 const startedAt = Date.now();
@@ -57,6 +58,7 @@ export function watchHealth(): void {
 
   const loop = monitorEventLoopDelay({ resolution: 20 });
   loop.enable();
+  watchStalls();
   setInterval(() => {
     const { rooms, players } = playing();
     const m = process.memoryUsage();

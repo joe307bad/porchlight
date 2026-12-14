@@ -68,6 +68,28 @@ A car or person record whose x and y are both 0xFFFF is an **empty slot**: nobod
 out in it now (`WorldSync.HIDDEN`). The traffic is drawn through a fixed set of
 slots, filled as people come out and emptied as they go in.
 
+## Slow ticks
+
+A tick that takes 100 ms or more is logged as it happens, taken apart, for instance:
+
+```
+sim: slow tick 412 ms: messages 2 ms, towns made 0 ms, step 405 ms (slowest seed=lanternport&width=2 398 ms), life 3 ms, a full GC
+```
+
+- `messages` is what came in from the server (TOWNS, PLAYERS, ASK and so on), with any message
+  over 5 ms named.
+- `towns made` is towns joining the ticks.
+- `step` is every town moved on, naming the slowest town.
+- `life` is the once-a-second LIFE messages.
+- `a full GC` means a gen-2 collection ran during the tick.
+
+Two asks used to run on the tick's own thread and hold up every town; they don't any more:
+
+- **`home-rail`** (Manage's county map, the first time for a county): laid out on a thread of its
+  own, and answered from there. It took 675 ms on the box in beta #3.
+- **`ground`** (each room as it opens: the race course and parked cars): worked out once per town
+  and kept, since a town's streets don't change while it runs.
+
 ## Building, running, measuring
 
 ```sh
