@@ -51,6 +51,11 @@ namespace Porchlight.Sim
         const int LIFE_MS = 1000;
         const int TICK_MS = 100;
         const int STATS_MS = 60_000;
+        /// <summary>A tick this long (ms) is logged as it happens, taken apart.</summary>
+        const double SLOW_TICK_MS = 100;
+        /// <summary>The last tick's slowest town to step, and how long it took.</summary>
+        static string slowestTown;
+        static double slowestMs;
 
         static readonly ConcurrentQueue<(byte type, byte[] body)> inbox = new ConcurrentQueue<(byte, byte[])>();
         static readonly ConcurrentQueue<SimTown> made = new ConcurrentQueue<SimTown>();
@@ -99,7 +104,10 @@ namespace Porchlight.Sim
                 // Fell behind (a long pause): carry on from now, rather than tick to catch up.
                 next = Math.Max(next + TICK_MS, clock.ElapsedMilliseconds);
                 long t0 = Stopwatch.GetTimestamp();
+                slowMessages.Clear();
                 if (!Handle()) return 0;
+                double handled = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                long m0 = Stopwatch.GetTimestamp();
                 while (made.TryDequeue(out var town))
                 {
                     if (!wanted.TryGetValue(town.id, out var key) || key != town.key) continue; // no longer wanted
@@ -109,13 +117,22 @@ namespace Porchlight.Sim
                         zoning = new { homes = town.zoning.homes, residents = town.zoning.residents, workers = town.zoning.workers, jobs = town.zoning.jobs },
                         buildings = Porchlight.Explore.Zoning.Encode(town.zoning), parks = town.parks.Select(p => new { at = p.at, rings = p.rings }), roundabouts = town.roundabouts }));
                 }
+                double madeMs = Stopwatch.GetElapsedTime(m0).TotalMilliseconds;
+                int gen2 = GC.CollectionCount(2);
+                long s0 = Stopwatch.GetTimestamp();
                 Tick();
+                double stepped = Stopwatch.GetElapsedTime(s0).TotalMilliseconds;
+                long l0 = Stopwatch.GetTimestamp();
                 if (clock.ElapsedMilliseconds >= lifeAt)
                 {
                     lifeAt = clock.ElapsedMilliseconds + LIFE_MS;
                     foreach (var town in towns.Values) Send(OUT_LIFE, Json(town.Life()));
                 }
+                double lived = Stopwatch.GetElapsedTime(l0).TotalMilliseconds;
                 double ms = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                // A slow tick, taken apart: the minute's max alone couldn't say what it was (beta #3, docs/beta-2026-12-12.md, 5).
+                if (ms >= SLOW_TICK_MS)
+                    Log($"slow tick {ms:0} ms: messages {handled:0} ms{(slowMessages.Count > 0 ? $" ({string.Join(", ", slowMessages)})" : "")}, towns made {madeMs:0} ms, step {stepped:0} ms{(slowestTown != null ? $" (slowest {slowestTown} {slowestMs:0} ms)" : "")}, life {lived:0} ms{(GC.CollectionCount(2) > gen2 ? ", a full GC" : "")}");
                 total += ms;
                 max = Math.Max(max, ms);
                 ticks++;
@@ -139,11 +156,30 @@ namespace Porchlight.Sim
         }
 
         /// <summary>Everything that came in since the last tick. False once the server's gone (stdin closed).</summary>
+        /// <summary>This tick's messages that took a while (ms), for the slow-tick line.</summary>
+        static readonly List<string> slowMessages = new List<string>();
+
+        static string MessageName(byte type, byte[] body)
+        {
+            switch (type)
+            {
+                case IN_TOWNS: return "towns";
+                case IN_PLAYERS: return "players";
+                case IN_TAKEN: return "taken";
+                case IN_COMPANY: return "company";
+                case IN_ASK:
+                    try { return "ask " + (JsonSerializer.Deserialize<AskSpec>(body)?.kind ?? "?"); }
+                    catch { return "ask"; }
+                default: return $"message {type}";
+            }
+        }
+
         static bool Handle()
         {
             while (inbox.TryDequeue(out var m))
             {
                 if (m.body == null) return false;
+                long h0 = Stopwatch.GetTimestamp();
                 try
                 {
                     switch (m.type)
@@ -160,6 +196,8 @@ namespace Porchlight.Sim
                 {
                     Log($"message {m.type}: {e.Message}");
                 }
+                double hm = Stopwatch.GetElapsedTime(h0).TotalMilliseconds;
+                if (hm >= 5) slowMessages.Add($"{MessageName(m.type, m.body)} {hm:0} ms");
             }
             return true;
         }
@@ -276,8 +314,20 @@ namespace Porchlight.Sim
             object answer = null;
             if (q.kind == "home-rail")
             {
-                try { answer = HomeRail(q.county); }
-                catch (Exception e) { Console.Error.WriteLine("sim: home rail: " + e.Message); }
+                // Laid out off the tick's thread: the first for a county takes half a second or more, and every town's
+                // tick waited on it (675 ms in beta #3, docs/beta-2026-12-12.md, 5). Answered from there when done.
+                var county = q.county;
+                int ask = q.ask;
+                Task.Run(() =>
+                {
+                    object rail = null;
+                    var sw = Stopwatch.StartNew();
+                    try { rail = HomeRail(county); }
+                    catch (Exception e) { Console.Error.WriteLine("sim: home rail: " + e.Message); }
+                    if (sw.ElapsedMilliseconds >= 100) Log($"home rail laid out in {sw.ElapsedMilliseconds} ms (off the tick)");
+                    Send(OUT_ANSWER, Json(new { ask, answer = rail }));
+                });
+                return;
             }
             else if (towns.TryGetValue(q.town, out var town))
             {
@@ -342,7 +392,8 @@ namespace Porchlight.Sim
         {
             if (county == null || county.Count == 0) return null;
             string key = string.Join(";", county.Select(t => $"{t.place}|{t.key}|{t.width}|{t.height}|{t.name}"));
-            if (homeRails.TryGetValue(key, out var had)) return had;
+            lock (homeRails)
+                if (homeRails.TryGetValue(key, out var had)) return had;
             var placed = new List<Porchlight.County.PlacedTown>();
             foreach (var t in county)
                 if (Enum.TryParse<Porchlight.County.Place>(t.place, true, out var p))
@@ -359,8 +410,11 @@ namespace Porchlight.Sim
                 Porchlight.Rail.Timetable.Meet(ptt, htt);
                 o = home.ToJson(htt);
             }
-            if (homeRails.Count > 256) homeRails.Clear();
-            homeRails[key] = o;
+            lock (homeRails)
+            {
+                if (homeRails.Count > 256) homeRails.Clear();
+                homeRails[key] = o;
+            }
             return o;
         }
 
@@ -371,8 +425,11 @@ namespace Porchlight.Sim
             double now = ClockNow();
             var parts = new List<byte[]>(towns.Count);
             int size = 10;
+            slowestTown = null;
+            slowestMs = 0;
             foreach (var town in towns.Values)
             {
+                long st = Stopwatch.GetTimestamp();
                 try
                 {
                     town.Step((long)now);
@@ -381,6 +438,12 @@ namespace Porchlight.Sim
                 {
                     // One town's trouble isn't every town's: it stands still this tick.
                     Log($"town {town.id}: {e.Message}");
+                }
+                double tm = Stopwatch.GetElapsedTime(st).TotalMilliseconds;
+                if (tm > slowestMs)
+                {
+                    slowestMs = tm;
+                    slowestTown = town.key.Length > 24 ? town.key.Substring(0, 24) : town.key;
                 }
                 if (town.looksChanged)
                 {

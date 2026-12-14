@@ -398,7 +398,16 @@ namespace Porchlight.Sim
         /// What the server checks players' word against: the race course as the game lays it out (each point [x, y,
         /// half the road's width]; null: none) and where the town's parked cars are, in the game's order ("p3" is the third on).
         /// </summary>
-        public object Ground()
+        /// <summary>The town's race course and parked cars (Ground), worked out once: its streets don't change while it runs.</summary>
+        object ground;
+
+        /// <summary>
+        /// The town's race course and parked cars, for each room of it as it opens (CityRoom.learnGround). Finding the
+        /// course searches every street, on the tick's thread: once a town, not once a room (beta #3, docs/beta-2026-12-12.md, 5).
+        /// </summary>
+        public object Ground() => ground ??= MakeGround();
+
+        object MakeGround()
         {
             double R(double v) => Math.Round(v * 100) / 100;
             var c = Course.Longest(layout.roads, width, height);

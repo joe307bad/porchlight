@@ -28,6 +28,19 @@ for (const c of vectors.cases) {
   });
 }
 
+test('a county is laid out once for its towns and account, and shared', () => {
+  const c = vectors.cases[vectors.cases.length - 1];
+  const first = County.of(c.towns, c.account);
+  // The same towns in another order: the same county.
+  assert.equal(County.of([...c.towns].reverse(), c.account), first);
+  assert.notEqual(County.of(c.towns, `${c.account}-other`), first);
+  // Laid out as a fresh one is (the highways' shared curves included), so still as the game lays it out.
+  const fresh = new County(c.towns, c.account);
+  assert.deepEqual(first.spaces, fresh.spaces);
+  assert.deepEqual(first.highways, fresh.highways);
+  assert.deepEqual(first.spaces.map((s) => [s.kind, s.x0, s.y0, s.width, s.height]), c.spaces);
+});
+
 test("a key's size reads as the game reads it", () => {
   assert.equal(keySize('seed=abc', 'width'), 128);
   assert.equal(keySize('seed=abc&width=224&height=192', 'width'), 224);
