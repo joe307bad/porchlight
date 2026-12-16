@@ -277,7 +277,8 @@ namespace Porchlight.EditorTools
         /// The web build compiled for speed (beta, 15 December 2026: 4–20 fps in Chrome where the Mac app did 60–100).
         /// Everything on the web runs on one thread, so how well the game's C# is compiled to wasm is frame rate:
         /// IL2CPP's Master configuration and OptimizeSpeed code generation, and the Build Profile's Code Optimization
-        /// at Runtime Speed with LTO (Unity's default favours a shorter build). CI's build takes longer for it. The
+        /// at Runtime Speed (Unity's default favours a shorter build). Not with LTO: linking the whole player at once
+        /// ran CI's runner out of memory (wasm-ld killed, PR #45). CI's build takes longer for it. The
         /// last setting lives in the WebGL build module (reached by name, so this file compiles without it).
         /// </summary>
         static void WebGLSpeed()
@@ -292,7 +293,7 @@ namespace Porchlight.EditorTools
                 Debug.LogWarning("Porchlight: no WebGL build module here (or no codeOptimization); the web build keeps its code optimization");
                 return;
             }
-            try { opt.SetValue(null, Enum.Parse(opt.PropertyType, "RuntimeSpeedLTO")); }
+            try { opt.SetValue(null, Enum.Parse(opt.PropertyType, "RuntimeSpeed")); }
             catch (Exception e) { Debug.LogWarning("Porchlight: couldn't set the web build's code optimization: " + e.Message); }
         }
 
