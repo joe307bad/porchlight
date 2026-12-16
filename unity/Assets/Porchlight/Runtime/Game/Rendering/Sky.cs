@@ -29,7 +29,13 @@ namespace Porchlight.Rendering
         readonly Light sun;
         readonly Light room;
         readonly Volume volume;
+        readonly UnityEngine.Rendering.Universal.Bloom bloom;
         readonly Heavens heavens;
+        /// <summary>Bloom on (RenderQuality turns it off where there's no HDR for it to bloom from).</summary>
+        public static bool BloomOn = true;
+        /// <summary>How many lamps were last set dark (-1: not all of them), so a town's lamps by day are set once, not every frame.</summary>
+        int lampsDark = -1;
+        IReadOnlyList<Lamp> lampsDarkOf;
 
         public Sky(Camera camera)
         {
@@ -53,7 +59,7 @@ namespace Porchlight.Rendering
             volume = go.AddComponent<Volume>();
             volume.isGlobal = true;
             var profile = ScriptableObject.CreateInstance<VolumeProfile>();
-            var bloom = profile.Add<Bloom>(true);
+            bloom = profile.Add<UnityEngine.Rendering.Universal.Bloom>(true);
             bloom.threshold.Override(1f);
             bloom.intensity.Override(0.7f);
             bloom.scatter.Override(0.65f);
@@ -195,6 +201,7 @@ namespace Porchlight.Rendering
                 horizonMaterial.SetColor(HorizonColor, fog ? RenderSettings.fogColor : Color.Lerp(FarFields, sky, 0.3f) * Mathf.Lerp(1, 0.35f, d));
 
             heavens.Update(d, night, fog, (float)fogNear, focus, roomLight != null);
+            if (bloom.active != BloomOn) bloom.active = BloomOn;
 
             Materials.WindowGlow(Mathf.Clamp01(d * 1.2f - 0.1f), Warm);
 
@@ -207,8 +214,19 @@ namespace Porchlight.Rendering
 
             // Every lamp in town at once: its bulb glows (and blooms), and it throws a pool of
             // warm light on the ground below, both following its own level (faulty ones flicker).
+            // By day they're all dark: set so once, not every frame (two property blocks a lamp).
+            bool dark = d < 0.001f;
+            if (dark && lampsDark == lamps.Count && lampsDarkOf == lamps) return;
+            lampsDark = dark ? lamps.Count : -1;
+            lampsDarkOf = lamps;
             for (int i = 0; i < lamps.Count; i++)
             {
+                if (dark)
+                {
+                    Materials.SetGlow(lamps[i].bulb, Warm, 0);
+                    Materials.SetTint(lamps[i].pool, Color.black);
+                    continue;
+                }
                 float level = (float)levels[i];
                 Materials.SetGlow(lamps[i].bulb, Warm, level * 3);
                 Materials.SetTint(lamps[i].pool, Warm * (level * 0.55f));

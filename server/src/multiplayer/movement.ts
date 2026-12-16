@@ -6,11 +6,11 @@
 import { ANIM_MAX, type MoveMessage } from './protocol.ts';
 
 /**
- * Fastest anything goes, tiles per second: a boosted car (TOP_SPEED 5.2 ×
- * CAR_BOOST 3.4 = 17.7 in the game's Driving.cs). A boosted plane does 11.1,
- * sprinting on foot is 6.1 and a boat goes no faster than a car.
+ * Fastest anything goes, tiles per second: a plane on turbo in the air (PLANE_TOP 7.4 ×
+ * PLANE_AIR_BOOST 3.0 = 22.2 in the game's Driving.cs). A boosted car does 17.7, sprinting on foot
+ * is 6.1 and a boat goes no faster than a car.
  */
-export const MAX_SPEED = 18;
+export const MAX_SPEED = 23;
 /** Allowance over MAX_SPEED for jitter in when moves arrive. */
 const SPEED_TOLERANCE = 1.25;
 /** Plus a fixed allowance (tiles): stepping out of a car lands you beside it. */

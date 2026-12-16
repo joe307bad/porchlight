@@ -120,6 +120,34 @@ namespace Porchlight.County
             return pts.Count >= 2 ? pts : null;
         }
 
+        /// <summary>How far past each end of a platform its tracks are kept clear of walkers (tiles): past a standing train's nose.</summary>
+        const double TRACKSIDE_PAST = 2;
+
+        /// <summary>
+        /// A station's tracks beside its platform, and a little past its ends (world point): where a train stands, so nobody
+        /// walks there. The only way onto the platform is over its crossing, and nobody comes at a standing train from the
+        /// tracks (and in through a door from the wrong side). Not the platform or the crossing themselves; past them, and
+        /// anywhere else along the line, the tracks are the countryside's grass to walk along.
+        /// </summary>
+        public static bool BesidePlatform(Porchlight.Rail.RailStation st, Vec2 w)
+        {
+            var d = Geo.Sub(w, st.at);
+            double t = Geo.Dot(d, st.along), l = Geo.Dot(d, new Vec2(-st.along.y, st.along.x)) * Porchlight.Rail.RailRide.NearSide(st);
+            double h = Porchlight.Rail.RailLine.PLATFORM / 2;
+            if (Math.Abs(t) > h + TRACKSIDE_PAST || Math.Abs(l) > Porchlight.Rail.RailLine.TRACK + 1.6) return false;
+            return !OnPlatformGround(st, t, l);
+        }
+
+        /// <summary>On a station's platform or its crossing over the near track (t along the platform from its middle, l out towards the forecourt).</summary>
+        static bool OnPlatformGround(Porchlight.Rail.RailStation st, double t, double l)
+        {
+            double h = Porchlight.Rail.RailLine.PLATFORM / 2;
+            bool platform = Math.Abs(t) <= h + 0.5 && Math.Abs(l) <= Porchlight.Rail.RailRide.HALF_WIDTH + 1;
+            double ct = Porchlight.Rail.RailRide.TownEnd(st) * (h - Porchlight.Rail.RailRide.CROSSING / 2);
+            bool crossing = Math.Abs(t - ct) <= Porchlight.Rail.RailRide.CROSSING / 2 + 0.5 && l >= 0 && l <= Porchlight.Rail.RailRide.CROSSING_OUT + 1;
+            return platform || crossing;
+        }
+
         static IEnumerable<string> Station(CountyMap map, Space s, TownModel m)
         {
             var line = map.LineOf(s);
@@ -140,8 +168,6 @@ namespace Porchlight.County
                 near.Add((a, line.points[i], line.at[i - 1]));
             }
             int nearSide = Porchlight.Rail.RailRide.NearSide(st);
-            double h = Porchlight.Rail.RailLine.PLATFORM / 2;
-            int town = Porchlight.Rail.RailRide.TownEnd(st);
             var right = new Vec2(-st.along.y, st.along.x);
             for (int y = 0; y < s.height; y++)
             {
@@ -158,11 +184,14 @@ namespace Porchlight.County
                     // On the platform's straight: along it (t) and out towards the forecourt (l).
                     var d = Geo.Sub(w, st.at);
                     double t = Geo.Dot(d, st.along), l = Geo.Dot(d, right) * nearSide;
-                    bool platform = Math.Abs(t) <= h + 0.5 && Math.Abs(l) <= Porchlight.Rail.RailRide.HALF_WIDTH + 1;
-                    double ct = town * (h - Porchlight.Rail.RailRide.CROSSING / 2);
-                    bool crossing = Math.Abs(t - ct) <= Porchlight.Rail.RailRide.CROSSING / 2 + 0.5 && l >= 0 && l <= Porchlight.Rail.RailRide.CROSSING_OUT + 1;
-                    if (platform || crossing) continue;
-                    // Elsewhere: the tracks, and the far side of them, aren't the station's to walk.
+                    if (OnPlatformGround(st, t, l)) continue;
+                    // Where a train stands: nobody's.
+                    if (BesidePlatform(st, w))
+                    {
+                        m.foreign[i] = TownModel.TRACKSIDE;
+                        continue;
+                    }
+                    // Elsewhere: the tracks, and the far side of them, are the countryside's (its grass to walk, as off any road's verge).
                     double best = double.PositiveInfinity, side = 0;
                     foreach (var (a, b, _) in near)
                     {
@@ -273,6 +302,20 @@ namespace Porchlight.County
                     if (to.y > 0.5) fy1 += FORECOURT_REACH; else if (to.y < -0.5) fy0 -= FORECOURT_REACH;
                     forecourts.Add((fx0, fy0, fx1, fy1));
                 }
+                // Stations at the ends: their tracks beside the platform are nobody's to walk on this grid either.
+                var platforms = new List<Porchlight.Rail.RailStation>();
+                foreach (var e in ends)
+                {
+                    var est = map.StationOf(e);
+                    if (est != null) platforms.Add(est);
+                }
+                bool Trackside(int i)
+                {
+                    if (platforms.Count == 0) return false;
+                    var w = s.ToWorld(new Vec2(i % s.width + 0.5, i / s.width + 0.5));
+                    foreach (var est in platforms) if (BesidePlatform(est, w)) return true;
+                    return false;
+                }
                 bool Forecourt(int i)
                 {
                     var w = s.ToWorld(new Vec2(i % s.width + 0.5, i / s.width + 0.5));
@@ -341,7 +384,7 @@ namespace Porchlight.County
                             }
                             theirs = best != s;
                         }
-                        if (theirs) m.foreign[i] = 1;
+                        if (theirs) m.foreign[i] = Trackside(i) ? TownModel.TRACKSIDE : (byte)1;
                     }
                 }
             }

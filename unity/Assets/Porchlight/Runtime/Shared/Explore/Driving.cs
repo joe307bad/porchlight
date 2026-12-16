@@ -75,8 +75,15 @@ namespace Porchlight.Explore
 
         /// <summary>Flat out in the air (under the server's limit for anything that moves).</summary>
         public const double PLANE_TOP = 7.4;
-        /// <summary>A plane's boost (its top speed and climb-out, times this): 11.1 flat out, the server's limit.</summary>
+        /// <summary>A plane's boost on the ground (its taxi and take-off run, times this).</summary>
         const double PLANE_BOOST = 1.5;
+        /// <summary>
+        /// A plane's turbo in the air (its top speed, times this): 22.2 flat out, under the server's 23
+        /// (movement.ts), twice the old 11.1 (beta, 15 December 2026). It gets there with twice the push
+        /// (PLANE_AIR_BOOST_ACCEL), in about 2 s from cruising, so the turbo feels like one.
+        /// </summary>
+        public const double PLANE_AIR_BOOST = 3.0;
+        const double PLANE_AIR_BOOST_ACCEL = 3.2;
         const double PLANE_TAXI_STEER = 1.6;
         const double PLANE_ACCEL = 2.2;
         const double PLANE_SLOWING = 1.2;
@@ -86,7 +93,7 @@ namespace Porchlight.Explore
         const double CLIMB = 2.2;
         const double SINK = 1.1;
         /// <summary>
-        /// Santa's sleigh: its turbo (shift, RT) takes it to 15.5 flat out (under the server's 18), and it dives
+        /// Santa's sleigh: its turbo (shift, RT) takes it to 15.5 flat out (under the server's 23), and it dives
         /// three times as fast as a plane sinks (faster still on turbo), to get down to a ring or a roof quickly.
         /// </summary>
         const double SLEIGH_BOOST = 2.1, SLEIGH_SINK = 3.3, SLEIGH_DIVE_BOOST = 1.6;
@@ -210,10 +217,10 @@ namespace Porchlight.Explore
         void Fly(double throttle, double steer, double dt, Func<double, double, bool> open, Func<double, double, double> floor, bool boost)
         {
             bool sleigh = model >= 0 && model < Catalog.CARS.Length && Catalog.CARS[model] == Catalog.SLEIGH;
-            double flatOut = PLANE_TOP * (boost ? (sleigh ? SLEIGH_BOOST : PLANE_BOOST) : 1);
+            double flatOut = PLANE_TOP * (boost ? (sleigh ? SLEIGH_BOOST : PLANE_AIR_BOOST) : 1);
             double sink = sleigh ? SLEIGH_SINK * (boost ? SLEIGH_DIVE_BOOST : 1) : SINK;
             double target = throttle < 0 && !(sleigh && boost) ? STALL_SPEED : throttle > 0 || boost ? flatOut : Math.Min(flatOut, Math.Max(STALL_SPEED, speed));
-            speed += Math.Max(-PLANE_SLOWING * dt, Math.Min(PLANE_ACCEL * (boost ? BOOST_ACCEL : 1) * dt, target - speed));
+            speed += Math.Max(-PLANE_SLOWING * dt, Math.Min(PLANE_ACCEL * (boost ? (sleigh ? BOOST_ACCEL : PLANE_AIR_BOOST_ACCEL) : 1) * dt, target - speed));
             double climb = throttle > 0 ? (altitude < CRUISE_HEIGHT ? CLIMB : 0) : throttle < 0 ? -sink : 0;
             double h = heading + steer * AIR_TURN * dt;
             double nx = x + Math.Cos(h) * speed * dt;

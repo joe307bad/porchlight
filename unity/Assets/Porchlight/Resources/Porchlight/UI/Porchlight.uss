@@ -149,6 +149,16 @@ Label {
     margin-bottom: 18px;
 }
 
+/* The frame rate, under everything else in the sidebar (Sidebar.ShowFps). */
+.sb-fps {
+    flex-shrink: 0;
+    padding: 6px 18px 7px 18px;
+    border-top-width: 1px;
+    border-top-color: #383530;
+    font-size: 11px;
+    color: #8a816d;
+}
+
 .sb-collapse {
     position: absolute;
     top: 14px;

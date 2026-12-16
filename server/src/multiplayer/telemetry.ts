@@ -94,6 +94,8 @@ export interface PerfReport {
   memMb?: number;
   /** Running the town for the room (the host). */
   host?: boolean;
+  /** The web build's render quality tier (0-3, RenderQuality.cs), when it's choosing one. */
+  quality?: number;
 }
 
 export function parsePerf(raw: unknown): PerfReport | null {
@@ -107,6 +109,8 @@ export function parsePerf(raw: unknown): PerfReport | null {
   const memMb = count(m.memMb, 1 << 22);
   if (memMb !== undefined) report.memMb = memMb;
   if (m.host === true) report.host = true;
+  const quality = count(m.q, 3);
+  if (quality !== undefined) report.quality = quality;
   return report;
 }
 

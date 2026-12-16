@@ -553,7 +553,7 @@ export class CityRoom extends Room<{ state: CityState }> {
       if (!rt || !report) return;
       rt.perf.report(report);
       console.log(
-        `perf ${short(rt.sessionRow)}: ${report.fps} fps, ${report.slow} slow frame(s), worst ${report.worstMs} ms, ${rt.perf.takeRecentRtt()}${report.memMb !== undefined ? `, ${report.memMb} MB` : ''}${report.host ? ', hosting' : ''}, ${rt.clientInfo.platform}`,
+        `perf ${short(rt.sessionRow)}: ${report.fps} fps, ${report.slow} slow frame(s), worst ${report.worstMs} ms, ${rt.perf.takeRecentRtt()}${report.memMb !== undefined ? `, ${report.memMb} MB` : ''}${report.host ? ', hosting' : ''}${report.quality !== undefined ? `, quality ${report.quality}` : ''}, ${rt.clientInfo.platform}`,
       );
     });
     this.onMessage(MSG_PONG, (client, raw: unknown) => {

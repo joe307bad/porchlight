@@ -133,6 +133,7 @@ namespace Porchlight.Rendering
         {
             if (model == carIndex || model < 0 || model >= Catalog.CARS.Length) return;
             carIndex = model;
+            films = 0;
             if (carModel != null) UnityEngine.Object.Destroy(carModel);
             var m = library.Get(Catalog.CARS[model]);
             double s = Props.CarScale(m);
@@ -230,10 +231,34 @@ namespace Porchlight.Rendering
             return stills.transform;
         }
 
+        /// <summary>
+        /// How often (s) the boxes are filmed, 0 for every frame. On the web (RenderQuality) a few times a second: each
+        /// camera culls the whole scene again, on the one thread there is, for a picture 192 pixels square. The car
+        /// stands still, so it's filmed a quarter as often as the character.
+        /// </summary>
+        public static float FilmEvery;
+        float filmIn;
+        int films;
+
         /// <summary>Keep the character idling; film only while the boxes are on screen (and the stills until they're taken).</summary>
         public void Update(double dt, bool showing)
         {
-            personCamera.enabled = carCamera.enabled = showing;
+            bool film = showing, filmCar = showing;
+            if (showing && FilmEvery > 0)
+            {
+                filmIn -= (float)dt;
+                film = filmIn <= 0;
+                if (film)
+                {
+                    filmIn = FilmEvery;
+                    // The first few films both, so a box is never left blank.
+                    filmCar = films < 4 || films % 4 == 0;
+                    films++;
+                }
+                else filmCar = false;
+            }
+            personCamera.enabled = film;
+            carCamera.enabled = filmCar;
             if (showing) avatar?.Update(standing, dt);
             if (stills == null) return;
             foreach (var (a, at) in stillAvatars) a.Update(at, dt);

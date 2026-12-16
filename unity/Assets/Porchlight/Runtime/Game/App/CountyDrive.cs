@@ -88,6 +88,8 @@ namespace Porchlight.App
             /// <summary>Its next traffic being made on a worker thread, and when it was begun (ms).</summary>
             public Task<Traffic> traffic;
             public double trafficAt;
+            /// <summary>Where you can walk in it, worked out here when its ways weren't (the town you started in, on the web): for walking up to it (GroundOf).</summary>
+            public byte[] walk;
         }
 
         /// <summary>
@@ -249,6 +251,9 @@ namespace Porchlight.App
                 catch (Exception e) { Debug.LogException(e); }
             }
             view.Countryside = (x, y) => OpenCountry(active.ToWorld(new Vec2(x, y)));
+            // On foot, off the map of the space you're in: the open country, and the spaces round it as they have it
+            // (not while a mission keeps you in its town).
+            view.OnFootBeyond = (x, y) => !Paused && CountyWalk.Open(map, Terrain, active, active.ToWorld(new Vec2(x, y)), GroundOf);
             view.Rise = (x, y) =>
             {
                 var w = active.ToWorld(new Vec2(x, y));
@@ -302,6 +307,7 @@ namespace Porchlight.App
             foreach (var f in countryside.GetComponentsInChildren<MeshFilter>()) UnityEngine.Object.Destroy(f.sharedMesh);
             UnityEngine.Object.Destroy(countryside);
             view.Countryside = null;
+            view.OnFootBeyond = null;
             view.Rise = null;
             view.Neighbours = null;
             view.Built = null;
@@ -316,6 +322,25 @@ namespace Porchlight.App
         {
             foreach (var s in map.spaces) if (s != active && s.Contains(w.x, w.y)) return false;
             return true;
+        }
+
+        /// <summary>
+        /// Whether you can stand on foot at a point of a built space (in its terms), as its own walk mask and solids have it,
+        /// for walking up to it from another (CountyWalk); null if it isn't built and ready yet (you wait at its edge).
+        /// </summary>
+        bool? GroundOf(Space s, Vec2 local)
+        {
+            if (!built.TryGetValue(s.id, out var b) || !b.ready || b.world == null) return null;
+            var model = b.world.model;
+            var open = WaysOf(b)?.open;
+            if (open == null)
+            {
+                var hills = Terrain;
+                b.walk ??= Player.WalkMask(model, b.world.layout, (x, y) => hills.Height(s.x0 + x, s.y0 + y) >= CountyTerrain.LEVEL);
+                open = b.walk;
+            }
+            if (!CountyWalk.MaskSays(open, model.width, model.height, local)) return false;
+            return b.world.solids == null || !b.world.solids.Hits(local.x, local.y, Player.PLAYER_RADIUS);
         }
 
         /// <summary>Put this at a world corner (tiles), as seen from the space you're in.</summary>

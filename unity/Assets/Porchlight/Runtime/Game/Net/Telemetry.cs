@@ -32,6 +32,7 @@ namespace Porchlight.App
         /// <summary>Every frame (PorchlightApp.Update).</summary>
         public static void Frame(float dt)
         {
+            FrameStats.Frame(dt);
             if (dt > BACKGROUND) return;
             frames++;
             seconds += dt;
@@ -55,9 +56,12 @@ namespace Porchlight.App
                 ["fps"] = Math.Round(frames / seconds, 1),
                 ["slow"] = slow,
                 ["worstMs"] = (int)Math.Round(worst * 1000),
-                ["memMb"] = (int)(UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong() / 1048576),
+                // Unity's own memory and the managed heap's: on the web both live in the one wasm heap, and the managed
+                // heap's share went unreported (beta, 15 December 2026: a tab that ran out said 1660 MB).
+                ["memMb"] = (int)((UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong() + UnityEngine.Profiling.Profiler.GetMonoHeapSizeLong()) / 1048576),
             };
             if (hosting) m["host"] = true;
+            if (Porchlight.Rendering.RenderQuality.Current >= 0) m["q"] = Porchlight.Rendering.RenderQuality.Current;
             Reset();
             return m;
         }

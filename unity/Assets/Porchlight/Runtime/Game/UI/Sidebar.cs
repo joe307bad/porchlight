@@ -282,6 +282,7 @@ namespace Porchlight.UI
             playingBits = new VisualElement[] { playingHead, playingName, playingDetail, links };
             top.Insert(0, BuildEditorBox());
             root.Add(scroll);
+            root.Add(BuildFps());
             pinned = El.Box("sb-section-head", "sb-pinned");
             pinnedLabel = El.Text("", "sb-head-label", "semibold");
             pinned.Add(pinnedLabel);
@@ -306,6 +307,38 @@ namespace Porchlight.UI
             SyncPlaying();
             SetExploring(false);
             root.RegisterCallback<GeometryChangedEvent>(_ => collapse.text = root.parent != null && root.parent.ClassListContains("sidebar-closed") ? "‹" : "›");
+        }
+
+        // The frame rate, at the foot of the sidebar on every platform: frames a second over the last half second,
+        // the longest frame of the last second, and on the web the quality it's drawing at (RenderQuality). Four times a
+        // second, and a new line only when one of them has changed.
+
+        Label fpsLabel;
+        int fpsShown = -1, worstShown = -1, qualityShown = -2;
+        static readonly string[] numbers = new string[1000];
+
+        static string Number(int n) => n >= 0 && n < numbers.Length ? numbers[n] ??= n.ToString() : n.ToString();
+
+        VisualElement BuildFps()
+        {
+            fpsLabel = El.Text("", "sb-fps", "mono");
+            fpsLabel.pickingMode = PickingMode.Ignore;
+            fpsLabel.schedule.Execute(ShowFps).Every(250);
+            return fpsLabel;
+        }
+
+        void ShowFps()
+        {
+            int fps = Mathf.RoundToInt(Porchlight.App.FrameStats.Fps(0.5f));
+            int worst = Mathf.RoundToInt(Porchlight.App.FrameStats.Worst(1f) * 1000);
+            int quality = Porchlight.Rendering.RenderQuality.Current;
+            if (fps == fpsShown && worst == worstShown && quality == qualityShown) return;
+            fpsShown = fps;
+            worstShown = worst;
+            qualityShown = quality;
+            fpsLabel.text = quality >= 0
+                ? string.Concat(Number(fps), " fps \u00b7 worst ", Number(worst), " ms \u00b7 quality ", Number(quality))
+                : string.Concat(Number(fps), " fps \u00b7 worst ", Number(worst), " ms");
         }
 
         VisualElement sunnyTick, rainyTick, snowyTick;

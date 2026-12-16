@@ -138,7 +138,10 @@ namespace Porchlight.EditorTools
             {
                 QualitySettings.SetQualityLevel(i, false);
                 QualitySettings.renderPipeline = pipeline;
-                QualitySettings.antiAliasing = 4;
+                // The web's level (its default, m_PerPlatformDefaultQuality) makes the WebGL context, and its antialias
+                // is this, fixed at startup: a 4x MSAA canvas the size of the screen that URP only ever copies its own
+                // (already antialiased) picture into, resolved every frame. URP's MSAA is the pipeline's, above.
+                QualitySettings.antiAliasing = QualitySettings.names[i] == WebQualityLevel ? 0 : 4;
                 QualitySettings.vSyncCount = 1;
             }
             QualitySettings.SetQualityLevel(current, false);
@@ -149,6 +152,9 @@ namespace Porchlight.EditorTools
             graphics.FindProperty("m_FogKeepLinear").boolValue = true;
             graphics.ApplyModifiedPropertiesWithoutUndo();
         }
+
+        /// <summary>The quality level the WebGL player starts at (ProjectSettings/QualitySettings.asset, WebGL: 3).</summary>
+        const string WebQualityLevel = "High";
 
         const string StencilFeature = "Player visible";
         const string CompanionFeature = "Companions visible";
@@ -264,6 +270,30 @@ namespace Porchlight.EditorTools
             PlayerSettings.WebGL.powerPreference = WebGLPowerPreference.HighPerformance;
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.WebGL, false);
             PlayerSettings.SetGraphicsAPIs(BuildTarget.WebGL, new[] { GraphicsDeviceType.OpenGLES3 });
+            WebGLSpeed();
+        }
+
+        /// <summary>
+        /// The web build compiled for speed (beta, 15 December 2026: 4–20 fps in Chrome where the Mac app did 60–100).
+        /// Everything on the web runs on one thread, so how well the game's C# is compiled to wasm is frame rate:
+        /// IL2CPP's Master configuration and OptimizeSpeed code generation, and the Build Profile's Code Optimization
+        /// at Runtime Speed with LTO (Unity's default favours a shorter build). CI's build takes longer for it. The
+        /// last setting lives in the WebGL build module (reached by name, so this file compiles without it).
+        /// </summary>
+        static void WebGLSpeed()
+        {
+            var web = UnityEditor.Build.NamedBuildTarget.WebGL;
+            PlayerSettings.SetIl2CppCompilerConfiguration(web, Il2CppCompilerConfiguration.Master);
+            PlayerSettings.SetIl2CppCodeGeneration(web, UnityEditor.Build.Il2CppCodeGeneration.OptimizeSpeed);
+            var settings = Type.GetType("UnityEditor.WebGL.UserBuildSettings, UnityEditor.WebGL.Extensions", false);
+            var opt = settings?.GetProperty("codeOptimization", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+            if (opt == null)
+            {
+                Debug.LogWarning("Porchlight: no WebGL build module here (or no codeOptimization); the web build keeps its code optimization");
+                return;
+            }
+            try { opt.SetValue(null, Enum.Parse(opt.PropertyType, "RuntimeSpeedLTO")); }
+            catch (Exception e) { Debug.LogWarning("Porchlight: couldn't set the web build's code optimization: " + e.Message); }
         }
 
         static void Panel()
