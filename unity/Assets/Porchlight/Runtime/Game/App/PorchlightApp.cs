@@ -943,13 +943,18 @@ namespace Porchlight.App
         {
             // PORCHLIGHT_SMOKE_KEY: a town's key (server/towns/*.json) to start in, e.g. Porchlight's own.
             var smokeKey = Env("PORCHLIGHT_SMOKE_KEY");
+            // Under the loader, as a player's town is (PlayAs): grown and built a share a frame, not in one frame. The web
+            // build only collects its garbage between frames, so one frame of a whole town grew its heap by gigabytes.
+            ShowLoader("town", null);
             if (!string.IsNullOrEmpty(smokeKey))
             {
                 var st = ParseUrlState(smokeKey);
-                Regenerate(st.seed, st.@params);
+                await Run(RegenerateSteps(st.seed, st.@params), "town/");
             }
             Debug.Log($"smoke: town {seed}: {statusLabel.text}");
             await Explore();
+            if (Loading) HideLoader(false);
+            Debug.Log("smoke: memory as the town's built: " + MemoryReport.Describe(false));
             // Trash day on its own (PORCHLIGHT_SMOKE_TRASH: its story as the server compiles it): quits 0 if it passed.
             var trash = Env("PORCHLIGHT_SMOKE_TRASH");
             if (!string.IsNullOrEmpty(trash))

@@ -81,7 +81,14 @@ namespace Porchlight.Life
 
         void MakePeople()
         {
+            foreach (var _ in PeopleSteps()) { }
+        }
+
+        /// <summary>MakePeople, a share at a time: their households and jobs, then a few thousand of them a share.</summary>
+        IEnumerable<string> PeopleSteps()
+        {
             var rng = new Rng($"{seed}::people");
+            noSpotFrom = new HashSet<int>();
             var built = new List<(int b, List<(string kind, List<Member> members)> households)>();
             var workerHomes = new List<int>();
             var jobSlots = new List<int>();
@@ -158,6 +165,7 @@ namespace Porchlight.Life
             int population = 0;
             foreach (var (_, hs) in built) foreach (var h in hs) population += h.members.Count;
             var jobOf = Gravity(rng, origins, destinations, population);
+            yield return "jobs";
             var jobs = new Queue<int>(jobOf);
 
             Place PlaceOf(int place) => place < 0 ? Place.Gate(-1 - place) : Place.Building(place);
@@ -197,9 +205,14 @@ namespace Porchlight.Life
                 carsIn[b] = had + 1;
                 return true;
             }
-            int w = 0, e = 0;
+            int w = 0, e = 0, shared = people.Count;
             foreach (var (b, hs) in built)
             {
+                if (people.Count - shared >= PEOPLE_A_SHARE)
+                {
+                    shared = people.Count;
+                    yield return "people";
+                }
                 var home = Place.Building(b);
                 foreach (var h in hs)
                 {
@@ -284,6 +297,7 @@ namespace Porchlight.Life
                 p.railTown = t.home;
                 p.roster = Roster.Office;
             }
+            noSpotFrom = null;
         }
 
         /// <summary>Which days worker `p` works, by where (their own draw, so the town's other numbers are as before).</summary>
@@ -487,16 +501,30 @@ namespace Porchlight.Life
 
         int NearestFreeSpot(Access a)
         {
-            var seen = new HashSet<int>();
-            var frontier = new List<int>(net.LanesFor(a));
+            // The lanes seen by stamp, and the rings in two lists kept: a new set and lists each car made Bransel's
+            // people (its towers' cars, most finding no kerb near) 200 MB of garbage (beta, 18 December 2026).
+            if (spotSeen == null || spotSeen.Length < net.lanes.Count) spotSeen = new int[net.lanes.Count];
+            if (++spotStamp == int.MaxValue)
+            {
+                Array.Clear(spotSeen, 0, spotSeen.Length);
+                spotStamp = 1;
+            }
+            var frontier = spotRing;
+            var next = spotNext;
+            frontier.Clear();
+            frontier.AddRange(net.LanesFor(a));
+            // Nothing free near this lane before: nothing now (while the town's people are made, spots are only taken).
+            if (frontier.Count > 0 && noSpotFrom != null && noSpotFrom.Contains(frontier[0])) return -1;
+            int from = frontier.Count > 0 ? frontier[0] : -1;
             for (int ring = 0; ring < 6 && frontier.Count > 0; ring++)
             {
                 int best = -1;
                 double bestD = double.PositiveInfinity;
-                var next = new List<int>();
+                next.Clear();
                 foreach (int l in frontier)
                 {
-                    if (!seen.Add(l)) continue;
+                    if (spotSeen[l] == spotStamp) continue;
+                    spotSeen[l] = spotStamp;
                     foreach (int s in net.lanes[l].spots)
                     {
                         if (!Free(s)) continue;
@@ -511,10 +539,24 @@ namespace Porchlight.Life
                     next.Add(net.Reverse(net.lanes[l]).id);
                 }
                 if (best >= 0) return best;
-                frontier = next;
+                (frontier, next) = (next, frontier);
             }
+            if (from >= 0) noSpotFrom?.Add(from);
             return -1;
         }
+
+        /// <summary>
+        /// While MakePeople parks everyone's cars (spots only taken, never let go), the lanes with no free spot within
+        /// reach: a tower's hundreds of cars searched the same full six rings each, a quarter of a second of Bransel's.
+        /// </summary>
+        HashSet<int> noSpotFrom;
+
+        /// <summary>People made a share (PeopleSteps): a tower town's were 90 ms at once.</summary>
+        const int PEOPLE_A_SHARE = 3000;
+
+        int[] spotSeen;
+        int spotStamp;
+        readonly List<int> spotRing = new List<int>(), spotNext = new List<int>();
 
         /// <summary>Of a few of `list` picked at random, the nearest to building `b`.</summary>
         /// <summary>The nearest of this many picked at random (ERRAND_CHOICES with nearErrands): more, and errands are nearer home.</summary>
@@ -867,13 +909,16 @@ namespace Porchlight.Life
         long DayStart(long day) => TownClock.At(day, 0);
 
         /// <summary>Everyone where their day has them at `moment` (trips before it done, as if instantly), the next trip of each due.</summary>
-        void Settle(long moment)
+        /// <summary>Everyone where their day has them at `moment`, their next trip due: a few thousand a share.</summary>
+        IEnumerable<string> SettleSteps(long moment)
         {
             long day = TownClock.DayOf(moment);
             long tod = TownClock.TimeOfDay(moment);
             atMarket.Clear();
+            int k = 0;
             foreach (var p in people)
             {
+                if (++k % PEOPLE_A_SHARE == 0) yield return "settling";
                 Count(p, -1);
                 p.waitingFor = -1;
                 p.waiters = null;

@@ -238,6 +238,8 @@ namespace Porchlight.App
         StreetLife streets;
         /// <summary>The traffic was started ahead (StreetLife.started): run here, it's first caught up to the time now...</summary>
         bool catchUp;
+        /// <summary>The town's life being begun (or made again and begun) a share a frame, where that's seconds at once (Lean.WarmByFrame).</summary>
+        IEnumerator<string> lifeSteps;
         /// <summary>...this much work (ms) a frame (Traffic.CatchUp).</summary>
         const double CATCH_UP_MS = 4;
         CameraMode mode = CameraMode.Iso;
@@ -458,6 +460,7 @@ namespace Porchlight.App
             market = null;
             traffic = null;
             catchUp = false;
+            lifeSteps = null;
             streets = null;
             SetNameTag(null);
             naming = null;
@@ -511,7 +514,11 @@ namespace Porchlight.App
             snap = true;
             Ways();
             yield return "ways";
-            Populate();
+            // Its traffic a part at a time: in one go, Bransel's was 0.6 s and 260 MB of garbage in a frame on the web.
+            Traffic fresh = null;
+            if (!model.IsRoad)
+                foreach (var part in StreetLife.NewTrafficSteps(model, world.layout, t => fresh = t)) yield return "traffic " + part;
+            Populate(null, fresh);
             yield return "people";
             weather = new Weather(world) { Rain = wantRain, Snow = wantSnow };
             foreach (var step in weather.Settle()) yield return step;
@@ -573,10 +580,11 @@ namespace Porchlight.App
         }
 
         /// <summary>The town's traffic and townsfolk (a stretch of highway, the junction or a plot has none).</summary>
-        void Populate(StreetLife made = null)
+        void Populate(StreetLife made = null, Traffic fresh = null)
         {
             var model = world.model;
             catchUp = false;
+            lifeSteps = null;
             if (model.IsRoad)
             {
                 traffic = null;
@@ -605,7 +613,7 @@ namespace Porchlight.App
             }
             if (traffic == null)
             {
-                traffic = StreetLife.NewTraffic(model, world.layout);
+                traffic = fresh ?? StreetLife.NewTraffic(model, world.layout);
                 fleet = new Fleet(traffic, library, world.root.transform);
                 signage = new Signage(traffic.life.net, library, world.root.transform);
                 market = new MarketStalls(model, traffic.life.market, library, world.root.transform);
@@ -1176,8 +1184,14 @@ namespace Porchlight.App
             if (!authority || world == null) return;
             // Carry on from where the host had everyone.
             // The town's life from everyone's day at the time now (the cars and walkers start from where their days have them).
-            traffic?.Restart(Porchlight.Life.TownClock.Now());
-            catchUp = false;
+            // Where that in one frame would be seconds (the web: Lean.WarmByFrame), made again, begun and caught up a share a
+            // frame (the town as the host had it meanwhile).
+            if (Lean.WarmByFrame)
+            {
+                lifeSteps = traffic?.RestartSteps(Porchlight.Life.TownClock.Now()).GetEnumerator();
+                catchUp = traffic != null;
+            }
+            else traffic?.Restart(Porchlight.Life.TownClock.Now());
             foreach (var q in people) q.Rejoin(world.sidewalks);
             sync.Clear();
         }
@@ -2897,7 +2911,8 @@ namespace Porchlight.App
                 // which made the frame slower still (beta, 15 December 2026, the web build hosting). A fast frame is
                 // one slice, stepped as before.
                 trafficOwed += dt;
-                if (trafficOwed >= TRAFFIC_STEP - 1e-9 || lastSlice)
+                // Catching up (started ahead, or warming up a share a frame: Lean.WarmByFrame), every frame till it's there.
+                if (trafficOwed >= TRAFFIC_STEP - 1e-9 || lastSlice || catchUp)
                 {
                     double step = trafficOwed;
                     trafficOwed = 0;
@@ -2907,9 +2922,26 @@ namespace Porchlight.App
                     foreach (var o in others) obstacles.Add(PositionOf(o.key) ?? new Vec2(o.x, o.y));
                     obstacles.AddRange(Obstacles);
                     obstacles.AddRange(othersParkedAt.Values);
+                    // Not started yet, where starting it in one frame would be seconds (the web): begun a share a frame,
+                    // then caught up as below.
+                    if (traffic != null && lifeSteps == null && !traffic.life.Started && Lean.WarmByFrame)
+                    {
+                        lifeSteps = traffic.BeginSteps(Porchlight.Life.TownClock.Now()).GetEnumerator();
+                        catchUp = true;
+                    }
+                    if (lifeSteps != null)
+                    {
+                        var begun = System.Diagnostics.Stopwatch.StartNew();
+                        while (begun.Elapsed.TotalMilliseconds < CATCH_UP_MS)
+                            if (!lifeSteps.MoveNext())
+                            {
+                                lifeSteps = null;
+                                break;
+                            }
+                    }
                     // Started ahead (made before you got here): on from where it was to the time now, a few ms of work
                     // a frame (a big town's minutes at once would be a long frame), then by the frame as ever.
-                    if (catchUp && traffic != null)
+                    else if (catchUp && traffic != null)
                     {
                         if (traffic.CatchUp(Porchlight.Life.TownClock.Now(), CATCH_UP_MS, obstacles, step)) catchUp = false;
                     }

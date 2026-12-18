@@ -188,12 +188,13 @@ namespace Porchlight.Life
         /// <summary>How long a signal stage lasts.</summary>
         public const long STAGE_MS = 30_000;
 
-        public readonly List<RoadStroke> roads;
-        public readonly double[] lengths;
-        readonly List<double>[] at;
+        // Set as the network's made (Build), a part at a time where there are no threads: so not readonly.
+        public List<RoadStroke> roads { get; private set; }
+        public double[] lengths { get; private set; }
+        List<double>[] at;
         public readonly List<Lane> lanes = new List<Lane>();
         /// <summary>lane id of (road, dir): road * 2 + (dir > 0 ? 0 : 1); -1 if that road isn't driven.</summary>
-        public readonly int[] laneOf;
+        public int[] laneOf { get; private set; }
         public readonly List<Movement> movements = new List<Movement>();
         public readonly Dictionary<int, Junction> junctions = new Dictionary<int, Junction>();
         public readonly Dictionary<int, int> degree = new Dictionary<int, int>();
@@ -202,13 +203,31 @@ namespace Porchlight.Life
         public readonly Dictionary<int, Access> access = new Dictionary<int, Access>();
         public readonly List<Border> borders = new List<Border>();
         /// <summary>The junction design (null: one lane each way, controls by rank).</summary>
-        readonly RoadDesign design;
+        RoadDesign design;
         /// <summary>Fan junctions' node ids start here (the town's real nodes are below).</summary>
         public const int FAN_BASE = 1 << 24;
         /// <summary>A protected left's lead: the opposing traffic held at the start of its green (ms).</summary>
         public const long LEAD_MS = 7_000;
 
         public RoadNet(TownModel model, IsoLayout layout)
+        {
+            foreach (var _ in Build(model, layout)) { }
+        }
+
+        RoadNet() { }
+
+        /// <summary>
+        /// The same, a part at a time (for the web, which has no threads), then `done` with it: Bransel's in one go was
+        /// a third of a second of work in a frame.
+        /// </summary>
+        public static IEnumerable<string> Steps(TownModel model, IsoLayout layout, Action<RoadNet> done)
+        {
+            var net = new RoadNet();
+            foreach (var part in net.Build(model, layout)) yield return part;
+            done(net);
+        }
+
+        IEnumerable<string> Build(TownModel model, IsoLayout layout)
         {
             roads = layout.roads;
             design = model?.design != null && model.design.edges.Count == layout.roads.Count ? model.design : null;
@@ -371,6 +390,7 @@ namespace Porchlight.Life
                 nodeAt[t2.fromNode] = LanePoint(t1, t1.end).at;
                 degree[t2.fromNode] = 2;
             }
+            yield return "lanes";
             MakeJunctions(model, borderNodes);
             foreach (var (t1, t2, ps) in fans)
             {
@@ -384,7 +404,9 @@ namespace Porchlight.Life
                 Conflicts(j);
                 junctions[j.node] = j;
             }
+            yield return "junctions";
             MakeSpots(model, layout);
+            yield return "parking";
             MakeAccess(model, layout);
         }
 
@@ -1199,18 +1221,93 @@ namespace Porchlight.Life
             int best = -1;
             double bestD = double.PositiveInfinity;
             s = 0;
-            foreach (var lane in lanes)
-            {
-                if (lane.dir < 0) continue;
-                double d = Geo.DistToPolyline(p, roads[lane.road].points);
-                if (d < bestD)
+            if (!NearestByIndex(p, ref best, ref bestD))
+                foreach (var lane in lanes)
                 {
-                    bestD = d;
-                    best = lane.road;
+                    if (lane.dir < 0) continue;
+                    double d = Geo.DistToPolyline(p, roads[lane.road].points);
+                    if (d < bestD)
+                    {
+                        bestD = d;
+                        best = lane.road;
+                    }
                 }
-            }
             if (best >= 0) s = Math.Max(0, Math.Min(lengths[best], Geo.ArcPosition(p, roads[best].points)));
             return best;
+        }
+
+        // The driven roads by grid cell (their pieces' boxes), for NearestRoad: every building's door and driveway asked
+        // every road, a third of a second of Bransel's (2,229 buildings) on one frame of the web's. The same answer as
+        // asking them all: every road within the reach asked (a road that near has a piece in a cell the reach's box
+        // covers), the nearest of them, ties to the first lane's, as the scan had it.
+        const double ROAD_CELL = 8;
+        Dictionary<long, List<int>> roadCells;
+        int[] roadOrder;
+        int roadCellsFor = -1;
+
+        static long RoadCell(int cx, int cy) => ((long)cx << 32) | (uint)cy;
+
+        bool NearestByIndex(Vec2 p, ref int best, ref double bestD)
+        {
+            if (lanes.Count == 0) return false;
+            if (roadCellsFor != lanes.Count)
+            {
+                roadCellsFor = lanes.Count;
+                roadCells = new Dictionary<long, List<int>>();
+                roadOrder = new int[roads.Count];
+                for (int i = 0; i < roadOrder.Length; i++) roadOrder[i] = -1;
+                foreach (var lane in lanes)
+                {
+                    if (lane.dir < 0 || roadOrder[lane.road] >= 0) continue;
+                    roadOrder[lane.road] = lane.id;
+                    var pts = roads[lane.road].points;
+                    for (int k = 0; k < pts.Count; k++)
+                    {
+                        var a = pts[k];
+                        var b = pts[Math.Min(k + 1, pts.Count - 1)];
+                        int x0 = (int)Math.Floor(Math.Min(a.x, b.x) / ROAD_CELL) - 1, x1 = (int)Math.Floor(Math.Max(a.x, b.x) / ROAD_CELL) + 1;
+                        int y0 = (int)Math.Floor(Math.Min(a.y, b.y) / ROAD_CELL) - 1, y1 = (int)Math.Floor(Math.Max(a.y, b.y) / ROAD_CELL) + 1;
+                        for (int cx = x0; cx <= x1; cx++)
+                            for (int cy = y0; cy <= y1; cy++)
+                            {
+                                long key = RoadCell(cx, cy);
+                                if (!roadCells.TryGetValue(key, out var list)) roadCells[key] = list = new List<int>();
+                                if (list.Count == 0 || list[list.Count - 1] != lane.road) list.Add(lane.road);
+                            }
+                    }
+                }
+            }
+            if (double.IsNaN(p.x) || double.IsNaN(p.y) || Math.Abs(p.x) > 1e6 || Math.Abs(p.y) > 1e6) return false;
+            for (double reach = ROAD_CELL; reach <= 512; reach *= 2)
+            {
+                int x0 = (int)Math.Floor((p.x - reach) / ROAD_CELL) - 1, x1 = (int)Math.Floor((p.x + reach) / ROAD_CELL) + 1;
+                int y0 = (int)Math.Floor((p.y - reach) / ROAD_CELL) - 1, y1 = (int)Math.Floor((p.y + reach) / ROAD_CELL) + 1;
+                int found = -1, foundOrder = int.MaxValue;
+                double foundD = double.PositiveInfinity;
+                for (int cx = x0; cx <= x1; cx++)
+                    for (int cy = y0; cy <= y1; cy++)
+                    {
+                        if (!roadCells.TryGetValue(RoadCell(cx, cy), out var list)) continue;
+                        foreach (int r in list)
+                        {
+                            if (r == found) continue;
+                            double d = Geo.DistToPolyline(p, roads[r].points);
+                            if (d < foundD || (d == foundD && roadOrder[r] < foundOrder))
+                            {
+                                foundD = d;
+                                found = r;
+                                foundOrder = roadOrder[r];
+                            }
+                        }
+                    }
+                if (found >= 0 && foundD <= reach)
+                {
+                    best = found;
+                    bestD = foundD;
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>The driven roads whose centrelines pass within `reach` of `p` plus their own half-width.</summary>

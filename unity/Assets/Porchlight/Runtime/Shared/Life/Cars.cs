@@ -48,7 +48,7 @@ namespace Porchlight.Life
         const int MOST_TRIES = 40;
 
         /// <summary>The spots' cars (-1: free).</summary>
-        readonly int[] spotHolder;
+        int[] spotHolder;
         /// <summary>At each junction: the cars waiting to go, and those under way through it (with their movement).</summary>
         readonly Dictionary<int, List<int>> waitingAt = new Dictionary<int, List<int>>();
         readonly Dictionary<int, List<(int car, int local)>> underway = new Dictionary<int, List<(int, int)>>();

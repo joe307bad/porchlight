@@ -85,6 +85,8 @@ namespace Porchlight.App
             public Grown grownFrom;
             /// <summary>A town's street life (its traffic, cars, signs and stalls), made before you drive in (StreetLife).</summary>
             public StreetLife streets;
+            /// <summary>Its traffic being made a part at a time (where there are no threads: StreetLife.NewTrafficSteps).</summary>
+            public IEnumerator<string> makingTraffic;
             /// <summary>Its next traffic being made on a worker thread, and when it was begun (ms).</summary>
             public Task<Traffic> traffic;
             public double trafficAt;
@@ -647,8 +649,36 @@ namespace Porchlight.App
                 }
                 if (b.streets.traffic == null || Now - b.trafficAt > TRAFFIC_FRESH_MS) BeginTraffic(b);
             }
+#else
+            // No threads: a fresh traffic for a town you've been in and left (its own went with you), a part at a time
+            // with a few ms of the frame, one town at a time. Not started (whoever runs it begins it as you get there):
+            // so not made again for being old, either.
+            foreach (var b in built.Values)
+            {
+                if (b.space == active || !b.ready || b.streets == null || !b.streets.Made || b.world == null || b.streets.traffic != null) continue;
+                var bt = b;
+                bt.makingTraffic ??= StreetLife.NewTrafficSteps(bt.model, bt.world.layout, t =>
+                {
+                    bt.streets.traffic = t;
+                    bt.streets.started = false;
+                    bt.trafficAt = Now;
+                }).GetEnumerator();
+                double t0 = Now;
+                while (Now - t0 < FRESHEN_MS)
+                    if (!bt.makingTraffic.MoveNext())
+                    {
+                        bt.makingTraffic = null;
+                        break;
+                    }
+                return;
+            }
 #endif
         }
+
+#if NO_THREADS
+        /// <summary>The share of a frame (ms) Freshen takes for a fresh traffic where there are no threads.</summary>
+        const double FRESHEN_MS = 4;
+#endif
 
         /// <summary>A town grows from its key: on a worker thread where there are threads, else a stage a step.</summary>
         void Grow(Built b)
@@ -892,7 +922,22 @@ namespace Porchlight.App
                     {
                         if (b.streets.fleet == null && b.streets.traffic == null)
                         {
+#if NO_THREADS
+                            // A part at a time: in one go, Bransel's was 0.6 s and 260 MB of garbage in a frame. Not
+                            // started: whoever runs it warms it a share a frame (ExploreView, Lean.WarmByFrame).
+                            var bt = b;
+                            bt.makingTraffic ??= StreetLife.NewTrafficSteps(bt.model, bt.world.layout, t => bt.streets.traffic = t).GetEnumerator();
+                            if (bt.makingTraffic.MoveNext())
+                            {
+                                b.part = "traffic " + bt.makingTraffic.Current;
+                                continue;
+                            }
+                            bt.makingTraffic = null;
+                            b.streets.started = false;
+                            b.trafficAt = Now;
+#else
                             if (!TakeTraffic(b)) return;
+#endif
                             b.part = "street life";
                             b.streets.BeginMaking(b.model, view.Library, b.world.root.transform);
                             continue;
@@ -959,6 +1004,14 @@ namespace Porchlight.App
                     next.streets.started = true;
                 }
                 catch (Exception e) { Debug.LogException(e); }
+            }
+#endif
+#if NO_THREADS
+            // Its fresh traffic still being made (you turned back quickly): finished now, from where it got to.
+            if (next.makingTraffic != null && next.streets != null && next.streets.Made && next.streets.traffic == null)
+            {
+                while (next.makingTraffic.MoveNext()) { }
+                next.makingTraffic = null;
             }
 #endif
             active = next.space;

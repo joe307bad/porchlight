@@ -17,6 +17,13 @@ namespace Porchlight.Rendering
         /// <summary>Only the rooms near you furnished: built as you come near, taken down as you leave (ROOMS).</summary>
         public static bool LazyRooms = Web;
 
+        /// <summary>
+        /// A town's life made a part at a time and its warm-up (20 minutes of it, run up to the time now) brought on a share
+        /// a frame, only if this game runs it (WARM). In one frame Bransel's were 0.6 s and 260 MB of garbage, then 3 s
+        /// and 800 MB, and the web build only collects between frames, so its heap kept all of it.
+        /// </summary>
+        public static bool WarmByFrame = Web;
+
         /// <summary>The buildings' shells combined by static batching, a second copy of every one (BATCH).</summary>
         public static bool BatchShells = true;
 
@@ -26,7 +33,8 @@ namespace Porchlight.Rendering
             FreeBatched = Flag(env("PORCHLIGHT_LEAN_FREE"), FreeBatched);
             LazyRooms = Flag(env("PORCHLIGHT_LEAN_ROOMS"), LazyRooms);
             BatchShells = Flag(env("PORCHLIGHT_LEAN_BATCH"), BatchShells);
-            Debug.Log($"porchlight: lean: free batched {FreeBatched}, rooms near you only {LazyRooms}, buildings batched {BatchShells}");
+            WarmByFrame = Flag(env("PORCHLIGHT_LEAN_WARM"), WarmByFrame);
+            Debug.Log($"porchlight: lean: free batched {FreeBatched}, rooms near you only {LazyRooms}, buildings batched {BatchShells}, life warmed a share a frame {WarmByFrame}");
         }
 
         static bool Flag(string v, bool otherwise) => v == "1" ? true : v == "0" ? false : otherwise;

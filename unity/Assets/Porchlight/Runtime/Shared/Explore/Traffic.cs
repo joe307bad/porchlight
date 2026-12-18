@@ -73,12 +73,28 @@ namespace Porchlight.Explore
         readonly bool[] parked;
 
         public Traffic(TownModel model, IsoLayout layout, TownZoning zoning, Rng rng, Func<Rng, int> pickModel, LifeOptions options = null)
+            : this(model, layout, zoning ?? Zoning.Plan(model, layout), rng, pickModel, options, null) { }
+
+        /// <summary>
+        /// The same, a share at a time (the web build, which has no threads, and only collects its garbage between frames):
+        /// its zoning, then its life a part at a time (TownLife.Steps), then `done` with it, not yet started.
+        /// </summary>
+        public static IEnumerable<string> Steps(TownModel model, IsoLayout layout, Rng rng, Func<Rng, int> pickModel, Action<Traffic> done, LifeOptions options = null)
+        {
+            var zoning = Zoning.Plan(model, layout);
+            yield return "zoning";
+            TownLife made = null;
+            foreach (var part in TownLife.Steps(model, layout, zoning, options, l => made = l)) yield return part;
+            done(new Traffic(model, layout, zoning, rng, pickModel, options, made));
+        }
+
+        Traffic(TownModel model, IsoLayout layout, TownZoning zoning, Rng rng, Func<Rng, int> pickModel, LifeOptions options, TownLife made)
         {
             this.model = model;
             this.layout = layout;
-            this.zoning = zoning ?? Zoning.Plan(model, layout);
+            this.zoning = zoning;
             this.options = options;
-            life = new TownLife(model, layout, this.zoning, options);
+            life = made ?? new TownLife(model, layout, this.zoning, options);
             slots = life.carSlots.Length;
             drawn = new int[slots];
             rear = new Vec2[slots];
@@ -117,12 +133,50 @@ namespace Porchlight.Explore
             Pose(0);
         }
 
-        /// <summary>Start again at `moment`, from everyone's day (taking over a town someone else was running).</summary>
-        public void Restart(long moment)
+        /// <summary>
+        /// Started at `moment` but not run up to it (TownLife.Begin): CatchUp brings it on a share a frame. Where there
+        /// are no threads, StartAt's warm-up is seconds of work and hundreds of MB of garbage in one frame for a big town.
+        /// </summary>
+        public void BeginAt(long moment)
         {
-            life = new TownLife(model, layout, zoning, options);
+            if (!life.Started) life.Begin(moment);
+        }
+
+        /// <summary>BeginAt, a share at a time (everyone settled a few thousand a share). Nothing else may run its life meanwhile.</summary>
+        public IEnumerable<string> BeginSteps(long moment) => life.Started ? Array.Empty<string>() : life.BeginSteps(moment);
+
+        /// <summary>
+        /// Restart(moment, beginOnly: true), a share at a time: a life made again (if this one's been run) a part at a
+        /// time and begun, then put in this one's place. This one carries on as it was till then.
+        /// </summary>
+        public IEnumerable<string> RestartSteps(long moment)
+        {
+            var next = life;
+            if (life.Started)
+            {
+                TownLife made = null;
+                foreach (var part in TownLife.Steps(model, layout, zoning, options, l => made = l)) yield return part;
+                next = made;
+            }
+            for (int i = 0; i < slots; i++) if (cars[i].taken) next.TakeSlot(i);
+            if (!next.Started)
+                foreach (var part in next.BeginSteps(moment)) yield return part;
+            // (A car taken while it was being made, too.)
+            for (int i = 0; i < slots; i++) if (cars[i].taken) next.TakeSlot(i);
+            life = next;
+            Pose(0);
+        }
+
+        /// <summary>Start again at `moment`, from everyone's day (taking over a town someone else was running).</summary>
+        public void Restart(long moment, bool beginOnly = false)
+        {
+            // A life never started is as good as new: not made again (Bransel's was 0.6 s and 260 MB of garbage, driving
+            // out of the room's town, whose traffic the server runs, into one that's yours to run).
+            if (life.Started) life = new TownLife(model, layout, zoning, options);
             for (int i = 0; i < slots; i++) if (cars[i].taken) life.TakeSlot(i);
-            life.Start(moment);
+            // `beginOnly`: not run up to `moment` here, but by CatchUp a share at a time (BeginAt).
+            if (beginOnly) life.Begin(moment);
+            else life.Start(moment);
             Pose(0);
         }
 
