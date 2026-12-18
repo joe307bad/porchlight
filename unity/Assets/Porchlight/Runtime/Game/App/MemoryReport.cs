@@ -67,7 +67,7 @@ namespace Porchlight.App
             long before = GC.GetTotalMemory(false);
             long live = collect ? GC.GetTotalMemory(true) : before;
             var sb = new StringBuilder();
-            sb.Append($"managed {before / MB:0} MB{(collect ? $" ({live / MB:0} live)" : "")} of a {Profiler.GetMonoHeapSizeLong() / MB:0} MB heap; ");
+            sb.Append($"managed {before / MB:0} MB{(collect ? $" ({live / MB:0} live)" : "")} of a {Profiler.GetMonoHeapSizeLong() / MB:0} MB heap, {GC.CollectionCount(0)} collections; ");
             sb.Append($"Unity {Profiler.GetTotalAllocatedMemoryLong() / MB:0} of {Profiler.GetTotalReservedMemoryLong() / MB:0} MB; ");
             sb.Append(Meshes());
             sb.Append($"; {Resources.FindObjectsOfTypeAll<GameObject>().Length} game objects, {Resources.FindObjectsOfTypeAll<Renderer>().Length} renderers, ");

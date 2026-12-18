@@ -36,6 +36,24 @@ namespace Porchlight.Rendering
         /// <summary>The buildings' shells combined by static batching, a second copy of every one (BATCH).</summary>
         public static bool BatchShells = true;
 
+        /// <summary>
+        /// The share of each frame the garbage collector is given (GC). The web build collects only between frames, a slice
+        /// at a time (incremental), 3 ms a frame by default: at 5 fps that was 15 ms a second, a pass over a big town's heap
+        /// took minutes, and meanwhile the heap grew to hold everything thrown away, for good. A slice in proportion to the
+        /// frame keeps it collecting as fast as it's made garbage at any frame rate. 0: Unity's own.
+        /// </summary>
+        public static double CollectorShare = Web ? 0.12 : 0;
+
+        const double SLICE_MIN_MS = 3, SLICE_MAX_MS = 60;
+
+        /// <summary>Each frame: the collector's slice for the next, in proportion to this one (CollectorShare).</summary>
+        public static void PaceCollector(double dt)
+        {
+            if (CollectorShare <= 0 || !UnityEngine.Scripting.GarbageCollector.isIncremental) return;
+            double ms = System.Math.Max(SLICE_MIN_MS, System.Math.Min(SLICE_MAX_MS, dt * 1000 * CollectorShare));
+            UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds = (ulong)(ms * 1e6);
+        }
+
         /// <summary>Set from the page's address (or the environment), once, before any town is built.</summary>
         public static void Configure(System.Func<string, string> env)
         {
@@ -44,7 +62,8 @@ namespace Porchlight.Rendering
             BatchShells = Flag(env("PORCHLIGHT_LEAN_BATCH"), BatchShells);
             WarmByFrame = Flag(env("PORCHLIGHT_LEAN_WARM"), WarmByFrame);
             DropCopies = Flag(env("PORCHLIGHT_LEAN_COPIES"), DropCopies);
-            Debug.Log($"porchlight: lean: free batched {FreeBatched}, rooms near you only {LazyRooms}, buildings batched {BatchShells}, life warmed a share a frame {WarmByFrame}, copies dropped {DropCopies}");
+            if (double.TryParse(env("PORCHLIGHT_LEAN_GC"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var share)) CollectorShare = share;
+            Debug.Log($"porchlight: lean: free batched {FreeBatched}, rooms near you only {LazyRooms}, buildings batched {BatchShells}, life warmed a share a frame {WarmByFrame}, copies dropped {DropCopies}, the collector's share of a frame {CollectorShare}");
         }
 
         static bool Flag(string v, bool otherwise) => v == "1" ? true : v == "0" ? false : otherwise;

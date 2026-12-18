@@ -2084,6 +2084,7 @@ namespace Porchlight.App
         void Update()
         {
             Telemetry.Frame(Time.unscaledDeltaTime);
+            Lean.PaceCollector(Time.unscaledDeltaTime);
             if (memLog > 0 && Time.realtimeSinceStartupAsDouble >= memLogNext)
             {
                 memLogNext = Time.realtimeSinceStartupAsDouble + memLog;
