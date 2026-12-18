@@ -173,11 +173,13 @@ namespace Porchlight.Rendering
             float o = open * open * (3 - 2 * open);
             if (o > 0)
             {
-                fogNear = Mathf.Lerp((float)fogNear, OPEN_NEAR, o);
-                fogFar = Mathf.Lerp((float)fogFar, OPEN_FAR, o);
+                // Nearer where that's set (Lean.OpenHaze): out there the far plane follows the haze, and all it reaches is drawn.
+                float far = Lean.OpenHaze > 0 ? (float)Lean.OpenHaze : OPEN_FAR;
+                fogNear = Mathf.Lerp((float)fogNear, OPEN_NEAR * far / OPEN_FAR, o);
+                fogFar = Mathf.Lerp((float)fogFar, far, o);
                 // The camera's placed (and its far plane set for a town) already: out to the fog's end, and past it a
                 // little, so nothing's cut off before it's gone in the haze. Looking down from above, the same.
-                float reach = camera.orthographic ? Mathf.Lerp(camera.farClipPlane, 2 * OPEN_FAR, o) : (float)fogFar + 60;
+                float reach = camera.orthographic ? Mathf.Lerp(camera.farClipPlane, 2 * far, o) : (float)fogFar + 60;
                 camera.farClipPlane = Mathf.Max(camera.farClipPlane, reach);
             }
             Horizon(o);

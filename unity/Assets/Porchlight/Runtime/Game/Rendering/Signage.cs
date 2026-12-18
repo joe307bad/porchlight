@@ -131,6 +131,8 @@ namespace Porchlight.Rendering
             }
             StopSigns = stops.Count;
             Batch();
+            // Drawn only so far (Lean.DetailReach), like the town's other details.
+            foreach (var layered in Lean.Detail(root.transform)) yield return "detail";
         }
 
         /// <summary>

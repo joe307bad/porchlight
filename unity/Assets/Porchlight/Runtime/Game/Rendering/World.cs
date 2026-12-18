@@ -405,6 +405,10 @@ namespace Porchlight.Rendering
                 tops.TrimExcess();
                 yield return "batching";
             }
+            // Its details on their own layer, which the close camera draws only so far (Lean.DetailReach).
+            foreach (Transform group in root.transform)
+                if (Lean.IsDetail(group.name))
+                    foreach (var detailShare in Lean.Detail(group)) yield return "detail";
             // The biggest of the town's own meshes still drawn as they are, their copy in memory let go (on the web, the
             // wasm heap: Bransel's lit signs alone were 53 MB): nothing reads them back or changes them once they're made.
             // Not the roofs (Weather reads those back for snow), nor any with a collider (WorldParts' solids).

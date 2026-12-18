@@ -262,6 +262,7 @@ namespace Porchlight.App
             camera3d.allowMSAA = true;
             camera3d.enabled = false;
             camera3d.cullingMask = ~(1 << Portraits.Layer);
+            Lean.CullDetails(camera3d);
         }
 
         void BuildUi()
@@ -558,6 +559,7 @@ namespace Porchlight.App
         {
             memLog = double.TryParse(Env("PORCHLIGHT_MEMLOG"), out var ml) ? ml : 0;
             Porchlight.Rendering.Lean.Configure(Env);
+            if (camera3d != null) Lean.CullDetails(camera3d);
             online = user != null;
             BuildApp();
             started = true;

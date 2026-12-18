@@ -3,6 +3,7 @@
 // out kills the tab (beta, 18 December 2026: in Bransel, a town of 2,229 towers, the tab started at 3.6 GB and ran out
 // driving to Babo City). Each can be turned off for comparison with `?PORCHLIGHT_LEAN_<NAME>=0` (or on natively with =1).
 
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Porchlight.Rendering
@@ -33,6 +34,45 @@ namespace Porchlight.Rendering
         /// <summary>The meshes DropCopies lets go the copy of, by name (MeshBuilder.Build's).</summary>
         public static bool Dropped(string name) => name == "ground" || name == "roads" || name == "lit signs";
 
+        /// <summary>
+        /// How far the town's details are drawn (tiles; 0: as far as anything): its doors, fences, flowers, lamps, signs and
+        /// lettering, its street signs and signals (DETAIL). In a town the close camera ends at its fog (61 tiles) and this
+        /// changes nothing; out on the highway it sees 710 tiles, and drew whole towns' details: 33,000–45,000 renderers,
+        /// as many draw calls a frame, the web's 5 fps driving out of Bransel (beta, 18 December 2026). Past here they're
+        /// a pixel or two, where the haze begins.
+        /// </summary>
+        public static double DetailReach = Web ? 120 : 0;
+
+        /// <summary>Where the open country's haze is thick (tiles; 0: as built, 650), and the close camera's far plane with it (HAZE).</summary>
+        public static double OpenHaze = 0;
+
+        /// <summary>The layer the town's details are on (DetailReach): drawn like any other, culled by distance.</summary>
+        public const int DETAIL_LAYER = 20;
+
+        /// <summary>The town's groups of details (TownWorld's root's children, by name).</summary>
+        public static bool IsDetail(string group) => group == "props" || group == "doors" || group == "lamps" || group == "signs";
+
+        /// <summary>The camera's distances: the details past DetailReach not drawn (by their bounds' distance).</summary>
+        public static void CullDetails(Camera camera)
+        {
+            var d = new float[32];
+            if (DetailReach > 0) d[DETAIL_LAYER] = (float)DetailReach;
+            camera.layerCullDistances = d;
+            camera.layerCullSpherical = true;
+        }
+
+        /// <summary>Everything under `group` on the details' layer, a share at a time.</summary>
+        public static IEnumerable<int> Detail(Transform group, int perShare = 4000)
+        {
+            if (DetailReach <= 0) yield break;
+            int n = 0;
+            foreach (var t in group.GetComponentsInChildren<Transform>(true))
+            {
+                t.gameObject.layer = DETAIL_LAYER;
+                if (++n % perShare == 0) yield return n;
+            }
+        }
+
         /// <summary>The buildings' shells combined by static batching, a second copy of every one (BATCH).</summary>
         public static bool BatchShells = true;
 
@@ -62,8 +102,10 @@ namespace Porchlight.Rendering
             BatchShells = Flag(env("PORCHLIGHT_LEAN_BATCH"), BatchShells);
             WarmByFrame = Flag(env("PORCHLIGHT_LEAN_WARM"), WarmByFrame);
             DropCopies = Flag(env("PORCHLIGHT_LEAN_COPIES"), DropCopies);
+            if (double.TryParse(env("PORCHLIGHT_LEAN_HAZE"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var haze)) OpenHaze = haze;
+            if (double.TryParse(env("PORCHLIGHT_LEAN_DETAIL"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var reach)) DetailReach = reach;
             if (double.TryParse(env("PORCHLIGHT_LEAN_GC"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var share)) CollectorShare = share;
-            Debug.Log($"porchlight: lean: free batched {FreeBatched}, rooms near you only {LazyRooms}, buildings batched {BatchShells}, life warmed a share a frame {WarmByFrame}, copies dropped {DropCopies}, the collector's share of a frame {CollectorShare}");
+            Debug.Log($"porchlight: lean: free batched {FreeBatched}, rooms near you only {LazyRooms}, buildings batched {BatchShells}, life warmed a share a frame {WarmByFrame}, copies dropped {DropCopies}, the collector's share of a frame {CollectorShare}, details drawn to {DetailReach} tiles, the open country's haze {(OpenHaze > 0 ? OpenHaze + " tiles" : "as built")}");
         }
 
         static bool Flag(string v, bool otherwise) => v == "1" ? true : v == "0" ? false : otherwise;
