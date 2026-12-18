@@ -165,3 +165,33 @@ test('a desktop code runs out after two minutes', async () => {
     s.close();
   }
 });
+
+test('a desktop sign-in begun at another address for the server still goes back to the app', async () => {
+  // The app at http://devbox:5173 while APP_URL is https://devbox.<tailnet>.ts.net: the pl_signin cookie
+  // was set on devbox, so the callback, at APP_URL, comes back without it.
+  const { codeChallenge } = await import('../src/oidc.ts');
+  const verifier = 'q'.repeat(43);
+  let r = await fetch(`${base}/auth/login?native=50124&challenge=${codeChallenge(verifier)}`, { redirect: 'manual' });
+  const state = new URL(r.headers.get('location')!).searchParams.get('state')!;
+
+  // A web sign-in's cookie in this browser doesn't get in the way either.
+  r = await fetch(`${base}/auth/login`, { redirect: 'manual' });
+  const webJar = cookiesOf(r)[0].split(';')[0];
+
+  r = await fetch(`${base}/auth/callback?code=the-code&state=${state}`, { redirect: 'manual', headers: { cookie: webJar } });
+  const back = new URL(r.headers.get('location')!);
+  assert.equal(back.origin, 'http://127.0.0.1:50124');
+  const code = back.searchParams.get('code')!;
+  r = await fetch(`${base}/auth/native`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, verifier }) });
+  assert.equal(r.status, 200);
+
+  // Once only: the same state again is refused, back in the browser.
+  r = await fetch(`${base}/auth/callback?code=the-code&state=${state}`, { redirect: 'manual' });
+  assert.match(r.headers.get('location')!, /auth_error=/);
+
+  // Keycloak's errors carry the state as well, so a failure there reaches the app too.
+  r = await fetch(`${base}/auth/login?native=50124&challenge=${codeChallenge(verifier)}`, { redirect: 'manual' });
+  const state2 = new URL(r.headers.get('location')!).searchParams.get('state')!;
+  r = await fetch(`${base}/auth/callback?error=access_denied&state=${state2}`, { redirect: 'manual' });
+  assert.match(r.headers.get('location')!, /^http:\/\/127\.0\.0\.1:50124\/\?error=/);
+});
