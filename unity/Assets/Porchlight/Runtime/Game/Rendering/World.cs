@@ -475,6 +475,12 @@ namespace Porchlight.Rendering
             }
         }
 
+        /// <summary>How much the town holds, by kind (MemoryReport).</summary>
+        public string Stats() =>
+            $"{model.width}x{model.height}: {rooms.Count} rooms ({interiors.Count} furnished, {plans.Sum(p => p.furniture.Count)} pieces of furniture), {shells.Count} shells, " +
+            $"{tops.Count} tops, {roofs.Count} roofs, {lamps.Count} lamps, {screens.Count} screens, {boxes.Count} boxes, {owned.Count} meshes of its own, " +
+            $"{root.GetComponentsInChildren<Transform>(true).Length} objects";
+
         public void SetParkedVisible(int i, bool visible) => Show(parkedCars[i], visible);
 
         public void SetShellVisible(int room, bool visible)
