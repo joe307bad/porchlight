@@ -563,6 +563,7 @@ namespace Porchlight.App
         void Start2()
         {
             memLog = double.TryParse(Env("PORCHLIGHT_MEMLOG"), out var ml) ? ml : 0;
+            Porchlight.Rendering.Lean.Configure(Env);
             // `?PORCHLIGHT_GCPROBE=n`: n MB of garbage made in one frame, to see whether the heap collects it as it goes
             // or grows to hold it all (on the web the collector may only run between frames).
             if (int.TryParse(Env("PORCHLIGHT_GCPROBE"), out var probeMb) && probeMb > 0)

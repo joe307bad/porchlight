@@ -293,7 +293,8 @@ namespace Porchlight.Rendering
             foreach (var part in AddDoors(DOORS_A_PART)) yield return "doors" + part;
             yield return "rooms";
             const int ROOMS_A_STEP = 32;
-            for (int i = 0; i < rooms.Count; i++)
+            // Where memory is short, only the rooms near you are furnished, as you come near them (ExploreView.ShowInteriors).
+            for (int i = 0; i < (Lean.LazyRooms ? 0 : rooms.Count); i++)
             {
                 // So many rooms a step, or fewer when they're big ones (a tower's floors of flats): a step's time is
                 // what counts, and 32 of Porchlight's were 100 ms at worst.
@@ -348,13 +349,24 @@ namespace Porchlight.Rendering
             Own();
             yield return "batching-";
             var parts = still.GetComponentsInChildren<MeshFilter>();
+            if (!Lean.BatchShells)
+            {
+                // The buildings drawn as they are (instanced, a copy of each model shared), not copied into batches.
+                var inShells = new HashSet<MeshFilter>();
+                foreach (var sh in shells) foreach (var f in sh.GetComponentsInChildren<MeshFilter>(true)) inShells.Add(f);
+                parts = parts.Where(f => !inShells.Contains(f)).ToArray();
+            }
             yield return "batching-";
+            // What batching copies: the town's own meshes among them are freed once it's done (Lean.FreeBatched),
+            // all but what snow settles on (the sheds' roofs, read back by Weather).
+            var sources = new List<Mesh>();
             // A share is so many pieces or so many corners, whichever comes first: combining costs by the corner,
             // and a share of Porchlight's towers (a hundred-odd, many floors each) was over 100 ms a frame.
             var share = new List<MeshFilter>();
             int corners = 0, shares = 0;
             void Combine()
             {
+                foreach (var f in share) if (MeshBuilder.Made(f.sharedMesh)) sources.Add(f.sharedMesh);
                 StaticBatchingUtility.Combine(share.Select(f => f.gameObject).ToArray(), still.gameObject);
                 // The batches it made: the town's own, freed with it.
                 foreach (var f in share)
@@ -377,6 +389,45 @@ namespace Porchlight.Rendering
             }
             if (share.Count > 0) Combine();
             yield return "batching";
+            if (Lean.FreeBatched && sources.Count > 0)
+            {
+                var drawn = new HashSet<Mesh>();
+                foreach (var f in parts) if (f != null && f.sharedMesh != null) drawn.Add(f.sharedMesh);
+                foreach (var r in roofs) drawn.Add(r.mesh);
+                foreach (var m in sources)
+                {
+                    if (m == null || drawn.Contains(m) || !MeshBuilder.Made(m)) continue;
+                    owned.Remove(m);
+                    MeshBuilder.Free(m);
+                }
+                // What it measured them by (the survey's list of everything standing) goes too: nothing reads it after.
+                tops.Clear();
+                tops.TrimExcess();
+                yield return "batching";
+            }
+        }
+
+        /// <summary>Whether room `id` is furnished (its interior built).</summary>
+        public bool HasInterior(int id) => interiors.ContainsKey(id);
+
+        /// <summary>
+        /// A room's furniture, floor and walls taken down, its meshes freed (Lean.LazyRooms: a room you've left behind).
+        /// InteriorOf builds it again, the same, if you come back.
+        /// </summary>
+        public void ReleaseInterior(int id)
+        {
+            if (!interiors.TryGetValue(id, out var it)) return;
+            interiors.Remove(id);
+            christmasTrees.Remove(id);
+            if (it.root != null)
+                foreach (var f in it.root.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    var m = f.sharedMesh;
+                    if (!MeshBuilder.Made(m)) continue;
+                    owned.Remove(m);
+                    MeshBuilder.Free(m);
+                }
+            it.Dispose();
         }
 
         /// <summary>

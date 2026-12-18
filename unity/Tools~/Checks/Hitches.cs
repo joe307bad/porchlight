@@ -30,7 +30,13 @@ static class Hitches
 
     public static int Run(double limit = LIMIT, double show = 20)
     {
-        var map = CountyMap.Build(CountyCheck.PublicTowns(), "acct");
+        // Your own towns too, up north (their highways are the county's longest roads), one of them a 256-tile town
+        // of towers like a player's own (beta, 18 December 2026).
+        var placed = CountyCheck.PublicTowns();
+        placed.Add(new PlacedTown { place = Place.Mine1, name = "Mine one", key = "seed=mine-one&width=160&height=160&waterFraction=0.08&townRadius=0.45&roadDensity=0.8&buildingDensity=0.8", width = 160, height = 160 });
+        placed.Add(new PlacedTown { place = Place.Mine2, name = "Mine two", key = "seed=mine-two&width=256&height=256&townRadius=0.5&roadDensity=1&buildingDensity=1", width = 256, height = 256 });
+        placed.Add(new PlacedTown { place = Place.Mine3, name = "Mine three", key = "seed=mine-three&width=256&height=256&noiseScale=16&waterFraction=0&riverCount=0&townRadius=0.5&roadDensity=1&irregularity=1&streetWidth=0.5&culDeSacs=0&deadEndReach=1&buildingDensity=1&innerCity=0&downtown=0.85&towerFloors=16&towerShare=1&driveways=0&gardens=0", width = 256, height = 256 });
+        var map = CountyMap.Build(placed, "acct");
         int failed = 0;
         double worstAll = 0;
         var sw = new Stopwatch();
@@ -69,6 +75,9 @@ static class Hitches
                 these.Add(("names", sw.Elapsed.TotalMilliseconds));
                 Each(Signs.PlanSteps(m, layout, names, x => signs = x), "signs");
                 Each(Parks.PlanSteps(m, layout, x => { }), "parks");
+                // The streets' markings, as TownWorld's roads part plans them (World.STREETS_A_PART streets a share): a
+                // highway is one street, all in one share, and over every point of its edge lines that was 1.5 s on the web.
+                Each(Markings.PlanSteps(m, layout, new List<Mark>(), 64), "marks");
                 if (times == null) times = these;
                 else for (int i = 0; i < times.Count && i < these.Count; i++) times[i] = (times[i].what, Math.Min(times[i].ms, these[i].Item2));
             }

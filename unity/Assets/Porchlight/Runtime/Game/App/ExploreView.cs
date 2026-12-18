@@ -2976,20 +2976,47 @@ namespace Porchlight.App
             ShowInteriors();
         }
 
-        /// <summary>Only the rooms near you are drawn: every one in the town at once was a lot of draw calls for windows too far off to see into.</summary>
+        /// <summary>
+        /// Only the rooms near you are drawn: every one in the town at once was a lot of draw calls for windows too far off to see into.
+        /// Where memory is short (Lean.LazyRooms) only those are furnished at all: built as they come within reach, a few
+        /// milliseconds' worth a frame (the one you're in or looking into at once), and taken down once well out of it.
+        /// Bransel's 2,229 rooms, furnished whether anyone was near or not, were tens of thousands of pieces.
+        /// </summary>
         void ShowInteriors()
         {
             double vx = player != null ? player.x : focus.x, vy = player != null ? player.y : focus.z;
+            bool lazy = Lean.LazyRooms;
+            furnishing.Restart();
+            int released = 0;
             for (int i = 0; i < world.rooms.Count; i++)
             {
                 var r = world.rooms[i];
                 double dx = Math.Max(0, Math.Max(r.x0 - vx, vx - r.x1));
                 double dy = Math.Max(0, Math.Max(r.y0 - vy, vy - r.y1));
-                bool on = wantedRooms.Contains(i) || dx * dx + dy * dy < INTERIOR_REACH * INTERIOR_REACH;
+                double d2 = dx * dx + dy * dy;
+                bool wanted = wantedRooms.Contains(i);
+                bool on = wanted || d2 < INTERIOR_REACH * INTERIOR_REACH;
+                if (lazy && !world.HasInterior(i))
+                {
+                    if (!on || !wanted && furnishing.Elapsed.TotalMilliseconds > FURNISH_MS) continue;
+                }
+                else if (lazy && !on && d2 > INTERIOR_LETGO * INTERIOR_LETGO && i != room && released < LETGO_A_FRAME)
+                {
+                    world.ReleaseInterior(i);
+                    released++;
+                    continue;
+                }
                 var it = world.InteriorOf(i);
                 if (it.Visible != on) it.Visible = on;
             }
         }
+
+        readonly System.Diagnostics.Stopwatch furnishing = new System.Diagnostics.Stopwatch();
+        /// <summary>How long rooms coming into reach may take to furnish in a frame (Lean.LazyRooms), and how many out of it are taken down.</summary>
+        const double FURNISH_MS = 3;
+        const int LETGO_A_FRAME = 8;
+        /// <summary>How far off a furnished room is taken down (past INTERIOR_REACH, so one at the edge isn't built and taken down over and over).</summary>
+        const double INTERIOR_LETGO = 40;
 
         void UpdateRoom()
         {
