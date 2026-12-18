@@ -74,5 +74,34 @@ namespace Porchlight.App
             sb.Append($"{Resources.FindObjectsOfTypeAll<Material>().Length} materials, {Resources.FindObjectsOfTypeAll<Texture>().Length} textures");
             return sb.ToString();
         }
+
+        /// <summary>
+        /// What's drawn: the cameras on (each one's far plane), and the renderers some camera saw last frame, by the top of
+        /// their hierarchy (three names deep), the most first. Slow (every renderer): for the memory log only.
+        /// </summary>
+        public static string Drawn()
+        {
+            var sb = new StringBuilder("cameras ");
+            foreach (var c in Camera.allCameras)
+                sb.Append($"{c.name} ({(c.orthographic ? $"ortho {c.orthographicSize:0}" : $"fov {c.fieldOfView:0}")}, far {c.farClipPlane:0}, mask {c.cullingMask:x}), ");
+            var counts = new Dictionary<string, int>();
+            int all = 0, seen = 0, shadows = 0;
+            var names = new List<string>();
+            foreach (var r in UnityEngine.Object.FindObjectsByType<Renderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+            {
+                all++;
+                if (!r.enabled || !r.isVisible) continue;
+                seen++;
+                if (r.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off) shadows++;
+                names.Clear();
+                for (var t = r.transform; t != null; t = t.parent) names.Add(t.name);
+                names.Reverse();
+                var key = string.Join("/", names.Take(3));
+                counts[key] = counts.TryGetValue(key, out int n) ? n + 1 : 1;
+            }
+            sb.Append($"renderers seen {seen} of {all} ({shadows} casting shadows): ");
+            sb.Append(string.Join(", ", counts.OrderByDescending(kv => kv.Value).Take(16).Select(kv => $"{kv.Key} {kv.Value}")));
+            return sb.ToString();
+        }
     }
 }

@@ -2089,6 +2089,7 @@ namespace Porchlight.App
             {
                 memLogNext = Time.realtimeSinceStartupAsDouble + memLog;
                 Debug.Log("memory: " + MemoryReport.Describe(false) + (iso?.world != null ? "; town " + iso.world.Stats() : ""));
+                Debug.Log("drawn: " + MemoryReport.Drawn());
             }
             FollowScreenScale();
             platform.Pump();
