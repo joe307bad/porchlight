@@ -130,9 +130,16 @@ namespace Porchlight.Rendering
         }
 
         /// <summary>How brightly its lamps shine (0 by day, 1 at night).</summary>
+        /// <summary>The level its lamps were last set to (-1: never): set again only when it changes.</summary>
+        float lit = -1;
+
         public void Lights(double dusk)
         {
             float d = (float)dusk;
+            // Each lamp a property block of its own: every car's, every frame, was a thousand blocks a frame in a big
+            // town for a level that changes only at dusk and as a car's driven or left (beta, 15 December 2026).
+            if (Math.Abs(d - lit) < 0.002f) return;
+            lit = d;
             foreach (var r in heads) Materials.SetGlow(r, Head, d * 2.5f);
             foreach (var r in tails) Materials.SetGlow(r, Tail, d * 1.8f);
             // Navigation lights are on day and night.
@@ -457,13 +464,20 @@ namespace Porchlight.Rendering
         }
 
         /// <summary>Put the cars where the traffic has them: all but those taken, and those `hidden` says not to draw here.</summary>
-        public void Update(double dusk, Func<double, double, bool> hidden = null)
+        /// <summary>
+        /// Each car where the town's traffic has it. Given `near` (where the close camera looks) and `reach`, cars further
+        /// off than that (in its fog) aren't drawn or placed at all: a big town's thousand cars, parked and driving, were
+        /// placed every frame wherever they were (beta, 15 December 2026).
+        /// </summary>
+        public void Update(double dusk, Func<double, double, bool> hidden = null, double nearX = 0, double nearY = 0, double reach = double.PositiveInfinity)
         {
+            double reach2 = reach * reach;
             for (int i = 0; i < views.Count; i++)
             {
                 var c = traffic.cars[i];
                 var v = views[i];
-                v.Visible = !c.taken && !c.hidden && (hidden == null || !hidden(c.x, c.y));
+                double dx = c.x - nearX, dy = c.y - nearY;
+                v.Visible = !c.taken && !c.hidden && (hidden == null || !hidden(c.x, c.y)) && (double.IsInfinity(reach2) || dx * dx + dy * dy < reach2);
                 if (!v.Visible) continue;
                 v.Place(c.x, c.y, CarView.RotOf(c.heading));
                 // Parked, nobody at the wheel: dark.

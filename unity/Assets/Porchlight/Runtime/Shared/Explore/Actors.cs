@@ -158,8 +158,12 @@ namespace Porchlight.Explore
             else if (d.x * road.x + d.y * road.y > 0.5) auto.CrossStreet();
         }
 
-        /// <summary>Walk in a world direction (its length the share of a run: or stand still), only onto open tiles and clear of solids, sliding along them.</summary>
-        public void Update(Vec2? dir, double dt, TownModel model, byte[] open, Solids solids = null, Func<double, double, bool> paved = null)
+        /// <summary>
+        /// Walk in a world direction (its length the share of a run: or stand still), only onto open tiles and clear of solids,
+        /// sliding along them. `beyond`: off the map, whether you can stand there (in the county, its open country and the
+        /// spaces round this one: CountyWalk); null, you keep to the map.
+        /// </summary>
+        public void Update(Vec2? dir, double dt, TownModel model, byte[] open, Solids solids = null, Func<double, double, bool> paved = null, Func<double, double, bool> beyond = null)
         {
             Fall(dt);
             if (auto != null)
@@ -199,20 +203,20 @@ namespace Porchlight.Explore
             double dx = 0, dy = 0;
             if (vx != 0 || vy != 0)
             {
-                double ClampX(double v) => Math.Min(model.width - EDGE, Math.Max(EDGE, v));
-                double ClampY(double v) => Math.Min(model.height - EDGE, Math.Max(EDGE, v));
+                double ClampX(double v) => beyond != null ? v : Math.Min(model.width - EDGE, Math.Max(EDGE, v));
+                double ClampY(double v) => beyond != null ? v : Math.Min(model.height - EDGE, Math.Max(EDGE, v));
                 double sx = vx * dt;
                 double sy = vy * dt;
                 bool moved = false;
                 // Somewhere you couldn't have walked to (put there: a space changed under you, a teleport):
                 // every step's allowed until you're back on ground you can stand on, rather than none.
-                bool trapped = !CanStand(x, y, open, model, paved) || (solids != null && solids.Hits(x, y, PLAYER_RADIUS));
+                bool trapped = !CanStand(x, y, open, model, paved, beyond) || (solids != null && solids.Hits(x, y, PLAYER_RADIUS));
                 foreach (var (mx, my) in new[] { (sx, sy), (sx, 0.0), (0.0, sy) })
                 {
                     if (mx == 0 && my == 0) continue;
                     double nx = ClampX(x + mx);
                     double ny = ClampY(y + my);
-                    if (trapped || CanStand(nx, ny, open, model, paved) && (solids == null || !solids.Hits(nx, ny, PLAYER_RADIUS)) && (barrier == null || !barrier.Blocks(x, y, nx, ny, PLAYER_RADIUS)))
+                    if (trapped || CanStand(nx, ny, open, model, paved, beyond) && (solids == null || !solids.Hits(nx, ny, PLAYER_RADIUS)) && (barrier == null || !barrier.Blocks(x, y, nx, ny, PLAYER_RADIUS)))
                     {
                         dx = nx - x;
                         dy = ny - y;
@@ -232,22 +236,44 @@ namespace Porchlight.Explore
         /// <summary>
         /// True if the player could stand at (x, y): on open tiles (or, where `paved` says so,
         /// on what's drawn as sidewalk over the edge of a closed one, such as water) and
-        /// clear of solids.
+        /// clear of solids; off the map, where `beyond` says (null: never).
         /// </summary>
-        public static bool Standable(double x, double y, byte[] open, TownModel model, Solids solids = null, Func<double, double, bool> paved = null) =>
-            CanStand(x, y, open, model, paved) && (solids == null || !solids.Hits(x, y, PLAYER_RADIUS));
+        public static bool Standable(double x, double y, byte[] open, TownModel model, Solids solids = null, Func<double, double, bool> paved = null, Func<double, double, bool> beyond = null) =>
+            CanStand(x, y, open, model, paved, beyond) && (solids == null || !solids.Hits(x, y, PLAYER_RADIUS));
 
-        static bool CanStand(double x, double y, byte[] open, TownModel model, Func<double, double, bool> paved)
+        static bool CanStand(double x, double y, byte[] open, TownModel model, Func<double, double, bool> paved, Func<double, double, bool> beyond = null)
         {
             double r = PLAYER_RADIUS;
             foreach (var (ox, oy) in new[] { (0.0, 0.0), (r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r) })
             {
                 int tx = (int)Math.Floor(x + ox);
                 int ty = (int)Math.Floor(y + oy);
-                if (tx < 0 || ty < 0 || tx >= model.width || ty >= model.height) return false;
+                if (tx < 0 || ty < 0 || tx >= model.width || ty >= model.height)
+                {
+                    if (beyond == null || !beyond(x + ox, y + oy)) return false;
+                    continue;
+                }
                 if (open[Grid.Index(tx, ty, model.width)] == 0 && (paved == null || !paved(x + ox, y + oy))) return false;
             }
             return true;
+        }
+
+        /// <summary>
+        /// Where you can walk in a town or a road space (1 a tile): not into sheds or hangars, up the county's hills (`hilly`,
+        /// at a tile's middle; null: none), into the water but over a bridge or a dock, or onto a station's tracks where a
+        /// train stands (TownModel.OnFoot). A road space's countryside, off its verge or past a station's tracks, is open grass.
+        /// </summary>
+        public static byte[] WalkMask(TownModel model, IsoLayout layout, Func<double, double, bool> hilly)
+        {
+            var o = new byte[layout.use.Length];
+            var tiles = model.tiles;
+            for (int i = 0; i < o.Length; i++)
+            {
+                byte use = layout.use[i];
+                bool wet = Terrain.IsWater(tiles.terrain[i]) && tiles.overlay[i] == Overlay.NONE && use != Use.DOCK;
+                o[i] = use == Use.SHED || use == Use.HANGAR || wet || (hilly != null && hilly(i % model.width + 0.5, i / model.width + 0.5)) || !model.OnFoot(i) ? (byte)0 : (byte)1;
+            }
+            return o;
         }
     }
 

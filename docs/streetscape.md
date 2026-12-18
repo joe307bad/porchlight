@@ -172,14 +172,39 @@ the building, so every player's game, the server and Manage agree):
   scalloped, a marquee of bulbs that glow at night), a face, a board colour with an ink picked to
   read on it (3:1 contrast or better), and a mount (bracket or fascia).
 
-**Size.** Signs are drawn big enough to read from the street at the game's camera
-(`Rendering/Skyline.cs`). A bracket sign is twice its model's height and width (`SIGN_SCALE` 0.6
-tiles a metre). Its depth out from the wall is only what keeps the board `SIGN_GAP` (0.03 tiles)
-clear of the wall, so it hangs close in, not out over the street. A fascia board is up to 0.4 tiles
-tall across up to 90% of the front. A one-storey shop (not an office) has no room for either on
-its front, so its board, the same size as a fascia, stands on the roof over the middle, facing the
-street. A rooftop billboard is twice its model's size (`BILLBOARD_SCALE` 0.4), no wider than the
-building's front.
+**Where a sign goes** (`Shared/Explore/SignLayout.cs`, drawn by `Rendering/Skyline.cs`). Signs are laid out
+against the building's real front, not its bounding box, so they sit on the wall and clear of the door
+you walk in by (beta, 15 December 2026: under the old rules 607 of 2,068 front signs came down over a
+door and 387 fascias floated off the wall).
+
+- **The fronts are baked.** `Tools~/streets/facades.py` (numpy only, no Blender) reads each shop, tower and
+  works model and casts rays into its front: 24 columns across, a row every 0.04 of its height up to 1.2. It
+  records how far back the wall is at each point, and the front doors by the same rules as
+  `Editor/Buildings.cs`. That's `Shared/Explore/Facades.cs`: one character per cell, `chr(35 + steps)` in
+  90ths of the model's depth, `~` for no wall. Run it again after changing a building model, as with
+  `roofs.py`. In the game, `FacadeOf` adds the room's own front doors and windows on top.
+- **A fascia** sits on the widest stretch of wall at one depth, with 0.08-tile margins, up to 85% of the
+  front and 2.6 tiles wide. It's 0.14 to 0.36 tiles tall and no taller than 0.45 of its width. Its bottom
+  is at least 0.05 over the highest door head (and over the ground-floor windows where there's room), and
+  its top no more than 0.36 over the storey line. At least 60% of it is on the wall, 0.015 in front of the
+  most forward part. The words shrink to fit the board (TextMeshPro's auto-size); the board is never sized
+  to the words.
+- **A bracket sign** is the bracket model scaled evenly by `min(0.42, 0.3 × width / 0.86)`. Its plate's front
+  is on the wall, embedded about 0.025 into it, with 60% of the plate on the wall. Its lowest point is at
+  least `max(0.45, door head + 0.05)` up (a person is 0.36 tall). It's never within 0.06 of a door
+  sideways, and nothing over it (an awning, a ledge) sticks out past the plate. It tries its end of the
+  front, then the other end, then steps inward, lowest first.
+- **On the roof:** a one-storey shop that isn't an office has its board on the roof. It's up to 85% of the
+  front, 2.4 wide and 0.3 tall, 0.12 behind the front wall's top and 0.02 above the roof. Air conditioners
+  and tanks keep off the cells under it.
+- **If the shop's style doesn't fit** its front, the other mount is tried, then none. No front in the
+  checked towns ends up without one.
+- A rooftop billboard is twice its model's size (`BILLBOARD_SCALE` 0.4), no wider than the building's front.
+
+`Checks signs server/towns` lays out every front of the four starter towns and three grown ones, each
+piece with its likeliest models and both mounts. It holds every sign inside its own front and off its
+door, fascias flat on the wall, bracket plates on it and high enough to walk under, and sizes in bounds.
+It can't see glass, so the windows rule is only met in the game; that rule only ever gives way.
 
 To keep a town's signs coherent, the town picks a palette family (heritage, seaside pastel or
 neon) and five faces: always Inter, one script, and three more. Each trade leans towards the

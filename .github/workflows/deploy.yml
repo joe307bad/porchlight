@@ -154,6 +154,12 @@ jobs:
       # Shops' identities and signs (docs/streetscape.md#signs).
       - name: Game — every shop a name, a window display and a sign of its own; each town's signs keep to its faces and palette
         run: dotnet run --project "unity/Tools~/Checks" -c Release -- storefronts server/towns
+      # Where each sign goes on its front (Explore/SignLayout.cs, docs/streetscape.md#signs): off the door, on the wall.
+      - name: Game — every shop sign on its own front, off its door, on the wall, high enough to walk under
+        run: dotnet run --project "unity/Tools~/Checks" -c Release -- signs server/towns
+      # On foot off any space's map (County/CountyWalk.cs, docs/beta-2026-12-15.md#4): from every station along the line and into the fields.
+      - name: Game — walking out from every station, along the line and into the fields, with nothing in the way
+        run: dotnet run --project "unity/Tools~/Checks" -c Release -- roam
       # An editor's buildings and junctions (Gen/BuildingEdits.cs, Design.cs's asked-for slips): taken away,
       # changed, named, favourites kept through a regeneration; slip roads laid or the town says why not.
       - name: Game — an editor's buildings and slip roads

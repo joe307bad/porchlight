@@ -18,6 +18,13 @@
 //        the app trades the code (one use, two minutes) and the verifier only
 //        it knows for the session value, which it then sends as the cookie
 //
+// A desktop sign-in's handshake is also kept here, under its state, not only
+// in the pl_signin cookie: the app may be set to another address for this
+// server than APP_URL (http://devbox:5173 behind https://devbox.<tailnet>.ts.net),
+// so the cookie is set on a host the callback, at APP_URL, never sees. Without
+// it the callback couldn't tell it was the app's, and the browser played instead.
+// (The app's own PKCE challenge still guards the session, as it always has.)
+//
 // Two cookies, both HttpOnly + SameSite=Lax (+ Secure over HTTPS):
 //   pl_signin   the in-flight handshake (state, nonce, PKCE verifier), 10 minutes, /auth only
 //   pl_session  who signed in and their id token, for as long as Keycloak's session
@@ -104,8 +111,11 @@ export function createHandler(
   const signinCookie = { path: '/auth', secure: config.secureCookies };
   // The desktop app's codes waiting to be traded: in memory, as they last two minutes at most.
   const handoffs = new Map<string, Handoff>();
+  // The desktop app's handshakes under way, by state (see the top): ten minutes at most, as the cookie.
+  const nativeSignins = new Map<string, { pending: Pending; until: number }>();
   const sweep = () => {
     for (const [code, h] of handoffs) if (h.until <= now()) handoffs.delete(code);
+    for (const [state, n] of nativeSignins) if (n.until <= now()) nativeSignins.delete(state);
   };
   const errorReports = new ReportLimiter(undefined, now);
 
@@ -155,6 +165,10 @@ export function createHandler(
           returnTo: safeReturnTo(url.searchParams.get('returnTo')),
           ...(native ? { native } : {}),
         };
+        if (native) {
+          sweep();
+          nativeSignins.set(pending.state, { pending, until: now() + SIGNIN_TTL * 1000 });
+        }
         const cookie = serializeCookie(SIGNIN_COOKIE, seal(config.sessionSecret, pending, SIGNIN_TTL), {
           ...signinCookie,
           maxAge: SIGNIN_TTL,
@@ -163,7 +177,13 @@ export function createHandler(
       }
 
       if (req.method === 'GET' && url.pathname === '/auth/callback') {
-        const pending = unseal<Pending>(config.sessionSecret, cookies.get(SIGNIN_COOKIE));
+        // This browser's handshake, or else the desktop app's under this state (set on another host, see the top).
+        const state = url.searchParams.get('state');
+        const fromCookie = unseal<Pending>(config.sessionSecret, cookies.get(SIGNIN_COOKIE));
+        sweep();
+        const held = state ? nativeSignins.get(state) : undefined;
+        if (state) nativeSignins.delete(state);
+        const pending = fromCookie && fromCookie.state === state ? fromCookie : (held?.pending ?? fromCookie);
         const done = clearCookie(SIGNIN_COOKIE, signinCookie);
         const back = pending?.native ? `http://127.0.0.1:${pending.native.port}/` : null;
         const fail = (message: string) =>
@@ -172,7 +192,7 @@ export function createHandler(
         const error = url.searchParams.get('error');
         if (error) return fail(url.searchParams.get('error_description') ?? error);
         const code = url.searchParams.get('code');
-        if (!pending || !code || url.searchParams.get('state') !== pending.state) {
+        if (!pending || !code || state !== pending.state) {
           return fail('Sign-in was interrupted. Please try again.');
         }
         let identity: Identity;

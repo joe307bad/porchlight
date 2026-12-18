@@ -229,7 +229,7 @@ namespace Porchlight.App
                 var (at, heading) = Together.Stance(new Vec2(p.x, p.y), with.Value, Together.Gap(act.kind), p.heading);
                 double k = Math.Min(1, dt * Together.STEP_IN);
                 double nx = p.x + (at.x - p.x) * k, ny = p.y + (at.y - p.y) * k;
-                if (Player.Standable(nx, ny, open, world.model, world.solids, walkPaved))
+                if (Player.Standable(nx, ny, open, world.model, world.solids, walkPaved, OnFootBeyond))
                 {
                     p.x = nx;
                     p.y = ny;
@@ -266,7 +266,7 @@ namespace Porchlight.App
             double step = Math.Min(backLeft, Math.Max(STEP_BACK * 0.15, backLeft) * BACK_RATE * dt);
             backLeft -= step;
             double nx = p.x + backAway.x * step, ny = p.y + backAway.y * step;
-            if (Player.Standable(nx, ny, open, world.model, world.solids, walkPaved))
+            if (Player.Standable(nx, ny, open, world.model, world.solids, walkPaved, OnFootBeyond))
             {
                 p.x = nx;
                 p.y = ny;

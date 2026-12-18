@@ -109,6 +109,9 @@ namespace Porchlight.Rendering
             model.localPosition = new Vector3(0, -person.minY * k, 0);
             model.localRotation = Quaternion.Euler(0, person.turn, 0);
             animator = model.GetComponent<Animator>();
+            // Off every camera (and out of the sun's shadow view): not animated or skinned at all. Animators default to
+            // animating always, and every townsperson in sight of nothing was, every frame (beta, 15 December 2026).
+            animator.cullingMode = AnimatorCullingMode.CullCompletely;
             animator.Update((float)(phase * 2));
         }
 

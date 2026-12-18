@@ -139,6 +139,8 @@ namespace Porchlight.App
             Debug.Log($"porchlight: UI scale {dpr} (screen {Screen.dpi:0} dpi)");
 #endif
             BuildCameras();
+            // The web's quality, moved with its frame rate; the clearing camera kept to what the town's doesn't draw.
+            RenderQuality.Install(gameObject, camera3d, clearCamera, () => dpr, Env("PORCHLIGHT_QUALITY"), Env("PORCHLIGHT_SRP_BATCHER"));
             BuildUi();
             BeginSignIn();
         }
@@ -248,6 +250,9 @@ namespace Porchlight.App
             c.clearFlags = CameraClearFlags.SolidColor;
             c.backgroundColor = Coords.Hex(0x2b2a27);
             c.depth = -100;
+            // Only a colour: no MSAA or HDR target of its own to clear, resolve and copy.
+            c.allowMSAA = false;
+            c.allowHDR = false;
             c.orthographic = true;
             clearCamera = c;
             camera3d = new GameObject("Explore Camera").AddComponent<Camera>();

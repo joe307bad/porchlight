@@ -526,6 +526,21 @@ namespace Porchlight.Rendering
                 if (++walked % (perPart * 2) == 0) yield return "walk";
             }
             yield return "walk";
+            // Its meshes first, a share at a time: they're most of what it holds (its ground, roads, walls and floors,
+            // and its batches, a copy of everything batched), and the pieces below go only a share a frame, round
+            // every space let go. Last, at the web build's 4 frames a second on a train, a town's were held for a
+            // minute or more after it was let go, behind those let go before it, and the tab ran out of memory
+            // (beta, 15 December). With them gone its ground, streets and batched buildings stop drawing at once (its
+            // stand-in field shows instead: CountyDrive), and what still stands a little longer is models'.
+            int freed = 0;
+            foreach (var m in owned)
+            {
+                if (MeshBuilder.Made(m)) MeshBuilder.Free(m);
+                else if (m != null) UnityEngine.Object.Destroy(m);
+                if (++freed % perPart == 0) yield return "meshes";
+            }
+            owned.Clear();
+            yield return "meshes";
             // The rooms a share at a time too: what's destroyed goes at the end of the frame, and Porchlight's
             // every room at once (tens of thousands of pieces of furniture) was a long frame.
             int rooms = 0;
@@ -545,16 +560,7 @@ namespace Porchlight.Rendering
             }
             UnityEngine.Object.Destroy(root);
             yield return "root";
-            // Its meshes, a share at a time.
-            int freed = 0;
-            foreach (var m in owned)
-            {
-                if (MeshBuilder.Made(m)) MeshBuilder.Free(m);
-                else if (m != null) UnityEngine.Object.Destroy(m);
-                if (++freed % perPart == 0) yield return "meshes";
-            }
-            owned.Clear();
-            yield return "meshes";
+            // Its palette last: a piece still standing drawn with it gone would be drawn in the error colour.
             palette.Dispose();
         }
 

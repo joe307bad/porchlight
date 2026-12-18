@@ -261,7 +261,8 @@ static class RailCheck
             }
         if (slower > 0) Fail($"{slower} trips across a town are much slower by train than by car");
 
-        // Station ground: built as a space, walkable from the highway's verge over the crossing to the platform, not on the tracks.
+        // Station ground: built as a space, walkable from the highway's verge over the crossing to the platform, not on the tracks
+        // beside it (where a train stands); past it, and the far side, the countryside's grass (`Checks roam` walks it).
         {
             foreach (var sp in stationMap.spaces.Where(x => x.kind == SpaceKind.Station))
             {
@@ -269,7 +270,7 @@ static class RailCheck
                 var t1 = DateTime.UtcNow;
                 var m = RoadSpaces.Build(stationMap, sp);
                 double ms = (DateTime.UtcNow - t1).TotalMilliseconds;
-                bool Walk(int x, int y) => x >= 0 && y >= 0 && x < m.width && y < m.height && m.foreign[y * m.width + x] != TownModel.COUNTRYSIDE;
+                bool Walk(int x, int y) => x >= 0 && y >= 0 && x < m.width && y < m.height && m.OnFoot(y * m.width + x);
                 (int, int) Tile(Vec2 w) { var l = sp.ToLocal(w); return ((int)Math.Floor(l.x), (int)Math.Floor(l.y)); }
                 // From every tile the highway draws (its verge), as far as you can walk.
                 var reached = new bool[m.width * m.height];
@@ -321,20 +322,22 @@ static class RailCheck
                 }
                 foreach (int side in new[] { -1, 1 })
                 {
-                    // Beside the platform its edge is fenced (the mask runs out a little way past it): further out, not walkable.
+                    // Beside the platform its edge is fenced (the mask runs out a little way past it): further out, not walkable;
+                    // past the platform, the line's walkable (where it's on the station's ground).
                     var by = line.TrackAt(st.s + 6, side);
                     var outward = Geo.Sub(by, line.PointAt(st.s + 6));
                     var (tx, ty) = Tile(Geo.Add(by, Geo.Scale(outward, 0.9 / Math.Max(1e-9, Numbers.Hypot(outward.x, outward.y)))));
                     if (Walk(tx, ty)) Fail($"{st.name}'s station: its track ({side}) is walkable beside the platform");
                     (tx, ty) = Tile(line.TrackAt(st.s + RailLine.PLATFORM, side));
-                    if (Walk(tx, ty)) Fail($"{st.name}'s station: its track ({side}) is walkable past the platform");
+                    if (tx >= 0 && ty >= 0 && tx < m.width && ty < m.height && !Walk(tx, ty)) Fail($"{st.name}'s station: its track ({side}) isn't walkable past the platform");
                 }
                 // And over from the road in the highway's own grid: from its road to a tile 2 inside the station's ground.
                 foreach (var hs in stationMap.spaces.Where(x => x.kind == SpaceKind.Highway && x.highway == st.highway))
                 {
                     if (hs.x0 > sp.x0 + sp.width || sp.x0 > hs.x0 + hs.width || hs.y0 > sp.y0 + sp.height || sp.y0 > hs.y0 + hs.height) continue;
                     var hm = RoadSpaces.Build(stationMap, hs);
-                    bool HWalk(int x, int y) => x >= 0 && y >= 0 && x < hm.width && y < hm.height && hm.foreign[y * hm.width + x] != TownModel.COUNTRYSIDE;
+                    // (Off the verge too, now that the countryside's grass is walked: so on the verge and the forecourt, as before.)
+                    bool HWalk(int x, int y) => x >= 0 && y >= 0 && x < hm.width && y < hm.height && hm.foreign[y * hm.width + x] != TownModel.COUNTRYSIDE && hm.OnFoot(y * hm.width + x);
                     var seen = new bool[hm.width * hm.height];
                     var hq = new Queue<(int, int)>();
                     var road = hs.ToLocal(stationMap.highways[st.highway].points.OrderBy(pt => Geo.Dist(pt, st.gateAt)).Skip(12).First());

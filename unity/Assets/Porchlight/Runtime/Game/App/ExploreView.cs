@@ -127,6 +127,8 @@ namespace Porchlight.App
         /// </summary>
         const double FOG_NEAR = 22;
         const double FOG_FAR = 60;
+        /// <summary>How far from what the close camera looks at townsfolk are drawn: its fog's end, plus the camera's distance behind and a margin.</summary>
+        const double PEOPLE_REACH = FOG_FAR + CHASE_MAX + 4;
         /// <summary>How far from you rooms are furnished behind their windows (further off they're dark glass).</summary>
         const double INTERIOR_REACH = 24;
         const double DOOR_REACH = 0.85;
@@ -373,6 +375,11 @@ namespace Porchlight.App
         /// </summary>
         public bool InCounty;
         public Func<double, double, bool> Countryside;
+        /// <summary>
+        /// In the county, whether you can stand at (x, y) on foot off the map of the space you're in (in its terms): the
+        /// open country's level grass, and the spaces round this one (CountyWalk). Null: you keep to the map.
+        /// </summary>
+        public Func<double, double, bool> OnFootBeyond;
         /// <summary>In the county, how high the hills rise at (x, y) in the space's terms (tiles; 0 on the flat): no driving or walking up them, and a plane keeps over them.</summary>
         public Func<double, double, double> Rise;
         bool Hilly(double x, double y) => Rise != null && Rise(x, y) >= Porchlight.County.CountyTerrain.LEVEL;
@@ -396,6 +403,10 @@ namespace Porchlight.App
         List<Step> steps;
         readonly Rng autoRng = new Rng("auto-walk");
         double last;
+        /// <summary>Hosting: the town's traffic is stepped once this much time is owed, or on a frame's last slice.</summary>
+        const double TRAFFIC_STEP = 0.1;
+        double trafficOwed;
+        bool lastSlice = true;
         double lastFrame;
         /// <summary>The part of the screen the view draws in (pixels, origin bottom left).</summary>
         public UnityEngine.Rect viewport;
@@ -439,6 +450,14 @@ namespace Porchlight.App
             fleet?.Dispose();
             signage?.Dispose();
             market?.Dispose();
+            // Gone with the old town, and forgotten too: Populate makes the new town's only if there's no traffic, so the
+            // old town's (left over from a town you were in) kept a destroyed fleet drawn every frame (an exception each
+            // one), the old town's people walking the new one's streets, and a host sending the old town's cars.
+            fleet = null;
+            signage = null;
+            market = null;
+            traffic = null;
+            catchUp = false;
             streets = null;
             SetNameTag(null);
             naming = null;
@@ -749,7 +768,7 @@ namespace Porchlight.App
             // On foot somewhere this space won't have you (a stretch of highway overlaps a town's edge, but
             // each space knows only its own trees, walls and water): out to the nearest spot it will, or
             // every step from there is refused and you can't move.
-            if (player != null && keep == null && riding == null && !OnTrain && !player.IsAuto && open.Length > 0 && !Player.Standable(player.x, player.y, open, world.model, world.solids, walkPaved))
+            if (player != null && keep == null && riding == null && !OnTrain && !player.IsAuto && open.Length > 0 && !Player.Standable(player.x, player.y, open, world.model, world.solids, walkPaved, OnFootBeyond))
             {
                 var to = StandableNear(new Vec2(player.x, player.y));
                 player.x = to.x;
@@ -1006,7 +1025,7 @@ namespace Porchlight.App
             const double GAP = 0.4;
             foreach (var (dx, dy) in new[] { (GAP, 0.0), (-GAP, 0.0), (0.0, GAP), (0.0, -GAP) })
             {
-                if (open.Length == 0 || !Player.Standable(them.x + dx, them.y + dy, open, world.model, world.solids, walkPaved)) continue;
+                if (open.Length == 0 || !Player.Standable(them.x + dx, them.y + dy, open, world.model, world.solids, walkPaved, OnFootBeyond)) continue;
                 Teleport(new Vec2(them.x + dx, them.y + dy), quiet);
                 return;
             }
@@ -1025,6 +1044,8 @@ namespace Porchlight.App
         {
             var model = world.model;
             int w = model.width, h = model.height;
+            // Off the map in the county, on open ground: just there.
+            if (open.Length > 0 && OnFootBeyond != null && Player.Standable(at.x, at.y, open, model, world.solids, walkPaved, OnFootBeyond)) return at;
             double x = Math.Min(w - 0.2, Math.Max(0.2, at.x));
             double y = Math.Min(h - 0.2, Math.Max(0.2, at.y));
             var solids = world.solids;
@@ -1515,7 +1536,8 @@ namespace Porchlight.App
         {
             turnArrows.Clear();
             if (findPath == null) return;
-            UnityEngine.Object.Destroy(findPath.GetComponent<MeshFilter>().sharedMesh);
+            // Freed as MeshBuilder's (destroyed alone, its list of meshes made kept every one drawn since).
+            MeshBuilder.Free(findPath.GetComponent<MeshFilter>().sharedMesh);
             UnityEngine.Object.Destroy(findPath);
             findPath = null;
         }
@@ -2119,7 +2141,7 @@ namespace Porchlight.App
             {
                 double back = Pedestrian.FOLLOW_GAP + FOLLOW_SPACING * i;
                 double x = p.x - fx * back, y = p.y - fy * back;
-                if (!Player.Standable(x, y, open, world.model, world.solids, walkPaved))
+                if (!Player.Standable(x, y, open, world.model, world.solids, walkPaved, OnFootBeyond))
                 {
                     x = p.x;
                     y = p.y;
@@ -2305,7 +2327,7 @@ namespace Porchlight.App
         }
 
         Vec2 ExitBeside(Vehicle car) =>
-            Vehicle.ExitSpot(car, (x, y) => Player.Standable(x, y, open, world.model, world.solids, walkPaved)) ?? StandableNear(new Vec2(car.x, car.y));
+            Vehicle.ExitSpot(car, (x, y) => Player.Standable(x, y, open, world.model, world.solids, walkPaved, OnFootBeyond)) ?? StandableNear(new Vec2(car.x, car.y));
 
         void LeaveRide()
         {
@@ -2386,7 +2408,7 @@ namespace Porchlight.App
         {
             streetsOnly = on;
             open = WalkMask();
-            if (player != null && world != null && !OnTrain && !Player.Standable(player.x, player.y, open, world.model, world.solids, walkPaved))
+            if (player != null && world != null && !OnTrain && !Player.Standable(player.x, player.y, open, world.model, world.solids, walkPaved, OnFootBeyond))
                 Teleport(new Vec2(player.x, player.y));
         }
 
@@ -2397,19 +2419,8 @@ namespace Porchlight.App
             return WalkMaskOf(world, Hilly);
         }
 
-        /// <summary>Not into sheds or hangars, up the county's hills (`hilly`), or into the water but over a bridge or a dock.</summary>
-        static byte[] WalkMaskOf(TownWorld world, Func<double, double, bool> hilly)
-        {
-            var o = new byte[world.layout.use.Length];
-            var tiles = world.model.tiles;
-            for (int i = 0; i < o.Length; i++)
-            {
-                byte use = world.layout.use[i];
-                bool wet = Terrain.IsWater(tiles.terrain[i]) && tiles.overlay[i] == Overlay.NONE && use != Use.DOCK;
-                o[i] = use == Use.SHED || use == Use.HANGAR || wet || hilly(i % world.model.width + 0.5, i / world.model.width + 0.5) || (world.model.foreign != null && world.model.foreign[i] == TownModel.COUNTRYSIDE) ? (byte)0 : (byte)1;
-            }
-            return o;
-        }
+        /// <summary>Not into sheds or hangars, up the county's hills (`hilly`), into the water but over a bridge or a dock, or onto a station's tracks where a train stands (Player.WalkMask).</summary>
+        static byte[] WalkMaskOf(TownWorld world, Func<double, double, bool> hilly) => Player.WalkMask(world.model, world.layout, hilly);
 
         float[] SkyFloor() => SkyFloorOf(world);
 
@@ -2763,6 +2774,7 @@ namespace Porchlight.App
             {
                 double dt = Math.Min(0.05, left);
                 ErrorReporter.Where = "tick";
+                lastSlice = left - dt <= 1e-6;
                 Tick(dt);
                 left -= dt;
             }
@@ -2871,7 +2883,7 @@ namespace Porchlight.App
                 // Aboard, the train walks you instead of Update, so a jump's flight is stepped here: without it, a jump
                 // aboard never came down (stuck in the air, and unable to jump again, till you got off).
                 if (p != null && OnFoot != null && OnFoot(push, dt)) p.Fall(dt);
-                else p?.Update(push, dt, world.model, open, world.solids, walkPaved);
+                else p?.Update(push, dt, world.model, open, world.solids, walkPaved, OnFootBeyond);
             }
             UpdateDoors(dt);
             UpdateRoom();
@@ -2880,19 +2892,29 @@ namespace Porchlight.App
             if (authority)
             {
                 foreach (var q in people) if (!q.following) q.Update(dt);
-                // Traffic stops for you, everyone else and every car left at the kerb.
-                var obstacles = cars.Select(c => new Vec2(c.car.x, c.car.y)).ToList();
-                if (p != null && !InCar && room == null) obstacles.Add(new Vec2(p.x, p.y));
-                foreach (var o in others) obstacles.Add(PositionOf(o.key) ?? new Vec2(o.x, o.y));
-                obstacles.AddRange(Obstacles);
-                obstacles.AddRange(othersParkedAt.Values);
-                // Started ahead (made before you got here): on from where it was to the time now, a few ms of work
-                // a frame (a big town's minutes at once would be a long frame), then by the frame as ever.
-                if (catchUp && traffic != null)
+                // The town's traffic in steps of up to a tenth of a second, as the server's sim steps it (SimTown.TICK),
+                // however many slices a slow frame is cut into: at 5 fps a frame was four whole-town traffic steps,
+                // which made the frame slower still (beta, 15 December 2026, the web build hosting). A fast frame is
+                // one slice, stepped as before.
+                trafficOwed += dt;
+                if (trafficOwed >= TRAFFIC_STEP - 1e-9 || lastSlice)
                 {
-                    if (traffic.CatchUp(Porchlight.Life.TownClock.Now(), CATCH_UP_MS, obstacles, dt)) catchUp = false;
+                    double step = trafficOwed;
+                    trafficOwed = 0;
+                    // Traffic stops for you, everyone else and every car left at the kerb.
+                    var obstacles = cars.Select(c => new Vec2(c.car.x, c.car.y)).ToList();
+                    if (p != null && !InCar && room == null) obstacles.Add(new Vec2(p.x, p.y));
+                    foreach (var o in others) obstacles.Add(PositionOf(o.key) ?? new Vec2(o.x, o.y));
+                    obstacles.AddRange(Obstacles);
+                    obstacles.AddRange(othersParkedAt.Values);
+                    // Started ahead (made before you got here): on from where it was to the time now, a few ms of work
+                    // a frame (a big town's minutes at once would be a long frame), then by the frame as ever.
+                    if (catchUp && traffic != null)
+                    {
+                        if (traffic.CatchUp(Porchlight.Life.TownClock.Now(), CATCH_UP_MS, obstacles, step)) catchUp = false;
+                    }
+                    else traffic?.Update(step, obstacles);
                 }
-                else traffic?.Update(dt, obstacles);
             }
             else if (traffic != null)
             {
@@ -3151,11 +3173,16 @@ namespace Porchlight.App
             }
             ErrorReporter.Where = "frame:townsfolk";
             MakeAvatars(AVATARS_A_FRAME);
+            // The close camera sees nobody past its fog: those further off aren't posed, animated or skinned at all.
+            // Every townsperson out of doors was, every frame, wherever they were (hundreds in a big town, all on the
+            // web's one thread: beta, 15 December 2026).
+            double reach2 = mode == CameraMode.Close && !Overridden ? PEOPLE_REACH * PEOPLE_REACH : double.PositiveInfinity;
             for (int k = 0; k < people.Count; k++)
             {
                 var q = people[k];
                 if (avatars[k] == null) continue;
-                avatars[k].Visible = !(followersAboard && q.following) && !Deserted && !q.hidden;
+                double fx = q.x - focus.x, fz = q.y - focus.z;
+                avatars[k].Visible = !(followersAboard && q.following) && !Deserted && !q.hidden && (q.following || fx * fx + fz * fz < reach2);
                 if (!avatars[k].Visible) continue;
                 avatars[k].Update(q, dt);
                 avatars[k].SetWaving(q.waving > 0);
@@ -3173,7 +3200,7 @@ namespace Porchlight.App
             NameNear(dt);
             if (riding != null) FollowRide();
             ErrorReporter.Where = "frame:town";
-            fleet?.Update(dusk, Emptied ? Anywhere : (Func<double, double, bool>)null);
+            fleet?.Update(dusk, Emptied ? Anywhere : (Func<double, double, bool>)null, focus.x, focus.z, Math.Sqrt(reach2) + 2);
             // Running the town here: its own lights. Following the server's: as it says they stand (the
             // town's life isn't run here, so its clock and junctions stand still).
             if (traffic != null) signage?.Update(authority ? traffic.life.Now : Porchlight.Life.TownClock.Now(), dusk, authority ? null : sync);

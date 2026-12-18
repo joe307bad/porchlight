@@ -29,6 +29,7 @@
 //   dotnet run --project "unity/Tools~/Checks" -- calendar [dir]    # weekends, holidays, 180 school days, the school run, market day (CalendarCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- company [dir]     # townsfolk stopped and led about by a player: held where they're said to be, then back to their day (CompanyCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- together           # hugs, high fives and picnics: the act string, a picnic's seats, where two stand (TogetherCheck.cs)
+//   dotnet run --project "unity/Tools~/Checks" -- signs [dir]       # shops' signs on their buildings: inside their fronts, on the wall, over no door, high enough, not too big (SignsCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- parks [dir]       # the parks' benches, tables, bins and playgrounds inside their parks, clear of roads, sidewalks, buildings, trees and each other (ParksCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- parking [dir]     # every car parked at the kerb stands on a straight, clear of junctions' corners and cul-de-sacs' bulbs (ParkingCheck.cs)
 //   dotnet run --project "unity/Tools~/Checks" -- bridges [dir] [count] # the bridges' walls and parapets stop short of every street they meet (BridgeCheck.cs)
@@ -64,6 +65,7 @@ static class Program
         if (args.Length > 2 && args[0] == "traffic") return TrafficCheck(args[1], args[2]);
         if (args.Length > 0 && args[0] == "county") return CountyCheck.Run(args.Length > 1 ? args[1] : null);
         if (args.Length > 0 && args[0] == "rail") return RailCheck.Run(args.Length > 1 ? args[1] : null);
+        if (args.Length > 0 && args[0] == "roam") return RoamCheck.Run();
         if (args.Length > 0 && args[0] == "build") return BuildCheck.Run();
         if (args.Length > 0 && args[0] == "doors") return CountyCheck.Doors();
         if (args.Length > 0 && args[0] == "arrivals")
@@ -82,6 +84,7 @@ static class Program
         if (args.Length > 0 && args[0] == "displays") return ShopDisplaysCheck.Run();
         if (args.Length > 0 && args[0] == "buildingedits") return BuildingEditsCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "storefronts") return StorefrontsCheck.Run(args.Length > 1 ? args[1] : "server/towns");
+        if (args.Length > 0 && args[0] == "signs") return SignsCheck.Run(args.Length > 1 ? args[1] : "server/towns");
         if (args.Length > 0 && args[0] == "camera") return CameraCheck.Run();
         if (args.Length > 0 && args[0] == "sky") return SkyCheck.Run();
         if (args.Length > 0 && args[0] == "clock") return ClockCheck.Run();

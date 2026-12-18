@@ -32,12 +32,9 @@ namespace Porchlight.Rendering
         /// <summary>The town's flags, waved each frame (Flags.Wave, from ExploreView).</summary>
         public readonly List<FlagCloth> flags = new List<FlagCloth>();
 
-        /// <summary>Tiles a metre of the furniture stood on the buildings (a sign, a billboard, an air conditioner). Signs and billboards are drawn twice the models' size, to be read from the street.</summary>
-        const double SIGN_SCALE = 0.6, BILLBOARD_SCALE = 0.4, AC_SCALE = 0.2, FLAGPOLE_SCALE = 0.17, ROOF_FLAGPOLE_SCALE = 0.12;
-        /// <summary>The sign bracket's and billboard's panels (furniture.py: SIGN_OUT, SIGN_DROP, SIGN_W, SIGN_H; BOARD_Z, BOARD_W, BOARD_H), in metres.</summary>
-        const double SIGN_OUT = 0.62, SIGN_DROP = 0.42, SIGN_W = 0.86, SIGN_H = 0.58, SIGN_ARM_DOWN = 0.78, SIGN_DEPTH_MID = 0.59;
-        /// <summary>How far a hung sign's board keeps off the wall (tiles).</summary>
-        const double SIGN_GAP = 0.03;
+        /// <summary>Tiles a metre of the furniture stood on the buildings (a billboard, an air conditioner). Billboards are drawn twice the model's size, to be read from the street. (A shop sign's sizes are SignLayout's.)</summary>
+        const double BILLBOARD_SCALE = 0.4, AC_SCALE = 0.2, FLAGPOLE_SCALE = 0.17, ROOF_FLAGPOLE_SCALE = 0.12;
+        /// <summary>The billboard's panel (furniture.py: BOARD_Z, BOARD_W, BOARD_H), in metres.</summary>
         const double BOARD_Z = 3.1, BOARD_W = 4.4, BOARD_H = 2.1, BOARD_DEPTH_MID = -0.245;
         /// <summary>A flagpole's hoist, just under its ball (furniture.py), in metres.</summary>
         const double FLAG_HOIST = 6.95;
@@ -117,8 +114,9 @@ namespace Porchlight.Rendering
                         if (p.k == p.split / 2) AddCupola(p);
                         break;
                 }
-                AddRoofKit(p, glow, rng, id);
-                AddShopSign(p, glow, id);
+                var sign = ShopSignOf(p, id);
+                AddRoofKit(p, glow, rng, id, sign);
+                AddShopSign(p, glow, sign);
                 if (p.k == 0) AddFlag(p, windHeading, rng);
             }
             if (!glow.Empty) glow.Build("lit signs", still, false);
@@ -178,7 +176,7 @@ namespace Porchlight.Rendering
         /// What stands on a flat roof that isn't a house's: a billboard facing the street on some of the taller ones,
         /// a tank on a workshop's, and a few air conditioners, each on a cell of the roof flat all round it.
         /// </summary>
-        void AddRoofKit(Placed p, MeshBuilder glow, Rng rng, int id)
+        void AddRoofKit(Placed p, MeshBuilder glow, Rng rng, int id, ShopSign sign)
         {
             if (p.house.style == HouseStyle.House || p.house.style == HouseStyle.Church) return;
             string name = p.model.name;
@@ -196,6 +194,12 @@ namespace Porchlight.Rendering
             double level = 0;
             foreach (var f in flat) level = Math.Max(level, f.up);
             flat.RemoveAll(f => f.up < level - 0.05);
+            // Nothing under a shop's sign stood on the roof (AddShopSign), from its front to a little behind the sign.
+            if (sign != null && sign.plan.place == SignPlace.Roof)
+            {
+                double deep = p.model.size.z * p.sz;
+                flat.RemoveAll(f => (f.j + 0.5) / N * deep < sign.plan.z + 0.3);
+            }
             var used = new HashSet<(int, int)>();
             double rot = DetMath.Atan2(p.Out.x, p.Out.y);
             double cell = Math.Min(p.len, p.depth) / N;
@@ -265,52 +269,96 @@ namespace Porchlight.Rendering
             return Storefronts.Of(model.seed, buildingId, 0, kind, o.name, o.trade);
         }
 
-        /// <summary>
-        /// A shop's sign (or a civic building's), in its own style (SignBoards.Board): hung out over the sidewalk from
-        /// an iron bracket at one end of its ground floor, lit both sides, or a fascia board flat across its front
-        /// over the door. A shop's on each piece of its front (one business, a wide front); a civic building's, on its first.
-        /// </summary>
-        void AddShopSign(Placed p, MeshBuilder glow, int id)
+        /// <summary>A piece's shop sign laid out on its front (SignLayout), the shop's, and which way its model's x runs along its front.</summary>
+        sealed class ShopSign
         {
-            if (p.house.style == HouseStyle.House || p.house.style == HouseStyle.Church) return;
-            var f = ShopAt(p);
-            if (f == null || Layout.Hash(id, 82) >= (p.house.kind == BuildingKind.Shop ? 0.9 : 0.7)) return;
-            if (p.house.kind != BuildingKind.Shop && p.k != 0) return;
-            if (p.len < 0.5) return;
-            double fwd = p.depth / 2 - Porchlight.Gen.BuildingsStage.DRAWN_INSET;
+            public SignPlan plan;
+            public Storefront shop;
+            public double across;
+        }
+
+        /// <summary>
+        /// A piece's front as drawn, for a sign to be laid out on (SignLayout): its model's front (Facades) stretched as
+        /// it's drawn, with the doors and ground-floor windows its room has in it. `across`: +1 if the model's x runs
+        /// the way the piece's Along does, else -1.
+        /// </summary>
+        SignFacade FacadeOf(Placed p, out double across)
+        {
+            var a = OnModel(p, 1, 0.5, 0).at;
+            var b = OnModel(p, 0, 0.5, 0).at;
+            across = (a.x - b.x) * p.Along.x + (a.y - b.y) * p.Along.y >= 0 ? 1 : -1;
             double storey = HeightOf(p.shell.transform, p.model.ground.storey);
-            double mount = Math.Min(storey + 0.12, TopOf(p) - 0.04);
-            if (mount < 0.35) return;
-            double rot = DetMath.Atan2(p.Out.x, p.Out.y);
-            // A one-storey building has no room for a sign this size on its front: it stands on the roof, over the
-            // middle of it, facing the street, the shop's name in full.
-            if (p.house.floors <= 1 && p.house.style != HouseStyle.Office)
+            var baked = Facades.Of(p.model.name);
+            var f = baked != null ? SignFacade.Of(baked, p.sx, p.sy, p.sz, storey)
+                : SignFacade.Plain(p.model.size.x * p.sx, TopOf(p), p.model.size.z * p.sz, storey);
+            if (p.index < 0 || p.index >= rooms.Count) return f;
+            // The room's own openings (the editor's, as walked through), on the map along its front: to the front's x.
+            var room = rooms[p.index];
+            bool alongX = p.house.facing == Facing.N || p.house.facing == Facing.S;
+            double sign = across;
+            double X(double m) => sign * (alongX ? (m - p.at.x) * p.Along.x : (m - p.at.y) * p.Along.y);
+            if (room.doors != null)
+                foreach (var d in room.doors)
+                    if (d.side == p.house.facing)
+                        f.doors.Add(new FrontOpening { x0 = Math.Min(X(d.a0), X(d.a1)), x1 = Math.Max(X(d.a0), X(d.a1)), y0 = 0, y1 = d.height });
+            foreach (var w in room.windows)
+                if (w.side == p.house.facing)
+                    f.windows.Add(new FrontOpening { x0 = Math.Min(X(w.a0), X(w.a1)), x1 = Math.Max(X(w.a0), X(w.a1)), y0 = w.y0, y1 = w.y1 });
+            return f;
+        }
+
+        /// <summary>
+        /// Where a shop's sign (or a civic building's) goes on a piece, in its own style: hung out over the sidewalk from
+        /// an iron bracket beside its doors, a fascia board flat on the wall over them, or (a one-storey building's)
+        /// stood on its roof (SignLayout). A shop's on each piece of its front (one business, a wide front); a civic
+        /// building's, on its first. Null if it has none.
+        /// </summary>
+        ShopSign ShopSignOf(Placed p, int id)
+        {
+            if (p.house.style == HouseStyle.House || p.house.style == HouseStyle.Church) return null;
+            var f = ShopAt(p);
+            if (f == null || Layout.Hash(id, 82) >= (p.house.kind == BuildingKind.Shop ? 0.9 : 0.7)) return null;
+            if (p.house.kind != BuildingKind.Shop && p.k != 0) return null;
+            if (p.len < 0.5) return null;
+            var front = FacadeOf(p, out double across);
+            bool roof = p.house.floors <= 1 && p.house.style != HouseStyle.Office;
+            var plan = SignLayout.Lay(front, f.style.mount, Layout.Hash(id, 83) < 0.5 ? -1 : 1, roof);
+            return plan.place == SignPlace.None ? null : new ShopSign { plan = plan, shop = f, across = across };
+        }
+
+        /// <summary>A shop's sign (ShopSignOf) drawn in its own style (SignBoards.Board), and its bracket if it hangs from one.</summary>
+        void AddShopSign(Placed p, MeshBuilder glow, ShopSign sign)
+        {
+            if (sign == null) return;
+            var plan = sign.plan;
+            var f = sign.shop;
+            // A point on the front (x across it, z back of its front bound) on the map.
+            double fwd = p.depth / 2 - Porchlight.Gen.BuildingsStage.DRAWN_INSET;
+            Vec2 At(double x, double z) => p.Point(sign.across * x, fwd - z);
+            string full = f.name.Length <= 22 ? f.name : f.sign;
+            switch (plan.place)
             {
-                double w = Math.Min(p.len * 0.9, 3.2), ht = Math.Min(0.4, w * 0.6);
-                Board(glow, p.Point(0, 0), p.Out, TopOf(p) + ht / 2 + 0.02, w, ht, 0.03, f, f.name.Length <= 22 ? f.name : f.sign, true);
-                return;
+                case SignPlace.Roof:
+                    // Over the front of the roof, facing the street, the shop's name in full.
+                    Board(glow, At(plan.x, plan.z), p.Out, plan.y, plan.w, plan.h, 0.03, f, full, true);
+                    break;
+                case SignPlace.Fascia:
+                    // Flat on the wall, a hair in front of it.
+                    Board(glow, At(plan.x, plan.z), p.Out, plan.y, plan.w, plan.h, 0, f, full, false);
+                    break;
+                case SignPlace.Bracket:
+                {
+                    // The bracket as made (one scale every way, so its frame stays round its board): its plate's front on
+                    // the wall's face, its bounds' middle DEPTH_MID out from there, its arm ARM_DOWN over its foot.
+                    double s = plan.scale;
+                    var m = library.Get(Catalog.SIGN_BRACKET);
+                    var foot = At(plan.x, plan.wall - SignLayout.DEPTH_MID * s);
+                    Dress(p, m, foot.x, foot.y, DetMath.Atan2(p.Out.x, p.Out.y), s, s, s, plan.arm - SignLayout.ARM_DOWN * s);
+                    // The board lies along the way out from the wall: its faces look up and down the street.
+                    Board(glow, At(plan.x, plan.z), p.Along, plan.y, plan.w, plan.h, 0.02 * s, f, f.sign, true);
+                    break;
+                }
             }
-            if (f.style.mount == SignMount.Fascia)
-            {
-                // Flat on the wall just over the shop front, most of its width.
-                double w = Math.Min(p.len * 0.9, 3.2), ht = Math.Min(0.4, w * 0.6);
-                var centre = p.Point(0, fwd + 0.025);
-                Board(glow, centre, p.Out, Math.Max(ht / 2 + 0.2, storey - ht * 0.15), w, ht, 0, f, f.name.Length <= 22 ? f.name : f.sign, false);
-                return;
-            }
-            const double s = SIGN_SCALE;
-            // Out from the wall it's drawn shorter than it's tall and wide: the board, twice the model's size,
-            // hangs just clear of the wall (SIGN_GAP), not out over the street at the end of an arm twice as long.
-            const double so = (SIGN_W * s / 2 + SIGN_GAP) / SIGN_OUT;
-            var m = library.Get(Catalog.SIGN_BRACKET);
-            double side = Layout.Hash(id, 83) < 0.5 ? -1 : 1;
-            var wall = p.Point(side * (p.len / 2 - 0.16), fwd);
-            // Its footprint's middle is SIGN_DEPTH_MID out from the wall, and its arm SIGN_ARM_DOWN over its foot.
-            var foot = new Vec2(wall.x + p.Out.x * SIGN_DEPTH_MID * so, wall.y + p.Out.y * SIGN_DEPTH_MID * so);
-            Dress(p, m, foot.x, foot.y, rot, s, s, so, mount - SIGN_ARM_DOWN * s);
-            var mid = new Vec2(wall.x + p.Out.x * SIGN_OUT * so, wall.y + p.Out.y * SIGN_OUT * so);
-            // The board lies along the way out from the wall: its faces look up and down the street.
-            Board(glow, mid, p.Along, mount - SIGN_DROP * s, SIGN_W * s, SIGN_H * s, 0.02 * s, f, f.sign, true);
         }
 
         /// <summary>

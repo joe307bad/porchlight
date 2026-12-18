@@ -421,10 +421,19 @@ namespace Porchlight.Model
         /// A stretch of highway, the junction or a plot (County/RoadSpaces), not a town: null in a
         /// town. Tiles marked here aren't this space's to draw: 1, the stretch next to this one draws
         /// them (they overlap a little, so a car is on both while it crosses); COUNTRYSIDE, off the
-        /// road's verge, the county's hills are there and no car goes.
+        /// road's verge, the county's hills are there and no car goes (but you can walk its grass
+        /// where it's level); TRACKSIDE, a station's tracks where a train stands at its platform,
+        /// nobody's to walk or drive on.
         /// </summary>
         public byte[] foreign;
         public const byte COUNTRYSIDE = 2;
+        public const byte TRACKSIDE = 3;
+
+        /// <summary>
+        /// Whose tile `i` is lets you walk on it: anywhere but a station's tracks beside its platform. The countryside
+        /// off a road's verge is the county's open grass, walked on as any (its hills are closed by how high they are).
+        /// </summary>
+        public bool OnFoot(int i) => foreign == null || foreign[i] != TRACKSIDE;
 
         /// <summary>
         /// Tiles nothing's planted on (no tree, bush or rock): a station's ground and the highway's between it and the
@@ -432,12 +441,12 @@ namespace Porchlight.Model
         /// </summary>
         public bool[] bare;
 
-        /// <summary>Off a road space's verge (the countryside's, not this space's): no driving or walking there.</summary>
+        /// <summary>Off a road space's verge (the countryside's, or a station's tracks, not this space's): no driving there.</summary>
         public bool OffVerge(double x, double y)
         {
             if (foreign == null) return false;
             int tx = (int)System.Math.Floor(x), ty = (int)System.Math.Floor(y);
-            return tx >= 0 && ty >= 0 && tx < width && ty < height && foreign[ty * width + tx] == COUNTRYSIDE;
+            return tx >= 0 && ty >= 0 && tx < width && ty < height && foreign[ty * width + tx] >= COUNTRYSIDE;
         }
         /// <summary>A road space's name for signs ("North road"), or null.</summary>
         public string roadName;
