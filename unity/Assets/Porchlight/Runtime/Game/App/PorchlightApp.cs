@@ -554,39 +554,10 @@ namespace Porchlight.App
         /// <summary>`?PORCHLIGHT_MEMLOG=n`: what the game holds logged every n seconds (MemoryReport); 0: not.</summary>
         double memLog, memLogNext;
 
-        async Task GcProbeAfter()
-        {
-            for (int i = 0; i < 5; i++) await NextFrame();
-            Debug.Log($"gcprobe: 5 frames on: heap {UnityEngine.Profiling.Profiler.GetMonoHeapSizeLong() >> 20} MB, live {GC.GetTotalMemory(false) >> 20} MB, collections {GC.CollectionCount(0)}");
-        }
-
         void Start2()
         {
             memLog = double.TryParse(Env("PORCHLIGHT_MEMLOG"), out var ml) ? ml : 0;
             Porchlight.Rendering.Lean.Configure(Env);
-            // `?PORCHLIGHT_GCPROBE=n`: n MB of garbage made in one frame, to see whether the heap collects it as it goes
-            // or grows to hold it all (on the web the collector may only run between frames).
-            if (int.TryParse(Env("PORCHLIGHT_GCPROBE"), out var probeMb) && probeMb > 0)
-            {
-                long heap0 = UnityEngine.Profiling.Profiler.GetMonoHeapSizeLong();
-                int sink = 0;
-                for (int i = 0; i < probeMb; i++)
-                {
-                    var junk = new byte[1 << 20];
-                    junk[i % junk.Length] = 1;
-                    sink += junk[0];
-                    if (i % 256 == 255) Debug.Log($"gcprobe: {i + 1} MB made, heap {UnityEngine.Profiling.Profiler.GetMonoHeapSizeLong() >> 20} MB, collections {GC.CollectionCount(0)}");
-                }
-                // Small pieces too, as a town's build makes (lists, strings, closures): 64 bytes each.
-                var small = new List<object>();
-                for (int i = 0; i < probeMb * 4096; i++)
-                {
-                    small.Add(new object[6]);
-                    if (small.Count == 4096) small = new List<object>();
-                }
-                Debug.Log($"gcprobe: in one frame: heap {heap0 >> 20} -> {UnityEngine.Profiling.Profiler.GetMonoHeapSizeLong() >> 20} MB, collections {GC.CollectionCount(0)} ({sink})");
-                _ = GcProbeAfter();
-            }
             online = user != null;
             BuildApp();
             started = true;
@@ -2116,7 +2087,7 @@ namespace Porchlight.App
             if (memLog > 0 && Time.realtimeSinceStartupAsDouble >= memLogNext)
             {
                 memLogNext = Time.realtimeSinceStartupAsDouble + memLog;
-                Debug.Log("memory: " + MemoryReport.Describe(true) + (iso?.world != null ? "; town " + iso.world.Stats() : ""));
+                Debug.Log("memory: " + MemoryReport.Describe(false) + (iso?.world != null ? "; town " + iso.world.Stats() : ""));
             }
             FollowScreenScale();
             platform.Pump();

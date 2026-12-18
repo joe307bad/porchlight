@@ -24,6 +24,15 @@ namespace Porchlight.Rendering
         /// </summary>
         public static bool WarmByFrame = Web;
 
+        /// <summary>
+        /// The town's biggest meshes (its ground, roads and lit signs) kept on the GPU only once they're made, not a copy in
+        /// memory as well (COPIES).
+        /// </summary>
+        public static bool DropCopies = Web;
+
+        /// <summary>The meshes DropCopies lets go the copy of, by name (MeshBuilder.Build's).</summary>
+        public static bool Dropped(string name) => name == "ground" || name == "roads" || name == "lit signs";
+
         /// <summary>The buildings' shells combined by static batching, a second copy of every one (BATCH).</summary>
         public static bool BatchShells = true;
 
@@ -34,7 +43,8 @@ namespace Porchlight.Rendering
             LazyRooms = Flag(env("PORCHLIGHT_LEAN_ROOMS"), LazyRooms);
             BatchShells = Flag(env("PORCHLIGHT_LEAN_BATCH"), BatchShells);
             WarmByFrame = Flag(env("PORCHLIGHT_LEAN_WARM"), WarmByFrame);
-            Debug.Log($"porchlight: lean: free batched {FreeBatched}, rooms near you only {LazyRooms}, buildings batched {BatchShells}, life warmed a share a frame {WarmByFrame}");
+            DropCopies = Flag(env("PORCHLIGHT_LEAN_COPIES"), DropCopies);
+            Debug.Log($"porchlight: lean: free batched {FreeBatched}, rooms near you only {LazyRooms}, buildings batched {BatchShells}, life warmed a share a frame {WarmByFrame}, copies dropped {DropCopies}");
         }
 
         static bool Flag(string v, bool otherwise) => v == "1" ? true : v == "0" ? false : otherwise;

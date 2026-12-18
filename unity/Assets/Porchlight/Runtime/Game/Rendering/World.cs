@@ -405,6 +405,22 @@ namespace Porchlight.Rendering
                 tops.TrimExcess();
                 yield return "batching";
             }
+            // The biggest of the town's own meshes still drawn as they are, their copy in memory let go (on the web, the
+            // wasm heap: Bransel's lit signs alone were 53 MB): nothing reads them back or changes them once they're made.
+            // Not the roofs (Weather reads those back for snow), nor any with a collider (WorldParts' solids).
+            if (Lean.DropCopies)
+            {
+                var keep = new HashSet<Mesh>();
+                foreach (var r in roofs) keep.Add(r.mesh);
+                foreach (var c in root.GetComponentsInChildren<MeshCollider>(true)) keep.Add(c.sharedMesh);
+                foreach (var f in still.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    var m = f.sharedMesh;
+                    if (m == null || !m.isReadable || keep.Contains(m) || !MeshBuilder.Made(m) || !Lean.Dropped(m.name)) continue;
+                    m.UploadMeshData(true);
+                }
+                yield return "batching";
+            }
         }
 
         /// <summary>Whether room `id` is furnished (its interior built).</summary>

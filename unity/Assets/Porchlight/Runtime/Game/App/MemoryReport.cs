@@ -58,7 +58,10 @@ namespace Porchlight.App
             return $"meshes {gpu / MB:0} MB, {cpu / MB:0} MB of it readable (in the heap) [{sb}]";
         }
 
-        /// <summary>A line on it all. `collect`: a full collection first, so the managed figure is what's live.</summary>
+        /// <summary>
+        /// A line on it all. `collect`: a full collection first, so the managed figure is what's live (not on the web: its
+        /// collector only runs between frames, so asked in a frame it frees nothing).
+        /// </summary>
         public static string Describe(bool collect)
         {
             long before = GC.GetTotalMemory(false);
