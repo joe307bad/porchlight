@@ -380,7 +380,9 @@ namespace Porchlight.Rendering
             foreach (var f in parts)
             {
                 var m = f.sharedMesh;
-                if (m == null) continue;
+                // One that would fill a batch alone (the ground, the roads) is drawn as it is: batched it's only copied,
+                // seconds of a frame for nothing.
+                if (m == null || m.vertexCount >= BATCH_CORNERS) continue;
                 share.Add(f);
                 corners += m.vertexCount;
                 if (share.Count < BATCH_A_PART && corners < BATCH_CORNERS) continue;

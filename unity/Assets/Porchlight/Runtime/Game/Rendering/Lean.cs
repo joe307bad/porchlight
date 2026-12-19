@@ -73,8 +73,13 @@ namespace Porchlight.Rendering
             }
         }
 
-        /// <summary>The buildings' shells combined by static batching, a second copy of every one (BATCH).</summary>
-        public static bool BatchShells = true;
+        /// <summary>
+        /// The buildings' shells combined by static batching, a second copy of every one (BATCH). Not on the web: there it
+        /// drew no fewer calls than instancing the models does (static batches still draw each building's range of
+        /// their own), and Porchlight's took 26 s of the frames you drove towards it in, steps of up to 3 s, and 700 MB
+        /// of the GPU's memory (beta, 18 December 2026).
+        /// </summary>
+        public static bool BatchShells = !Web;
 
         /// <summary>
         /// The share of each frame the garbage collector is given (GC). The web build collects only between frames, a slice
