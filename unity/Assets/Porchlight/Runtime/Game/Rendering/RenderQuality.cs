@@ -39,8 +39,8 @@
 // Each tier also films the portraits beside the minimap less often on the web
 // (Portraits.FilmEvery): two more cameras, each culling the whole scene. And
 // on the web the close camera stops at its fog's end (EndAtTheFog). Up in the
-// air over a town the view opens out to the open country's haze: natively
-// always, on the web only at tier 2 or above (SEE_FAR).
+// air over a town the view opens out to the open country's haze at every tier
+// (ExploreView.SeeFarAloft): what's far off is thinned instead, not hidden in fog.
 
 using System;
 using UnityEngine;
@@ -74,8 +74,6 @@ namespace Porchlight.Rendering
             new Tier { pixels = 0, msaa = 4, hdr = true, post = true, shadows = true, softness = SoftShadowQuality.UsePipelineSettings, cascades = 2, closeShadows = 110, overheadShadows = 110 },
         };
         const int TOP = 3, WEB_START = 2;
-        /// <summary>The lowest tier that still sees clear across a town from the air (ExploreView.SeeFarAloft): the web's start.</summary>
-        public const int SEE_FAR = WEB_START;
 
         /// <summary>A judgement's frames (s), and how often one's made.</summary>
         const float SPAN = 2f, EVERY = 1f;
