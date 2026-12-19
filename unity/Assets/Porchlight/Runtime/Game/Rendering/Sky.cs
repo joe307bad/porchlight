@@ -100,6 +100,11 @@ namespace Porchlight.Rendering
         /// and the haze it fades into is a touch greyer than the sky, so the land meets the sky at a horizon.
         /// </summary>
         public static bool OpenCountry;
+        /// <summary>
+        /// Up in the air over a town (ExploreView says so, where the frame rate allows it): the view opens out as it
+        /// does over the open country, so a town's seen clear across from a plane, not only on the way in to it.
+        /// </summary>
+        public static bool Aloft;
         /// <summary>The open country's fog (tiles): where it starts and where it's thick.</summary>
         const float OPEN_NEAR = 120, OPEN_FAR = 650;
         /// <summary>How far into the open view it is (eased, so it doesn't snap on the way out of a town).</summary>
@@ -169,7 +174,7 @@ namespace Porchlight.Rendering
         public void Update(double dusk, bool night, bool fog, double fogNear, double fogFar, Vector3 focus,
             IReadOnlyList<Lamp> lamps, IReadOnlyList<double> levels, Vector3? roomLight)
         {
-            open = Mathf.MoveTowards(open, OpenCountry && roomLight == null ? 1 : 0, Time.deltaTime * 0.5f);
+            open = Mathf.MoveTowards(open, (OpenCountry || Aloft) && roomLight == null ? 1 : 0, Time.deltaTime * 0.5f);
             float o = open * open * (3 - 2 * open);
             if (o > 0)
             {

@@ -2169,6 +2169,16 @@ namespace Porchlight.App
 
         bool RidingAloft => riding != null && player != null && player.lift > RIDE_AIRBORNE;
 
+        /// <summary>
+        /// Up in the air (at the controls of a plane, or riding in one) with the close camera following: the town's
+        /// fog opens out to the open country's (Sky.Aloft), so it's seen clear across. Natively always; on the web
+        /// while the frame rate keeps the quality at the tier it starts at or above (RenderQuality), not once it's dropped.
+        /// </summary>
+        bool SeeFarAloft =>
+            mode == CameraMode.Close && !Overridden
+            && ((driving != null && cars[driving.Value].car.Airborne) || RidingAloft)
+            && (RenderQuality.Current < 0 || RenderQuality.Current >= RenderQuality.SEE_FAR);
+
         public bool ToggleCar()
         {
             bool was = InCar;
@@ -3235,7 +3245,9 @@ namespace Porchlight.App
             // The close camera sees nobody past its fog: those further off aren't posed, animated or skinned at all.
             // Every townsperson out of doors was, every frame, wherever they were (hundreds in a big town, all on the
             // web's one thread: beta, 15 December 2026).
-            double reach2 = mode == CameraMode.Close && !Overridden ? PEOPLE_REACH * PEOPLE_REACH : double.PositiveInfinity;
+            // Up in the air with the view opened out, as far as its haze reaches.
+            double peopleReach = SeeFarAloft ? Math.Max(PEOPLE_REACH, RenderSettings.fogEndDistance + CHASE_MAX + 4) : PEOPLE_REACH;
+            double reach2 = mode == CameraMode.Close && !Overridden ? peopleReach * peopleReach : double.PositiveInfinity;
             for (int k = 0; k < people.Count; k++)
             {
                 var q = people[k];
@@ -3748,6 +3760,7 @@ namespace Porchlight.App
             // The town's flags, in a breeze that freshens as the sky clouds over.
             Flags.Wave(world.flags, t, 0.35 + 0.6 * (weather?.Overcast ?? 0));
             sky.Overcast = weather?.Overcast ?? 0;
+            Sky.Aloft = SeeFarAloft;
             sky.Update(dusk, Dark, mode == CameraMode.Close || Overridden, FOG_NEAR, FOG_FAR, WorldOf(focus.x, 0, focus.z), world.lamps, lampLevels, roomLight);
             // Televisions: a cold blue flicker in a few windows, each group to its own programme.
             for (int g = 0; g < world.screens.Count; g++)
