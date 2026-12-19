@@ -61,6 +61,13 @@ namespace Porchlight.Rendering
             camera.layerCullSpherical = true;
         }
 
+        /// <summary>`t` and everything under it on the details' layer.</summary>
+        public static void Layer(Transform t)
+        {
+            t.gameObject.layer = DETAIL_LAYER;
+            for (int i = 0; i < t.childCount; i++) Layer(t.GetChild(i));
+        }
+
         /// <summary>Everything under `group` on the details' layer, a share at a time.</summary>
         public static IEnumerable<int> Detail(Transform group, int perShare = 4000)
         {

@@ -243,6 +243,32 @@ namespace Porchlight.Rendering
         /// <summary>The town's parts, built in turn: each one's name once it's done.</summary>
         public IEnumerable<string> Build()
         {
+            // The town's drawn as it grows (a town ahead, seen from the highway): its details go on their layer as
+            // they're made, not only once it's done (Lean.DetailReach), or a town built over minutes is drawn whole.
+            var layered = new Dictionary<Transform, int>();
+            foreach (var part in Parts())
+            {
+                if (Lean.DetailReach > 0 && root != null) LayerDetails(layered);
+                yield return part;
+            }
+        }
+
+        /// <summary>The children of the town's groups of details made since last time, on the details' layer.</summary>
+        void LayerDetails(Dictionary<Transform, int> layered)
+        {
+            for (int g = 0; g < root.transform.childCount; g++)
+            {
+                var group = root.transform.GetChild(g);
+                if (!Lean.IsDetail(group.name)) continue;
+                layered.TryGetValue(group, out var from);
+                int n = group.childCount;
+                for (int i = from; i < n; i++) Lean.Layer(group.GetChild(i));
+                layered[group] = n;
+            }
+        }
+
+        IEnumerable<string> Parts()
+        {
             var rng = new Rng($"{model.seed}::iso");
             // The ground's tiles worked out off the main thread too, where there are threads (waited for, so
             // the town's random numbers come out in the same order).
@@ -407,7 +433,8 @@ namespace Porchlight.Rendering
                 tops.TrimExcess();
                 yield return "batching";
             }
-            // Its details on their own layer, which the close camera draws only so far (Lean.DetailReach).
+            // Its details on their own layer, which the close camera draws only so far (Lean.DetailReach): all of them,
+            // with whatever was added under one already layered.
             foreach (Transform group in root.transform)
                 if (Lean.IsDetail(group.name))
                     foreach (var detailShare in Lean.Detail(group)) yield return "detail";
