@@ -955,6 +955,8 @@ namespace Porchlight.App
                 }
                 catch (Exception err)
                 {
+                    // Which space and which part: the web build's exceptions come with no stack to say.
+                    Debug.LogError($"county: {b.space.name ?? b.space.kind.ToString()} didn't build ({phase ?? b.part}): {err.GetType().Name}: {err.Message}");
                     Debug.LogException(err);
                     if (b.grownFrom != null && !b.grownFrom.Ready) kept.Remove(b.space.townKey);
                     b.world?.Dispose();

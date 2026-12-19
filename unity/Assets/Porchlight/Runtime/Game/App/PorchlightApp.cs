@@ -673,8 +673,19 @@ namespace Porchlight.App
             bool north = Env("PORCHLIGHT_SMOKE_NORTH") == "1";
             if (north)
             {
-                placed.Add(new PlacedTown { place = Place.Mine1, name = "Mine one", key = "seed=mine-one&width=160&height=160&waterFraction=0.08&townRadius=0.45&roadDensity=0.8&buildingDensity=0.8", width = 160, height = 160 });
-                placed.Add(startNorth
+                // PORCHLIGHT_SMOKE_MINE1, _MINE2: a player's own towns' keys there (an edited one's skeleton fetched first).
+                async Task<PlacedTown> Mine(Place place, string name, string key)
+                {
+                    await FetchSkeleton(key);
+                    var p = ParseUrlState(key).@params;
+                    return new PlacedTown { place = place, name = name, key = key, width = (int)p.width, height = (int)p.height };
+                }
+                var mine1 = Env("PORCHLIGHT_SMOKE_MINE1");
+                var mine2 = Env("PORCHLIGHT_SMOKE_MINE2");
+                placed.Add(!string.IsNullOrEmpty(mine1) ? await Mine(Place.Mine1, "Mine one", mine1)
+                    : new PlacedTown { place = Place.Mine1, name = "Mine one", key = "seed=mine-one&width=160&height=160&waterFraction=0.08&townRadius=0.45&roadDensity=0.8&buildingDensity=0.8", width = 160, height = 160 });
+                placed.Add(!string.IsNullOrEmpty(mine2) ? await Mine(Place.Mine2, "Mine two", mine2)
+                    : startNorth
                     ? new PlacedTown { place = Place.Mine2, name = "Mine two", key = TownKey, width = model.width, height = model.height }
                     : new PlacedTown { place = Place.Mine2, name = "Mine two", key = "seed=mine-two&width=192&height=176&waterFraction=0.06&townRadius=0.45&roadDensity=0.9&buildingDensity=0.9&innerCity=0.5", width = 192, height = 176 });
             }
@@ -921,6 +932,7 @@ namespace Porchlight.App
             ShowLoader("town", null);
             if (!string.IsNullOrEmpty(smokeKey))
             {
+                await FetchSkeleton(smokeKey);
                 var st = ParseUrlState(smokeKey);
                 await Run(RegenerateSteps(st.seed, st.@params), "town/");
             }
