@@ -15,11 +15,21 @@
 // ("auto"); PORCHLIGHT_SRP_BATCHER=1 or 0 turns URP's SRP batcher on or off, to
 // compare in a profile.
 //
-//   tier  3D pixels         MSAA  HDR+bloom  post  shadows (close / overhead)
-//   3     the screen's      4x    yes        yes   soft, 2 cascades, 110 / 110  (as built: native)
-//   2     1 per CSS pixel   4x    yes        yes   soft, 1 cascade,   80 / 110  (where the web starts)
-//   1     0.85 per CSS px   2x    no         yes   hard, 1 cascade,   60 / 100
-//   0     0.7 per CSS px    off   no         no    none
+//   tier  3D pixels         MSAA      HDR+bloom  post  shadows (close / overhead)
+//   3     the screen's      4x        yes        yes   soft, 2 cascades, 110 / 110  (as built: native)
+//   2     1 per CSS pixel   4x        yes        yes   soft, 1 cascade,   80 / 110  (where the web starts)
+//   1     0.85 per CSS px   2x+FXAA   no         yes   soft (low), 1 cascade, 60 / 100
+//   0     0.7 per CSS px    FXAA      no         yes   none
+//
+// Below tier 2 the edges are kept smooth the cheap way: FXAA, one pass over
+// the finished picture (URP's, on the town's camera), where 2x MSAA alone left
+// buildings' edges stepped and tier 0's none left them jagged and crawling as
+// the camera moved, and worse for the picture being stretched up from fewer
+// pixels. FXAA needs post-processing on, so tier 0 keeps it (bloom stays off
+// with HDR), and with it the tonemapping, so dropping to it no longer shifts the
+// colours. Tier 1's shadows stay soft, on the cheapest filter (Low: four
+// bilinear taps, about a hard shadow's cost) rather than hard, whose stepped
+// edges ran along every wall and roof.
 //
 // The close camera's fog is thick by 60 tiles, so a shadow further off than
 // that is never seen (out in open country the view goes further: there, far
@@ -46,19 +56,22 @@ namespace Porchlight.Rendering
             /// <summary>The 3D view's pixels per CSS pixel (0: the screen's own, render scale 1).</summary>
             public float pixels;
             public int msaa;
+            /// <summary>FXAA on the town's camera (needs post).</summary>
+            public bool fxaa;
             public bool hdr, post, shadows;
-            public LightShadows sun;
+            /// <summary>The sun's soft shadows' filter (UsePipelineSettings: the pipeline's, as built).</summary>
+            public SoftShadowQuality softness;
             public int cascades;
             public float closeShadows, overheadShadows;
         }
 
         static readonly Tier[] Tiers =
         {
-            new Tier { pixels = 0.7f, msaa = 1, hdr = false, post = false, shadows = false, sun = LightShadows.Hard, cascades = 1, closeShadows = 0, overheadShadows = 0 },
-            new Tier { pixels = 0.85f, msaa = 2, hdr = false, post = true, shadows = true, sun = LightShadows.Hard, cascades = 1, closeShadows = 60, overheadShadows = 100 },
-            new Tier { pixels = 1f, msaa = 4, hdr = true, post = true, shadows = true, sun = LightShadows.Soft, cascades = 1, closeShadows = 80, overheadShadows = 110 },
+            new Tier { pixels = 0.7f, msaa = 1, fxaa = true, hdr = false, post = true, shadows = false, softness = SoftShadowQuality.Low, cascades = 1, closeShadows = 0, overheadShadows = 0 },
+            new Tier { pixels = 0.85f, msaa = 2, fxaa = true, hdr = false, post = true, shadows = true, softness = SoftShadowQuality.Low, cascades = 1, closeShadows = 60, overheadShadows = 100 },
+            new Tier { pixels = 1f, msaa = 4, hdr = true, post = true, shadows = true, softness = SoftShadowQuality.UsePipelineSettings, cascades = 1, closeShadows = 80, overheadShadows = 110 },
             // Filled from the pipeline as built (Start).
-            new Tier { pixels = 0, msaa = 4, hdr = true, post = true, shadows = true, sun = LightShadows.Soft, cascades = 2, closeShadows = 110, overheadShadows = 110 },
+            new Tier { pixels = 0, msaa = 4, hdr = true, post = true, shadows = true, softness = SoftShadowQuality.UsePipelineSettings, cascades = 2, closeShadows = 110, overheadShadows = 110 },
         };
         const int TOP = 3, WEB_START = 2;
         /// <summary>The lowest tier that still sees clear across a town from the air (ExploreView.SeeFarAloft): the web's start.</summary>
@@ -84,8 +97,10 @@ namespace Porchlight.Rendering
         readonly float[] retryAt = new float[Tiers.Length];
         readonly int[] failures = new int[Tiers.Length];
         readonly float[] scratch = new float[Porchlight.App.FrameStats.CAPACITY];
-        /// <summary>What this turned off on the town's camera and its sun, to give back when a tier has it again.</summary>
-        bool postOff, shadowsOff, sunHardened;
+        /// <summary>What this turned off (or on) on the town's camera, to give back when a tier has it as built again.</summary>
+        bool postOff, shadowsOff, fxaaOn;
+        Light sunSeen;
+        UniversalAdditionalLightData sunData;
 
         /// <summary>The tier now (0-3) while it's being changed, or -1 (the look as built).</summary>
         public static int Current { get; private set; } = -1;
@@ -166,7 +181,7 @@ namespace Porchlight.Rendering
             Current = tier;
             settledAt = Time.unscaledTime + SPAN;
             slowRuns = fastRuns = 0;
-            Debug.Log($"porchlight: quality {tier} (render scale {asset.renderScale:0.##}, MSAA {t.msaa}x, HDR {(t.hdr ? "on" : "off")}, shadows {(t.shadows ? t.cascades + " cascade(s)" : "off")})");
+            Debug.Log($"porchlight: quality {tier} (render scale {asset.renderScale:0.##}, MSAA {t.msaa}x{(t.fxaa ? " + FXAA" : "")}, HDR {(t.hdr ? "on" : "off")}, shadows {(t.shadows ? t.cascades + " cascade(s)" : "off")})");
         }
 
         void LateUpdate()
@@ -202,19 +217,28 @@ namespace Porchlight.Rendering
                 viewData.renderShadows = true;
                 shadowsOff = false;
             }
+            if (t.fxaa)
+            {
+                if (viewData.antialiasing == AntialiasingMode.None)
+                {
+                    viewData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+                    fxaaOn = true;
+                }
+            }
+            else if (fxaaOn)
+            {
+                viewData.antialiasing = AntialiasingMode.None;
+                fxaaOn = false;
+            }
             var sun = RenderSettings.sun;
             if (sun != null)
             {
-                if (t.sun == LightShadows.Hard && sun.shadows == LightShadows.Soft)
+                if (sun != sunSeen)
                 {
-                    sun.shadows = LightShadows.Hard;
-                    sunHardened = true;
+                    sunSeen = sun;
+                    sunData = sun.GetUniversalAdditionalLightData();
                 }
-                else if (t.sun == LightShadows.Soft && sunHardened)
-                {
-                    sun.shadows = LightShadows.Soft;
-                    sunHardened = false;
-                }
+                if (sunData != null && sunData.softShadowQuality != t.softness) sunData.softShadowQuality = t.softness;
             }
             float reach = view.orthographic ? t.overheadShadows : t.closeShadows;
             if (t.shadows && asset.shadowDistance != reach) asset.shadowDistance = reach;
