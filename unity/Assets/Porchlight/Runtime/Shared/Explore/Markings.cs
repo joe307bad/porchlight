@@ -136,7 +136,11 @@ namespace Porchlight.Explore
         }
 
         /// <summary>The pieces of an edge line that are really at the street's edge (no nearer its middle than its half width).</summary>
-        static List<List<Vec2>> OnEdge(List<Vec2> line, RoadStroke r) => Pieces(line, q => Geo.DistToPolyline(q, r.points) < r.width / 2 - ON_EDGE);
+        static List<List<Vec2>> OnEdge(List<Vec2> line, RoadStroke r, Geo.PolylineIndex road)
+        {
+            double inside = r.width / 2 - ON_EDGE;
+            return Pieces(line, q => road.Dist(q, inside) < inside);
+        }
 
         /// <summary>
         /// The pieces of a line away from where it's `off`: its own points (as many as it had), each long stretch
@@ -223,6 +227,13 @@ namespace Porchlight.Explore
             double bulb = Gen.Raster.BulbRadius(model.@params);
             bool Bulb(int road, bool atEnd) => layout.bulbs.Exists(q => q.edge == road && q.atEnd == atEnd);
             const double LANE = Gen.DesignStage.LANE;
+            // Each street's segments by where they are, made once for all the questions of how near a point is to it.
+            var indexes = new Dictionary<RoadStroke, Geo.PolylineIndex>();
+            Geo.PolylineIndex Index(RoadStroke s)
+            {
+                if (!indexes.TryGetValue(s, out var ix)) indexes[s] = ix = new Geo.PolylineIndex(s.points);
+                return ix;
+            }
             for (int ri = 0; ri < layout.roads.Count; ri++)
             {
                 if ((ri + 1) % roadsAStep == 0) yield return "marks";
@@ -236,7 +247,11 @@ namespace Porchlight.Explore
                 bool Off(Vec2 q)
                 {
                     foreach (var (at, radius) in rings) if (Geo.Dist(q, at) < radius + RING_OUT + 0.15) return true;
-                    foreach (var s in near) if (Geo.DistToPolyline(q, s.points) < s.width / 2 + CLEAR) return true;
+                    foreach (var s in near)
+                    {
+                        double clear = s.width / 2 + CLEAR;
+                        if (Index(s).Dist(q, clear) < clear) return true;
+                    }
                     return false;
                 }
                 if (rings.Count > 0 || near.Count > 0) KeepOff(marks, first, Off);
@@ -260,7 +275,7 @@ namespace Porchlight.Explore
                 {
                     var middle = Geo.SubPolyline(r.points, e0, e1);
                     foreach (int side in new[] { 1, -1 })
-                        foreach (var piece in OnEdge(Layout.OffsetPolyline(middle, side * r.width / 2), r))
+                        foreach (var piece in OnEdge(Layout.OffsetPolyline(middle, side * r.width / 2), r, Index(r)))
                             marks.Add(new Mark { kind = MarkKind.EdgeLine, road = ri, points = piece, width = EDGE_WIDTH });
                 }
 

@@ -79,9 +79,10 @@ namespace Porchlight.Life
 
         public readonly TownModel model;
         public readonly TownZoning zoning;
-        public readonly RoadNet net;
-        public readonly Router router;
-        public readonly Walkways walkways;
+        // Made as the town's life is (MakeSteps), a share at a time where there are no threads: so not readonly.
+        public RoadNet net { get; private set; }
+        public Router router { get; private set; }
+        public Walkways walkways { get; private set; }
         public readonly LifeOptions options;
         public readonly string seed;
         /// <summary>The seed as a number, the same on every machine (string.GetHashCode isn't).</summary>
@@ -89,7 +90,7 @@ namespace Porchlight.Life
 
         public readonly List<Car> cars = new List<Car>();
         public readonly List<Person> people = new List<Person>();
-        readonly Queue[] queues;
+        Queue[] queues;
         readonly EventQueue events = new EventQueue();
 
         /// <summary>The moment the town's life has reached (ms since 1970).</summary>
@@ -108,14 +109,15 @@ namespace Porchlight.Life
         public bool Started { get; private set; }
 
         /// <summary>The wire's slots: what's drawn in each.</summary>
-        public readonly Pose[] carSlots, personSlots;
+        public Pose[] carSlots { get; private set; }
+        public Pose[] personSlots { get; private set; }
         readonly Stack<int> freeCarSlots = new Stack<int>(), freePersonSlots = new Stack<int>();
         /// <summary>Slots the player's taken (their car): not given to anyone else until let go.</summary>
         readonly HashSet<int> takenSlots = new HashSet<int>();
         /// <summary>Buses' slots come last, drawn as a bus.</summary>
-        public readonly int busSlotsFrom;
+        public int busSlotsFrom { get; private set; }
         /// <summary>The service vehicles' slots (one each: bin lorries, then emergency vehicles) start here, after the buses'.</summary>
-        public readonly int serviceSlotsFrom;
+        public int serviceSlotsFrom { get; private set; }
 
         /// <summary>The model slot `slot` is drawn as: a bus's or a service vehicle's own, or null (any car: the drawing picks).</summary>
         public string SlotModel(int slot)
@@ -125,7 +127,24 @@ namespace Porchlight.Life
             return null;
         }
 
-        public TownLife(TownModel model, IsoLayout layout, TownZoning zoning, LifeOptions options = null)
+        public TownLife(TownModel model, IsoLayout layout, TownZoning zoning, LifeOptions options = null) : this(model, zoning, options)
+        {
+            foreach (var _ in MakeSteps(layout)) { }
+        }
+
+        /// <summary>
+        /// The same, a share at a time (for the web, which has no threads), then `done` with it. Made in one go,
+        /// Bransel's (2,229 buildings of flats) was 0.6 s and 260 MB of garbage in a frame: the web build only collects
+        /// between frames, so its heap grew by all of it, for good (beta, 18 December 2026).
+        /// </summary>
+        public static IEnumerable<string> Steps(TownModel model, IsoLayout layout, TownZoning zoning, LifeOptions options, Action<TownLife> done)
+        {
+            var life = new TownLife(model, zoning, options);
+            foreach (var part in life.MakeSteps(layout)) yield return part;
+            done(life);
+        }
+
+        TownLife(TownModel model, TownZoning zoning, LifeOptions options)
         {
             this.model = model;
             this.zoning = zoning;
@@ -138,15 +157,21 @@ namespace Porchlight.Life
                 sh *= 1099511628211UL;
             }
             seedHash = (long)sh;
-            net = new RoadNet(model, layout);
+        }
+
+        IEnumerable<string> MakeSteps(IsoLayout layout)
+        {
+            foreach (var part in RoadNet.Steps(model, layout, n => net = n)) yield return "roads " + part;
             router = new Router(net);
-            walkways = new Walkways(layout.sidewalks ?? new SidewalkNetwork(), net);
+            foreach (var part in Walkways.Steps(layout.sidewalks ?? new SidewalkNetwork(), net, w => walkways = w)) yield return "walkways " + part;
             queues = new Queue[net.lanes.Count + net.movements.Count];
             for (int i = 0; i < queues.Length; i++) queues[i] = new Queue { length = SegLength(i) };
             spotHolder = new int[net.spots.Count];
             for (int i = 0; i < spotHolder.Length; i++) spotHolder[i] = -1;
             MakeMarket();
-            MakePeople();
+            yield return "market";
+            foreach (var part in PeopleSteps()) yield return part;
+            yield return "people";
             MakeBusRoute();
             if (this.options.vans) MakeVans();
             if (this.options.services) MakeServices();
@@ -194,17 +219,32 @@ namespace Porchlight.Life
         /// </summary>
         public void Start(long moment)
         {
+            Begin(moment);
+            RunUntil(moment);
+        }
+
+        /// <summary>
+        /// Start, but not yet run up to `moment`: everyone where their day has them at its warm-up's start, for RunUntil
+        /// to bring on a share at a time (Traffic.CatchUp). Bransel's warm-up in one go was 3 s and 800 MB of garbage.
+        /// </summary>
+        public void Begin(long moment)
+        {
+            foreach (var _ in BeginSteps(moment)) { }
+        }
+
+        /// <summary>Begin, a share at a time (everyone settled a few thousand a share): Bransel's was 0.3 s at once.</summary>
+        public IEnumerable<string> BeginSteps(long moment)
+        {
             Started = true;
             long from = moment - options.warmup;
             Now = from;
-            Settle(from);
+            foreach (var part in SettleSteps(from)) yield return part;
             StartBuses(from);
             StartVans(from);
             StartServices(from);
             Schedule(K_SWEEP, 0, from + TownClock.MINUTE);
             countedSince = from;
             Schedule(K_RETIME, 0, NextQuarter(from));
-            RunUntil(moment);
         }
 
         /// <summary>Everything that happens up to `moment`, in order.</summary>

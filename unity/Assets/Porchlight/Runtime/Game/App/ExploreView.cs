@@ -238,6 +238,8 @@ namespace Porchlight.App
         StreetLife streets;
         /// <summary>The traffic was started ahead (StreetLife.started): run here, it's first caught up to the time now...</summary>
         bool catchUp;
+        /// <summary>The town's life being begun (or made again and begun) a share a frame, where that's seconds at once (Lean.WarmByFrame).</summary>
+        IEnumerator<string> lifeSteps;
         /// <summary>...this much work (ms) a frame (Traffic.CatchUp).</summary>
         const double CATCH_UP_MS = 4;
         CameraMode mode = CameraMode.Iso;
@@ -458,6 +460,7 @@ namespace Porchlight.App
             market = null;
             traffic = null;
             catchUp = false;
+            lifeSteps = null;
             streets = null;
             SetNameTag(null);
             naming = null;
@@ -511,7 +514,11 @@ namespace Porchlight.App
             snap = true;
             Ways();
             yield return "ways";
-            Populate();
+            // Its traffic a part at a time: in one go, Bransel's was 0.6 s and 260 MB of garbage in a frame on the web.
+            Traffic fresh = null;
+            if (!model.IsRoad)
+                foreach (var part in StreetLife.NewTrafficSteps(model, world.layout, t => fresh = t)) yield return "traffic " + part;
+            Populate(null, fresh);
             yield return "people";
             weather = new Weather(world) { Rain = wantRain, Snow = wantSnow };
             foreach (var step in weather.Settle()) yield return step;
@@ -573,10 +580,11 @@ namespace Porchlight.App
         }
 
         /// <summary>The town's traffic and townsfolk (a stretch of highway, the junction or a plot has none).</summary>
-        void Populate(StreetLife made = null)
+        void Populate(StreetLife made = null, Traffic fresh = null)
         {
             var model = world.model;
             catchUp = false;
+            lifeSteps = null;
             if (model.IsRoad)
             {
                 traffic = null;
@@ -605,7 +613,7 @@ namespace Porchlight.App
             }
             if (traffic == null)
             {
-                traffic = StreetLife.NewTraffic(model, world.layout);
+                traffic = fresh ?? StreetLife.NewTraffic(model, world.layout);
                 fleet = new Fleet(traffic, library, world.root.transform);
                 signage = new Signage(traffic.life.net, library, world.root.transform);
                 market = new MarketStalls(model, traffic.life.market, library, world.root.transform);
@@ -1176,8 +1184,14 @@ namespace Porchlight.App
             if (!authority || world == null) return;
             // Carry on from where the host had everyone.
             // The town's life from everyone's day at the time now (the cars and walkers start from where their days have them).
-            traffic?.Restart(Porchlight.Life.TownClock.Now());
-            catchUp = false;
+            // Where that in one frame would be seconds (the web: Lean.WarmByFrame), made again, begun and caught up a share a
+            // frame (the town as the host had it meanwhile).
+            if (Lean.WarmByFrame)
+            {
+                lifeSteps = traffic?.RestartSteps(Porchlight.Life.TownClock.Now()).GetEnumerator();
+                catchUp = traffic != null;
+            }
+            else traffic?.Restart(Porchlight.Life.TownClock.Now());
             foreach (var q in people) q.Rejoin(world.sidewalks);
             sync.Clear();
         }
@@ -2897,7 +2911,8 @@ namespace Porchlight.App
                 // which made the frame slower still (beta, 15 December 2026, the web build hosting). A fast frame is
                 // one slice, stepped as before.
                 trafficOwed += dt;
-                if (trafficOwed >= TRAFFIC_STEP - 1e-9 || lastSlice)
+                // Catching up (started ahead, or warming up a share a frame: Lean.WarmByFrame), every frame till it's there.
+                if (trafficOwed >= TRAFFIC_STEP - 1e-9 || lastSlice || catchUp)
                 {
                     double step = trafficOwed;
                     trafficOwed = 0;
@@ -2907,9 +2922,26 @@ namespace Porchlight.App
                     foreach (var o in others) obstacles.Add(PositionOf(o.key) ?? new Vec2(o.x, o.y));
                     obstacles.AddRange(Obstacles);
                     obstacles.AddRange(othersParkedAt.Values);
+                    // Not started yet, where starting it in one frame would be seconds (the web): begun a share a frame,
+                    // then caught up as below.
+                    if (traffic != null && lifeSteps == null && !traffic.life.Started && Lean.WarmByFrame)
+                    {
+                        lifeSteps = traffic.BeginSteps(Porchlight.Life.TownClock.Now()).GetEnumerator();
+                        catchUp = true;
+                    }
+                    if (lifeSteps != null)
+                    {
+                        var begun = System.Diagnostics.Stopwatch.StartNew();
+                        while (begun.Elapsed.TotalMilliseconds < CATCH_UP_MS)
+                            if (!lifeSteps.MoveNext())
+                            {
+                                lifeSteps = null;
+                                break;
+                            }
+                    }
                     // Started ahead (made before you got here): on from where it was to the time now, a few ms of work
                     // a frame (a big town's minutes at once would be a long frame), then by the frame as ever.
-                    if (catchUp && traffic != null)
+                    else if (catchUp && traffic != null)
                     {
                         if (traffic.CatchUp(Porchlight.Life.TownClock.Now(), CATCH_UP_MS, obstacles, step)) catchUp = false;
                     }
@@ -2976,20 +3008,47 @@ namespace Porchlight.App
             ShowInteriors();
         }
 
-        /// <summary>Only the rooms near you are drawn: every one in the town at once was a lot of draw calls for windows too far off to see into.</summary>
+        /// <summary>
+        /// Only the rooms near you are drawn: every one in the town at once was a lot of draw calls for windows too far off to see into.
+        /// Where memory is short (Lean.LazyRooms) only those are furnished at all: built as they come within reach, a few
+        /// milliseconds' worth a frame (the one you're in or looking into at once), and taken down once well out of it.
+        /// Bransel's 2,229 rooms, furnished whether anyone was near or not, were tens of thousands of pieces.
+        /// </summary>
         void ShowInteriors()
         {
             double vx = player != null ? player.x : focus.x, vy = player != null ? player.y : focus.z;
+            bool lazy = Lean.LazyRooms;
+            furnishing.Restart();
+            int released = 0;
             for (int i = 0; i < world.rooms.Count; i++)
             {
                 var r = world.rooms[i];
                 double dx = Math.Max(0, Math.Max(r.x0 - vx, vx - r.x1));
                 double dy = Math.Max(0, Math.Max(r.y0 - vy, vy - r.y1));
-                bool on = wantedRooms.Contains(i) || dx * dx + dy * dy < INTERIOR_REACH * INTERIOR_REACH;
+                double d2 = dx * dx + dy * dy;
+                bool wanted = wantedRooms.Contains(i);
+                bool on = wanted || d2 < INTERIOR_REACH * INTERIOR_REACH;
+                if (lazy && !world.HasInterior(i))
+                {
+                    if (!on || !wanted && furnishing.Elapsed.TotalMilliseconds > FURNISH_MS) continue;
+                }
+                else if (lazy && !on && d2 > INTERIOR_LETGO * INTERIOR_LETGO && i != room && released < LETGO_A_FRAME)
+                {
+                    world.ReleaseInterior(i);
+                    released++;
+                    continue;
+                }
                 var it = world.InteriorOf(i);
                 if (it.Visible != on) it.Visible = on;
             }
         }
+
+        readonly System.Diagnostics.Stopwatch furnishing = new System.Diagnostics.Stopwatch();
+        /// <summary>How long rooms coming into reach may take to furnish in a frame (Lean.LazyRooms), and how many out of it are taken down.</summary>
+        const double FURNISH_MS = 3;
+        const int LETGO_A_FRAME = 8;
+        /// <summary>How far off a furnished room is taken down (past INTERIOR_REACH, so one at the edge isn't built and taken down over and over).</summary>
+        const double INTERIOR_LETGO = 40;
 
         void UpdateRoom()
         {

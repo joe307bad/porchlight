@@ -262,6 +262,7 @@ namespace Porchlight.App
             camera3d.allowMSAA = true;
             camera3d.enabled = false;
             camera3d.cullingMask = ~(1 << Portraits.Layer);
+            Lean.CullDetails(camera3d);
         }
 
         void BuildUi()
@@ -551,8 +552,14 @@ namespace Porchlight.App
             }
         }
 
+        /// <summary>`?PORCHLIGHT_MEMLOG=n`: what the game holds logged every n seconds (MemoryReport); 0: not.</summary>
+        double memLog, memLogNext;
+
         void Start2()
         {
+            memLog = double.TryParse(Env("PORCHLIGHT_MEMLOG"), out var ml) ? ml : 0;
+            Porchlight.Rendering.Lean.Configure(Env);
+            if (camera3d != null) Lean.CullDetails(camera3d);
             online = user != null;
             BuildApp();
             started = true;
@@ -666,8 +673,19 @@ namespace Porchlight.App
             bool north = Env("PORCHLIGHT_SMOKE_NORTH") == "1";
             if (north)
             {
-                placed.Add(new PlacedTown { place = Place.Mine1, name = "Mine one", key = "seed=mine-one&width=160&height=160&waterFraction=0.08&townRadius=0.45&roadDensity=0.8&buildingDensity=0.8", width = 160, height = 160 });
-                placed.Add(startNorth
+                // PORCHLIGHT_SMOKE_MINE1, _MINE2: a player's own towns' keys there (an edited one's skeleton fetched first).
+                async Task<PlacedTown> Mine(Place place, string name, string key)
+                {
+                    await FetchSkeleton(key);
+                    var p = ParseUrlState(key).@params;
+                    return new PlacedTown { place = place, name = name, key = key, width = (int)p.width, height = (int)p.height };
+                }
+                var mine1 = Env("PORCHLIGHT_SMOKE_MINE1");
+                var mine2 = Env("PORCHLIGHT_SMOKE_MINE2");
+                placed.Add(!string.IsNullOrEmpty(mine1) ? await Mine(Place.Mine1, "Mine one", mine1)
+                    : new PlacedTown { place = Place.Mine1, name = "Mine one", key = "seed=mine-one&width=160&height=160&waterFraction=0.08&townRadius=0.45&roadDensity=0.8&buildingDensity=0.8", width = 160, height = 160 });
+                placed.Add(!string.IsNullOrEmpty(mine2) ? await Mine(Place.Mine2, "Mine two", mine2)
+                    : startNorth
                     ? new PlacedTown { place = Place.Mine2, name = "Mine two", key = TownKey, width = model.width, height = model.height }
                     : new PlacedTown { place = Place.Mine2, name = "Mine two", key = "seed=mine-two&width=192&height=176&waterFraction=0.06&townRadius=0.45&roadDensity=0.9&buildingDensity=0.9&innerCity=0.5", width = 192, height = 176 });
             }
@@ -895,7 +913,7 @@ namespace Porchlight.App
         string SmokeMemory()
         {
             const double MB = 1 << 20;
-            return $"memory: managed {GC.GetTotalMemory(false) / MB:0} MB (heap {UnityEngine.Profiling.Profiler.GetMonoHeapSizeLong() / MB:0}), " +
+            return MemoryReport.Describe(false) + $"; memory: managed {GC.GetTotalMemory(false) / MB:0} MB (heap {UnityEngine.Profiling.Profiler.GetMonoHeapSizeLong() / MB:0}), " +
                 $"Unity {UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() / MB:0} MB allocated of {UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong() / MB:0} reserved, " +
                 $"graphics {UnityEngine.Profiling.Profiler.GetAllocatedMemoryForGraphicsDriver() / MB:0} MB; {county?.BuiltCount ?? 0} spaces built; {MeshBuilder.MadeCount} meshes made at runtime, " +
                 $"{Resources.FindObjectsOfTypeAll<Mesh>().Length} meshes ({Resources.FindObjectsOfTypeAll<Mesh>().Sum(m => UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(m)) / MB:0} MB), " +
@@ -909,13 +927,19 @@ namespace Porchlight.App
         {
             // PORCHLIGHT_SMOKE_KEY: a town's key (server/towns/*.json) to start in, e.g. Porchlight's own.
             var smokeKey = Env("PORCHLIGHT_SMOKE_KEY");
+            // Under the loader, as a player's town is (PlayAs): grown and built a share a frame, not in one frame. The web
+            // build only collects its garbage between frames, so one frame of a whole town grew its heap by gigabytes.
+            ShowLoader("town", null);
             if (!string.IsNullOrEmpty(smokeKey))
             {
+                await FetchSkeleton(smokeKey);
                 var st = ParseUrlState(smokeKey);
-                Regenerate(st.seed, st.@params);
+                await Run(RegenerateSteps(st.seed, st.@params), "town/");
             }
             Debug.Log($"smoke: town {seed}: {statusLabel.text}");
             await Explore();
+            if (Loading) HideLoader(false);
+            Debug.Log("smoke: memory as the town's built: " + MemoryReport.Describe(false));
             // Trash day on its own (PORCHLIGHT_SMOKE_TRASH: its story as the server compiles it): quits 0 if it passed.
             var trash = Env("PORCHLIGHT_SMOKE_TRASH");
             if (!string.IsNullOrEmpty(trash))
@@ -2074,6 +2098,13 @@ namespace Porchlight.App
         void Update()
         {
             Telemetry.Frame(Time.unscaledDeltaTime);
+            Lean.PaceCollector(Time.unscaledDeltaTime);
+            if (memLog > 0 && Time.realtimeSinceStartupAsDouble >= memLogNext)
+            {
+                memLogNext = Time.realtimeSinceStartupAsDouble + memLog;
+                Debug.Log("memory: " + MemoryReport.Describe(false) + (iso?.world != null ? "; town " + iso.world.Stats() : ""));
+                Debug.Log("drawn: " + MemoryReport.Drawn());
+            }
             FollowScreenScale();
             platform.Pump();
             timers.Tick();

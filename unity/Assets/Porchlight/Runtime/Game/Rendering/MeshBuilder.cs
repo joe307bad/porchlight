@@ -169,13 +169,16 @@ namespace Porchlight.Rendering
             // seen from behind from the road, and culled, and the parapet was see-through.
             Wall(pts, offset - s * t, h0, h1, color, inward: true);
             Ribbon(Layout.OffsetPolyline(pts, offset), thickness, h1, color);
-            if (pts.Count < 2) return;
-            // Its ends: each faces on along the line, so a parapet cut short is solid seen end on.
+            if (pts.Count < 2 || outer.Count == 0 || inner.Count == 0) return;
+            // Its ends: each faces on along the line, so a parapet cut short is solid seen end on. Each side's own
+            // first and last corners: round a bend tighter than the parapet is wide, its inner side has a loop cut
+            // out (Layout.RemoveLoops), fewer corners than the line (a drawn street's bridge, beta 18 December 2026:
+            // the town never built, and its loader stood at 15%).
             int last = pts.Count - 1;
-            foreach (var (k, toward) in new[] { (0, 1), (last, last - 1) })
+            foreach (var (k, toward, end) in new[] { (0, 1, false), (last, last - 1, true) })
             {
-                var a = outer[k];
-                var b = inner[k];
+                var a = end ? outer[outer.Count - 1] : outer[0];
+                var b = end ? inner[inner.Count - 1] : inner[0];
                 var n = new V3(pts[k].x - pts[toward].x, 0, pts[k].y - pts[toward].y);
                 Quad(v(a.x, h0, a.y), v(b.x, h0, b.y), v(b.x, h1, b.y), v(a.x, h1, a.y), shade, n);
             }

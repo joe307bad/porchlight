@@ -743,10 +743,12 @@ namespace Porchlight.Explore
                 double d = r.width / 2 + PARKING + SIDEWALK / 2;
                 // Inside a bend tighter than the sidewalk is far out, the offset line folds back over the road: what's
                 // left of the fold, nearer the road's middle than the sidewalk, goes.
+                // The road's segments by where they are, for the question asked of every point of both sidewalks.
+                var roadIndex = new Geo.PolylineIndex(r.points);
                 foreach (int side in new[] { 1, -1 })
                 {
                     var line = Unloop(OffsetPolyline(r.points, d * side));
-                    var kept = line.FindAll(q => Geo.DistToPolyline(q, r.points) > d - 0.05);
+                    var kept = line.FindAll(q => roadIndex.Dist(q, d - 0.05) > d - 0.05);
                     lines.Add((kept.Count >= 2 ? kept : line, side, road));
                 }
             }

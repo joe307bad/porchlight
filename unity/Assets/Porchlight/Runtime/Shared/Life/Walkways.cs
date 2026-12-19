@@ -51,22 +51,37 @@ namespace Porchlight.Life
         /// <summary>Crossing in the middle of a block costs this many times the walk over.</summary>
         public const double MIDBLOCK = 3;
 
-        readonly SidewalkNetwork net;
-        readonly RoadNet roads;
+        SidewalkNetwork net;
+        RoadNet roads;
         /// <summary>For each path end (path * 2 + end): (other end, cost, link kind: 0 along, 1 link, 2 junction crossing).</summary>
-        readonly List<(int to, double cost, byte kind)>[] edges;
+        List<(int to, double cost, byte kind)>[] edges;
         readonly Dictionary<long, (int node, int road)> crossings = new Dictionary<long, (int, int)>();
         /// <summary>The longest crossing over each road at each junction (tiles), by (node, road): what a light must give walkers time for.</summary>
         public readonly Dictionary<(int node, int road), double> longestCrossing = new Dictionary<(int, int), double>();
-        readonly int[] sibling;
+        int[] sibling;
         /// <summary>Each path's points bucketed by 8-tile cell, for finding the nearest quickly.</summary>
         readonly Dictionary<long, List<int>> cells = new Dictionary<long, List<int>>();
         /// <summary>Which side of each sidewalk its road is on: +1 its left (going along it), -1 its right.</summary>
-        readonly sbyte[] kerbSide;
+        sbyte[] kerbSide;
 
         public SidewalkNetwork Net => net;
 
-        public Walkways(SidewalkNetwork net, RoadNet roads)
+        public Walkways(SidewalkNetwork net, RoadNet roads) : this()
+        {
+            foreach (var _ in Build(net, roads)) { }
+        }
+
+        Walkways() { }
+
+        /// <summary>The same, a part at a time (the web, which has no threads), then `done` with it.</summary>
+        public static IEnumerable<string> Steps(SidewalkNetwork net, RoadNet roads, Action<Walkways> done)
+        {
+            var w = new Walkways();
+            foreach (var part in w.Build(net, roads)) yield return part;
+            done(w);
+        }
+
+        IEnumerable<string> Build(SidewalkNetwork net, RoadNet roads)
         {
             this.net = net;
             this.roads = roads;
@@ -90,15 +105,19 @@ namespace Porchlight.Life
                     if (list.Count == 0 || list[list.Count - 1] != p) list.Add(p);
                 }
             }
+            yield return "paths";
             for (int p = 0; p < n; p++)
             {
+                if (p > 0 && p % WALKWAYS_A_SHARE == 0) yield return "kerbs";
                 kerbSide[p] = KerbSide(net.paths[p]);
                 sibling[p] = -1;
                 foreach (int q in byRoad[net.paths[p].road])
                     if (q != p && net.paths[q].side != net.paths[p].side) sibling[p] = q;
             }
+            yield return "kerbs";
             for (int e = 0; e < n * 2 && e < net.links.Count; e++)
             {
+                if (e > 0 && e % (WALKWAYS_A_SHARE * 2) == 0) yield return "links";
                 foreach (int f in net.links[e])
                 {
                     var a = EndPoint(e);
@@ -119,6 +138,9 @@ namespace Porchlight.Life
                 }
             }
         }
+
+        /// <summary>Sidewalks taken a share (Steps): a tower town's were 57 ms at once.</summary>
+        const int WALKWAYS_A_SHARE = 1500;
 
         static long Cell(Vec2 p) => ((long)Math.Floor(p.x / 8) << 24) ^ (long)Math.Floor(p.y / 8);
 

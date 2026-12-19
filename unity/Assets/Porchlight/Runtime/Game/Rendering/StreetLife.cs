@@ -34,6 +34,10 @@ namespace Porchlight.Rendering
         public static Traffic NewTraffic(TownModel model, IsoLayout layout) =>
             new Traffic(model, layout, null, new Rng($"{model.seed}::traffic"), Catalog.PickCarModel);
 
+        /// <summary>The same, a part at a time (Traffic.Steps), then `done` with it.</summary>
+        public static IEnumerable<string> NewTrafficSteps(TownModel model, IsoLayout layout, System.Action<Traffic> done) =>
+            Traffic.Steps(model, layout, new Rng($"{model.seed}::traffic"), Catalog.PickCarModel, done);
+
         /// <summary>Its cars, signs and stalls made: ready to hand over.</summary>
         public bool Made => making == null && fleet != null;
 

@@ -82,6 +82,73 @@ namespace Porchlight.Core
             return pts.Count == 1 ? Dist(p, pts[0]) : best;
         }
 
+        /// <summary>
+        /// A polyline's segments by the grid cells they cross, for asking over and over how near a point is to it: the
+        /// same answer DistToPolyline gives (to the last bit) wherever it's within `reach`, from only the segments in
+        /// the cells round the point. Asked of every few centimetres of a long highway's edge lines, DistToPolyline
+        /// over the whole road was 1.5 s in one frame on the web (beta, 18 December 2026).
+        /// </summary>
+        public sealed class PolylineIndex
+        {
+            const double CELL = 2;
+            /// <summary>How far past its own corners a piece's cells reach: the rounding between a point worked out on a segment and the piece's ends.</summary>
+            const double PAD = 1e-6;
+            readonly IReadOnlyList<Vec2> pts;
+            readonly Dictionary<long, List<int>> cells = new Dictionary<long, List<int>>();
+
+            public PolylineIndex(IReadOnlyList<Vec2> pts)
+            {
+                this.pts = pts;
+                for (int i = 0; i + 1 < pts.Count; i++)
+                {
+                    Vec2 a = pts[i], b = pts[i + 1];
+                    // A long segment in pieces no longer than a cell, each in the cells round its own box (not the whole
+                    // segment's box, which for a long diagonal is mostly far from it).
+                    int n = Math.Max(1, (int)Math.Ceiling(Geo.Dist(a, b) / CELL));
+                    for (int k = 0; k < n; k++)
+                    {
+                        var p = Geo.Lerp(a, b, k / (double)n);
+                        var q = k == n - 1 ? b : Geo.Lerp(a, b, (k + 1) / (double)n);
+                        Add(Math.Min(p.x, q.x) - PAD, Math.Min(p.y, q.y) - PAD, Math.Max(p.x, q.x) + PAD, Math.Max(p.y, q.y) + PAD, i);
+                    }
+                }
+            }
+
+            static long Key(int cx, int cy) => ((long)cy << 32) ^ (uint)cx;
+
+            void Add(double x0, double y0, double x1, double y1, int seg)
+            {
+                for (int cy = (int)Math.Floor(y0 / CELL); cy <= (int)Math.Floor(y1 / CELL); cy++)
+                    for (int cx = (int)Math.Floor(x0 / CELL); cx <= (int)Math.Floor(x1 / CELL); cx++)
+                    {
+                        long key = Key(cx, cy);
+                        if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<int>();
+                        if (list.Count == 0 || list[list.Count - 1] != seg) list.Add(seg);
+                    }
+            }
+
+            /// <summary>
+            /// DistToPolyline(p, the line) if that's no more than `reach`; else something more than `reach`. So any
+            /// comparison of it with a distance up to `reach` comes out as DistToPolyline's would.
+            /// </summary>
+            public double Dist(Vec2 p, double reach)
+            {
+                if (pts.Count == 1) return Geo.Dist(p, pts[0]);
+                double best = double.PositiveInfinity;
+                if (pts.Count < 2) return best;
+                reach = Math.Max(0, reach) + PAD;
+                int x0 = (int)Math.Floor((p.x - reach) / CELL), x1 = (int)Math.Floor((p.x + reach) / CELL);
+                int y0 = (int)Math.Floor((p.y - reach) / CELL), y1 = (int)Math.Floor((p.y + reach) / CELL);
+                for (int cy = y0; cy <= y1; cy++)
+                    for (int cx = x0; cx <= x1; cx++)
+                    {
+                        if (!cells.TryGetValue(Key(cx, cy), out var list)) continue;
+                        foreach (int i in list) best = Math.Min(best, Geo.DistToSegment(p, pts[i], pts[i + 1]));
+                    }
+                return best;
+            }
+        }
+
         /// <summary>Closest point on a polyline: segment index, parameter along it, and the point.</summary>
         public static PolylineHit ClosestOnPolyline(Vec2 p, IReadOnlyList<Vec2> pts)
         {

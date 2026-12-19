@@ -243,6 +243,32 @@ namespace Porchlight.Rendering
         /// <summary>The town's parts, built in turn: each one's name once it's done.</summary>
         public IEnumerable<string> Build()
         {
+            // The town's drawn as it grows (a town ahead, seen from the highway): its details go on their layer as
+            // they're made, not only once it's done (Lean.DetailReach), or a town built over minutes is drawn whole.
+            var layered = new Dictionary<Transform, int>();
+            foreach (var part in Parts())
+            {
+                if (Lean.DetailReach > 0 && root != null) LayerDetails(layered);
+                yield return part;
+            }
+        }
+
+        /// <summary>The children of the town's groups of details made since last time, on the details' layer.</summary>
+        void LayerDetails(Dictionary<Transform, int> layered)
+        {
+            for (int g = 0; g < root.transform.childCount; g++)
+            {
+                var group = root.transform.GetChild(g);
+                if (!Lean.IsDetail(group.name)) continue;
+                layered.TryGetValue(group, out var from);
+                int n = group.childCount;
+                for (int i = from; i < n; i++) Lean.Layer(group.GetChild(i));
+                layered[group] = n;
+            }
+        }
+
+        IEnumerable<string> Parts()
+        {
             var rng = new Rng($"{model.seed}::iso");
             // The ground's tiles worked out off the main thread too, where there are threads (waited for, so
             // the town's random numbers come out in the same order).
@@ -293,7 +319,8 @@ namespace Porchlight.Rendering
             foreach (var part in AddDoors(DOORS_A_PART)) yield return "doors" + part;
             yield return "rooms";
             const int ROOMS_A_STEP = 32;
-            for (int i = 0; i < rooms.Count; i++)
+            // Where memory is short, only the rooms near you are furnished, as you come near them (ExploreView.ShowInteriors).
+            for (int i = 0; i < (Lean.LazyRooms ? 0 : rooms.Count); i++)
             {
                 // So many rooms a step, or fewer when they're big ones (a tower's floors of flats): a step's time is
                 // what counts, and 32 of Porchlight's were 100 ms at worst.
@@ -348,13 +375,24 @@ namespace Porchlight.Rendering
             Own();
             yield return "batching-";
             var parts = still.GetComponentsInChildren<MeshFilter>();
+            if (!Lean.BatchShells)
+            {
+                // The buildings drawn as they are (instanced, a copy of each model shared), not copied into batches.
+                var inShells = new HashSet<MeshFilter>();
+                foreach (var sh in shells) foreach (var f in sh.GetComponentsInChildren<MeshFilter>(true)) inShells.Add(f);
+                parts = parts.Where(f => !inShells.Contains(f)).ToArray();
+            }
             yield return "batching-";
+            // What batching copies: the town's own meshes among them are freed once it's done (Lean.FreeBatched),
+            // all but what snow settles on (the sheds' roofs, read back by Weather).
+            var sources = new List<Mesh>();
             // A share is so many pieces or so many corners, whichever comes first: combining costs by the corner,
             // and a share of Porchlight's towers (a hundred-odd, many floors each) was over 100 ms a frame.
             var share = new List<MeshFilter>();
             int corners = 0, shares = 0;
             void Combine()
             {
+                foreach (var f in share) if (MeshBuilder.Made(f.sharedMesh)) sources.Add(f.sharedMesh);
                 StaticBatchingUtility.Combine(share.Select(f => f.gameObject).ToArray(), still.gameObject);
                 // The batches it made: the town's own, freed with it.
                 foreach (var f in share)
@@ -368,7 +406,9 @@ namespace Porchlight.Rendering
             foreach (var f in parts)
             {
                 var m = f.sharedMesh;
-                if (m == null) continue;
+                // One that would fill a batch alone (the ground, the roads) is drawn as it is: batched it's only copied,
+                // seconds of a frame for nothing.
+                if (m == null || m.vertexCount >= BATCH_CORNERS) continue;
                 share.Add(f);
                 corners += m.vertexCount;
                 if (share.Count < BATCH_A_PART && corners < BATCH_CORNERS) continue;
@@ -377,6 +417,66 @@ namespace Porchlight.Rendering
             }
             if (share.Count > 0) Combine();
             yield return "batching";
+            if (Lean.FreeBatched && sources.Count > 0)
+            {
+                var drawn = new HashSet<Mesh>();
+                foreach (var f in parts) if (f != null && f.sharedMesh != null) drawn.Add(f.sharedMesh);
+                foreach (var r in roofs) drawn.Add(r.mesh);
+                foreach (var m in sources)
+                {
+                    if (m == null || drawn.Contains(m) || !MeshBuilder.Made(m)) continue;
+                    owned.Remove(m);
+                    MeshBuilder.Free(m);
+                }
+                // What it measured them by (the survey's list of everything standing) goes too: nothing reads it after.
+                tops.Clear();
+                tops.TrimExcess();
+                yield return "batching";
+            }
+            // Its details on their own layer, which the close camera draws only so far (Lean.DetailReach): all of them,
+            // with whatever was added under one already layered.
+            foreach (Transform group in root.transform)
+                if (Lean.IsDetail(group.name))
+                    foreach (var detailShare in Lean.Detail(group)) yield return "detail";
+            // The biggest of the town's own meshes still drawn as they are, their copy in memory let go (on the web, the
+            // wasm heap: Bransel's lit signs alone were 53 MB): nothing reads them back or changes them once they're made.
+            // Not the roofs (Weather reads those back for snow), nor any with a collider (WorldParts' solids).
+            if (Lean.DropCopies)
+            {
+                var keep = new HashSet<Mesh>();
+                foreach (var r in roofs) keep.Add(r.mesh);
+                foreach (var c in root.GetComponentsInChildren<MeshCollider>(true)) keep.Add(c.sharedMesh);
+                foreach (var f in still.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    var m = f.sharedMesh;
+                    if (m == null || !m.isReadable || keep.Contains(m) || !MeshBuilder.Made(m) || !Lean.Dropped(m.name)) continue;
+                    m.UploadMeshData(true);
+                }
+                yield return "batching";
+            }
+        }
+
+        /// <summary>Whether room `id` is furnished (its interior built).</summary>
+        public bool HasInterior(int id) => interiors.ContainsKey(id);
+
+        /// <summary>
+        /// A room's furniture, floor and walls taken down, its meshes freed (Lean.LazyRooms: a room you've left behind).
+        /// InteriorOf builds it again, the same, if you come back.
+        /// </summary>
+        public void ReleaseInterior(int id)
+        {
+            if (!interiors.TryGetValue(id, out var it)) return;
+            interiors.Remove(id);
+            christmasTrees.Remove(id);
+            if (it.root != null)
+                foreach (var f in it.root.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    var m = f.sharedMesh;
+                    if (!MeshBuilder.Made(m)) continue;
+                    owned.Remove(m);
+                    MeshBuilder.Free(m);
+                }
+            it.Dispose();
         }
 
         /// <summary>
@@ -474,6 +574,12 @@ namespace Porchlight.Rendering
                     }
             }
         }
+
+        /// <summary>How much the town holds, by kind (MemoryReport).</summary>
+        public string Stats() =>
+            $"{model.width}x{model.height}: {rooms.Count} rooms ({interiors.Count} furnished, {plans.Sum(p => p.furniture.Count)} pieces of furniture), {shells.Count} shells, " +
+            $"{tops.Count} tops, {roofs.Count} roofs, {lamps.Count} lamps, {screens.Count} screens, {boxes.Count} boxes, {owned.Count} meshes of its own, " +
+            $"{root.GetComponentsInChildren<Transform>(true).Length} objects";
 
         public void SetParkedVisible(int i, bool visible) => Show(parkedCars[i], visible);
 
