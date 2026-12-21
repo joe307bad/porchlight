@@ -2171,13 +2171,22 @@ namespace Porchlight.App
 
         /// <summary>
         /// Up in the air (at the controls of a plane, or riding in one) with the close camera following: the town's
-        /// fog opens out to the open country's (Sky.Aloft), so it's seen clear across. Natively always; on the web
-        /// while the frame rate keeps the quality at the tier it starts at or above (RenderQuality), not once it's dropped.
+        /// fog opens out to the open country's (Sky.Aloft), so it's seen clear across, natively and on the web at every
+        /// quality. It was the web's only at tier 2 and above, and flying into a big town dropped the quality, closed
+        /// the fog in, sped the frame back up, climbed a tier and opened it out again: the haze rolling in and out over
+        /// the town. What's far off is thinned instead: the town's details past Lean.DetailReach, and on the web its
+        /// people past PEOPLE_ALOFT_WEB.
         /// </summary>
         bool SeeFarAloft =>
             mode == CameraMode.Close && !Overridden
-            && ((driving != null && cars[driving.Value].car.Airborne) || RidingAloft)
-            && (RenderQuality.Current < 0 || RenderQuality.Current >= RenderQuality.SEE_FAR);
+            && ((driving != null && cars[driving.Value].car.Airborne) || RidingAloft);
+
+        /// <summary>
+        /// How far townspeople are posed and drawn on the web with the view opened out aloft (tiles): past it they're a
+        /// pixel or so, as the details are (Lean.DetailReach), and every one drawn is posed, animated and skinned on the
+        /// web's one thread. Natively they're drawn as far as the haze.
+        /// </summary>
+        const double PEOPLE_ALOFT_WEB = 120;
 
         public bool ToggleCar()
         {
@@ -3246,7 +3255,9 @@ namespace Porchlight.App
             // Every townsperson out of doors was, every frame, wherever they were (hundreds in a big town, all on the
             // web's one thread: beta, 15 December 2026).
             // Up in the air with the view opened out, as far as its haze reaches.
-            double peopleReach = SeeFarAloft ? Math.Max(PEOPLE_REACH, RenderSettings.fogEndDistance + CHASE_MAX + 4) : PEOPLE_REACH;
+            double peopleReach = SeeFarAloft
+                ? Math.Max(PEOPLE_REACH, Application.platform == RuntimePlatform.WebGLPlayer ? PEOPLE_ALOFT_WEB : RenderSettings.fogEndDistance + CHASE_MAX + 4)
+                : PEOPLE_REACH;
             double reach2 = mode == CameraMode.Close && !Overridden ? peopleReach * peopleReach : double.PositiveInfinity;
             for (int k = 0; k < people.Count; k++)
             {
