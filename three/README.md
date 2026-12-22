@@ -43,6 +43,21 @@ everything Manage measures in pixels (the click radius, the minimum dot size, wh
 means the same here. It looks straight down until tilted: **3D**, shift-drag or the middle button turns and tilts it,
 and the buildings stand up.
 
+## On a phone
+
+| Gesture | Does |
+| --- | --- |
+| One finger | Pan; a tap picks what's under it (a little more forgivingly than a click) and shows its line, as hovering would |
+| Press and hold | The spot menu (directions, take them there), as a right-click |
+| Pinch | Zoom about the fingers |
+| Twist | Turn the map (past a small threshold, so a pinch doesn't wobble it) |
+| Two fingers up or down together | Tilt |
+| Double-tap | Zoom in |
+| **+ / −** (bottom right) | Zoom; the compass under them, once turned or tilted, puts it back north-up and flat |
+
+Under 720 px wide the panel sits under the map and starts folded (Show opens it); on touch screens rows, buttons and
+checkboxes are finger-sized.
+
 ## Parity with Manage
 
 | Manage | Here |

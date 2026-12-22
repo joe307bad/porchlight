@@ -109,7 +109,8 @@ const LAYERS: { key: keyof Layers; short: string; label: string; legend?: { colo
 
 export function Panel(p: Props) {
   const [, setTick] = useState(0);
-  const [open, setOpen] = useState(true);
+  // On a phone the map comes first: the panel starts folded under it (Show opens it).
+  const [open, setOpen] = useState(() => !matchMedia('(max-width: 720px)').matches);
   const [key, setKey] = useState(false);
   useEffect(() => {
     const t = setInterval(() => setTick((n) => n + 1), REFRESH_MS);

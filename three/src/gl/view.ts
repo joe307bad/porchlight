@@ -181,7 +181,6 @@ export class MapView {
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private dragged = false;
   private turning = false;
-  private pinch: { d: number; scale: number } | null = null;
   private lastHover = 0;
   private readonly resize: ResizeObserver;
   private raf = 0;
@@ -604,6 +603,8 @@ export class MapView {
 
   private readonly context = (e: MouseEvent) => {
     e.preventDefault();
+    // A long press on a touch screen opens the menu itself (below); the browser's own menu event after it doesn't.
+    if (performance.now() - this.pressedAt < 1000) return;
     const p = this.local(e);
     const g = this.toGround(p.x, p.y);
     if (g) this.onContext({ clientX: e.clientX, clientY: e.clientY, ...g });
@@ -614,46 +615,27 @@ export class MapView {
     this.zoomAt(p.x, p.y, this.cam.scale * 2);
   };
 
-  private readonly down = (e: PointerEvent) => {
-    if (e.button === 2) return;
-    this.canvas.setPointerCapture(e.pointerId);
-    this.pointers.set(e.pointerId, this.local(e));
-    this.dragged = false;
-    // Shift-drag or the middle button turns and tilts the view instead of moving it.
-    this.turning = e.shiftKey || e.button === 1;
-    if (this.pointers.size === 2) {
-      const [a, b] = [...this.pointers.values()];
-      this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), scale: this.cam.scale };
-    }
-  };
+  // --- Touch ---
+  //   one finger           pan; tap to pick (as a click); hold to open the spot menu (as a right-click)
+  //   two fingers          pinch to zoom, twist to turn, both up or down together to tilt
+  //   double-tap           zoom in (the browser's dblclick)
+  private gesture: {
+    d: number;
+    angle: number;
+    mid: { x: number; y: number };
+    ground: { x: number; y: number } | null;
+    scale: number;
+    yaw: number;
+    pitch: number;
+    mode: 'undecided' | 'zoom' | 'tilt';
+    turning: boolean;
+    turnFrom: number;
+  } | null = null;
+  private pressTimer = 0;
+  private pressedAt = -Infinity;
+  private touch = false;
 
-  private readonly move = (e: PointerEvent) => {
-    const p = this.local(e);
-    const was = this.pointers.get(e.pointerId);
-    if (!was) {
-      this.hover(p.x, p.y);
-      return;
-    }
-    this.pointers.set(e.pointerId, p);
-    if (this.pointers.size === 2 && this.pinch) {
-      const [a, b] = [...this.pointers.values()];
-      const d = Math.hypot(a.x - b.x, a.y - b.y);
-      this.zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, this.pinch.scale * (d / Math.max(1, this.pinch.d)));
-      this.dragged = true;
-      return;
-    }
-    const dx = p.x - was.x, dy = p.y - was.y;
-    if (!this.dragged && Math.hypot(dx, dy) < 3) {
-      this.pointers.set(e.pointerId, was);
-      return;
-    }
-    this.dragged = true;
-    if (this.turning) {
-      this.cam.yaw -= dx * 0.006;
-      this.cam.pitch = clamp(this.cam.pitch - dy * 0.006, 0, MAX_PITCH);
-      this.onCamera();
-      return;
-    }
+  private endFollow(): void {
     if (this.following) {
       this.following = null;
       this.onFollowEnd();
@@ -662,6 +644,120 @@ export class MapView {
       this.followingFocus = false;
       this.onFocusFollowEnd();
     }
+  }
+
+  private startGesture(): void {
+    const [a, b] = [...this.pointers.values()];
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    this.gesture = {
+      d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+      angle: Math.atan2(b.y - a.y, b.x - a.x),
+      mid,
+      ground: this.toGround(mid.x, mid.y),
+      scale: this.cam.scale,
+      yaw: this.cam.yaw,
+      pitch: this.cam.pitch,
+      mode: 'undecided',
+      turning: false,
+      turnFrom: 0,
+    };
+  }
+
+  private moveGesture(): void {
+    const g = this.gesture!;
+    const [a, b] = [...this.pointers.values()];
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+    let turn = Math.atan2(b.y - a.y, b.x - a.x) - g.angle;
+    turn -= Math.round(turn / (2 * Math.PI)) * 2 * Math.PI;
+    const dy = mid.y - g.mid.y;
+    if (g.mode === 'undecided') {
+      // Decided once the fingers have moved a little: both going up or down, apart no more or less, is a tilt.
+      const spread = Math.abs(d - g.d);
+      if (Math.abs(dy) > 12 && spread < 18 && Math.abs(turn) < 0.12) g.mode = 'tilt';
+      else if (spread > 10 || Math.abs(turn) > 0.12 || Math.hypot(mid.x - g.mid.x, dy) > 12) g.mode = 'zoom';
+      else return;
+    }
+    if (g.mode === 'tilt') {
+      this.cam.pitch = clamp(g.pitch - dy * 0.008, 0, MAX_PITCH);
+      this.onCamera();
+      return;
+    }
+    // A twist turns the map only once it's plainly meant (a pinch alone wobbles a little), then follows the fingers.
+    if (!g.turning && Math.abs(turn) > 0.15) {
+      g.turning = true;
+      g.turnFrom = turn;
+    }
+    this.cam.scale = clamp(g.scale * (d / g.d), MIN_SCALE, MAX_SCALE);
+    if (g.turning) {
+      this.cam.yaw = g.yaw + turn - g.turnFrom;
+      this.onCamera();
+    }
+    // The ground first under the fingers stays under them.
+    this.updateCamera();
+    const now = this.toGround(mid.x, mid.y);
+    if (g.ground && now) {
+      this.cam.cx += g.ground.x - now.x;
+      this.cam.cy += g.ground.y - now.y;
+    }
+    this.updateCamera();
+  }
+
+  private readonly down = (e: PointerEvent) => {
+    if (e.button === 2) return;
+    this.touch = e.pointerType === 'touch';
+    this.canvas.setPointerCapture(e.pointerId);
+    const p = this.local(e);
+    this.pointers.set(e.pointerId, p);
+    this.dragged = false;
+    // Shift-drag or the middle button turns and tilts the view instead of moving it.
+    this.turning = e.shiftKey || e.button === 1;
+    clearTimeout(this.pressTimer);
+    if (this.touch) this.onHover(null);
+    if (this.pointers.size === 1 && this.touch) {
+      this.pressTimer = window.setTimeout(() => {
+        if (this.dragged || this.pointers.size !== 1) return;
+        this.pressedAt = performance.now();
+        this.dragged = true; // not a tap as well
+        const g = this.toGround(p.x, p.y);
+        const r = this.canvas.getBoundingClientRect();
+        navigator.vibrate?.(12);
+        if (g) this.onContext({ clientX: p.x + r.left, clientY: p.y + r.top, ...g });
+      }, 500);
+    }
+    if (this.pointers.size === 2) {
+      this.dragged = true;
+      this.endFollow();
+      this.startGesture();
+    }
+  };
+
+  private readonly move = (e: PointerEvent) => {
+    const p = this.local(e);
+    const was = this.pointers.get(e.pointerId);
+    if (!was) {
+      if (e.pointerType !== 'touch') this.hover(p.x, p.y);
+      return;
+    }
+    this.pointers.set(e.pointerId, p);
+    if (this.pointers.size >= 2) {
+      if (this.gesture) this.moveGesture();
+      return;
+    }
+    const dx = p.x - was.x, dy = p.y - was.y;
+    if (!this.dragged && Math.hypot(dx, dy) < (this.touch ? 8 : 3)) {
+      this.pointers.set(e.pointerId, was);
+      return;
+    }
+    this.dragged = true;
+    clearTimeout(this.pressTimer);
+    if (this.turning) {
+      this.cam.yaw -= dx * 0.006;
+      this.cam.pitch = clamp(this.cam.pitch - dy * 0.006, 0, MAX_PITCH);
+      this.onCamera();
+      return;
+    }
+    this.endFollow();
     const g0 = this.toGround(was.x, was.y), g1 = this.toGround(p.x, p.y);
     if (g0 && g1) {
       this.cam.cx -= g1.x - g0.x;
@@ -674,13 +770,18 @@ export class MapView {
     if (e.button === 2) return;
     const p = this.local(e);
     this.pointers.delete(e.pointerId);
-    if (this.pointers.size < 2) this.pinch = null;
+    clearTimeout(this.pressTimer);
+    if (this.pointers.size < 2) this.gesture = null;
     if (!this.dragged && e.type === 'pointerup') {
-      const hit = this.playerAt(p.x, p.y, 14);
+      // A fingertip is less exact than a mouse: what's under it is looked for a little further out.
+      const touch = e.pointerType === 'touch';
+      const hit = this.playerAt(p.x, p.y, touch ? 22 : 14);
       this.selected = hit?.sid ?? null;
       this.onSelect(this.selected);
+      // No hovering on a touch screen: a tap says what it was, as hovering would.
+      if (touch) this.hover(p.x, p.y, true);
       if (hit) return;
-      const ent = this.entityAt(p.x, p.y, 10);
+      const ent = this.entityAt(p.x, p.y, touch ? 16 : 10);
       if (ent) this.onEntity(ent);
       else {
         this.pickBuilding(p.x, p.y);
@@ -689,8 +790,24 @@ export class MapView {
     }
   };
 
-  private readonly leave = () => {
-    if (!this.pointers.size) this.onHover(null);
+  /** The map's own buttons: zoom about the middle, and back to north-up and flat. */
+  zoomBy(f: number): void {
+    this.zoomAt(this.width / 2, this.height / 2, this.cam.scale * f);
+  }
+
+  get yaw(): number {
+    return this.cam.yaw;
+  }
+
+  northUp(): void {
+    this.cam.yaw = 0;
+    this.cam.pitch = 0;
+    this.onCamera();
+  }
+
+  private readonly leave = (e: PointerEvent) => {
+    // A finger lifting leaves too: a tap's line stays (it goes on its own, or at the next touch).
+    if (!this.pointers.size && e.pointerType !== 'touch') this.onHover(null);
   };
 
   private hiddenTables(): { car: Uint8Array; person: Uint8Array } {
@@ -789,16 +906,16 @@ export class MapView {
     return null;
   }
 
-  private hover(px: number, py: number): void {
+  private hover(px: number, py: number, tapped = false): void {
     const now = performance.now();
-    if (now - this.lastHover < 50) return;
+    if (!tapped && now - this.lastHover < 50) return;
     this.lastHover = now;
-    const p = this.playerAt(px, py, 12);
+    const p = this.playerAt(px, py, tapped ? 22 : 12);
     if (p) {
       this.onHover({ x: px, y: py, text: `${p.name} · ${doing(p)} · ${p.town}${p.host ? ' · runs its traffic' : ''}` });
       return;
     }
-    const e = this.entityAt(px, py, 8);
+    const e = this.entityAt(px, py, tapped ? 16 : 8);
     this.onHoverEntity(e ? { ...e, x: px, y: py } : null);
     if (e) {
       const r = this.world.roomByKey(e.key);

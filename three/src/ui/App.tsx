@@ -84,6 +84,22 @@ export function App() {
   return <Live who={phase.who} map={phase.map} onSignedOut={signedOut} />;
 }
 
+/** The hover line, kept inside the map; on a touch screen (a tap's line, not a hover's) gone after a few seconds. */
+function Tip({ hover, onGone }: { hover: Hover; onGone: () => void }) {
+  const touch = useMemo(() => matchMedia('(hover: none)').matches, []);
+  useEffect(() => {
+    if (!touch) return;
+    const t = setTimeout(onGone, 3500);
+    return () => clearTimeout(t);
+  }, [hover, touch, onGone]);
+  const left = Math.max(8, Math.min(hover.x + 14, window.innerWidth - 300));
+  return (
+    <div className="tip" style={{ left, top: hover.y + 14 }}>
+      {hover.text}
+    </div>
+  );
+}
+
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <main className="card-page">
@@ -108,6 +124,7 @@ function Live({ who, map: firstMap, onSignedOut }: { who: Me; map: CountyMap; on
   const closeSpot = useCallback(() => setSpot(null), []);
   const [following, setFollowing] = useState<string | null>(null);
   const [hover, setHover] = useState<Hover | null>(null);
+  const clearHover = useCallback(() => setHover(null), []);
   const [lives, setLives] = useState<Map<string, TownLife>>(new Map());
   const [livesAsked, setLivesAsked] = useState(false);
   const [building, setBuilding] = useState<BuildingLife | null>(null);
@@ -117,6 +134,7 @@ function Live({ who, map: firstMap, onSignedOut }: { who: Me; map: CountyMap; on
   const [followingFocus, setFollowingFocus] = useState(false);
   const [crumbs, setCrumbs] = useState<Crumb[]>([COUNTY]);
   const [tilted, setTilted] = useState(false);
+  const [yaw, setYaw] = useState(0);
   const [editable, setEditable] = useState<{ key: string; editable: boolean }[]>([]);
   const [editNote, setEditNote] = useState<string | null>(null);
   const memory = useMemo(() => new Memory(), []);
@@ -155,7 +173,10 @@ function Live({ who, map: firstMap, onSignedOut }: { who: Me; map: CountyMap; on
     v.onEntity = (e) => clicks.current.entity(e);
     v.onBuilding = (b) => clicks.current.building(b);
     v.onContext = (c) => setSpot(c);
-    v.onCamera = () => setTilted(v.tilted);
+    v.onCamera = () => {
+      setTilted(v.tilted);
+      setYaw(v.yaw);
+    };
     // Hovering a car or person: the map's own line at once, then the simulation's once it answers, if still there.
     let hovered = '';
     const briefs = new Map<string, { line: string | null; at: number }>();
@@ -421,11 +442,7 @@ function Live({ who, map: firstMap, onSignedOut }: { who: Me; map: CountyMap; on
   return (
     <div className="app">
       <div className="map-wrap" ref={host}>
-        {hover && (
-          <div className="tip" style={{ left: hover.x + 14, top: hover.y + 14 }}>
-            {hover.text}
-          </div>
-        )}
+        {hover && <Tip hover={hover} onGone={clearHover} />}
         {spot && <SpotMenu at={spot} map={map} onClose={closeSpot} />}
         <div className="map-buttons">
           {!embedded && inDesktopApp() && (
@@ -452,6 +469,19 @@ function Live({ who, map: firstMap, onSignedOut }: { who: Me; map: CountyMap; on
           {editNote && <p className="map-note">{editNote}</p>}
         </div>
         {view && <PerfBadge view={view} />}
+        <div className="map-zoom" role="group" aria-label="Zoom and turn">
+          <button className="btn" onClick={() => view?.zoomBy(2)} aria-label="Zoom in" title="Zoom in">
+            +
+          </button>
+          <button className="btn" onClick={() => view?.zoomBy(0.5)} aria-label="Zoom out" title="Zoom out">
+            −
+          </button>
+          {(tilted || Math.abs(yaw) > 0.01) && (
+            <button className="btn compass" onClick={() => view?.northUp()} aria-label="North up, flat" title="North up, flat">
+              <span style={{ transform: `rotate(${yaw}rad)` }}>▲</span>
+            </button>
+          )}
+        </div>
       </div>
       <Panel
         personName={(town, id) => names.current.get(`${town}|${id}`)}
