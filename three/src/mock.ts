@@ -124,8 +124,15 @@ export function mockCounty(): CountyMap {
   const length = at[at.length - 1] + Math.hypot(pts[0] - pts[pts.length - 2], pts[1] - pts[pts.length - 1]);
   pts.push(pts[0], pts[1]);
   at.push(length);
+  // Round the loop in 216 s, then 24 s standing at the station (the real timetable's DWELL is 22 s), eased in and out.
   const lap = 240;
-  const s = Array.from({ length: lap }, (_, k) => (k / lap) * length);
+  const DWELL = 24;
+  const station = at[24];
+  const s = Array.from({ length: lap }, (_, k) => {
+    if (k < DWELL) return station;
+    const f = (k - DWELL) / (lap - DWELL);
+    return (station + (f - Math.sin(f * 2 * Math.PI) / (2 * Math.PI)) * length) % length;
+  });
   const rail: RailMap = {
     length,
     points: pts,
@@ -133,7 +140,7 @@ export function mockCounty(): CountyMap {
     stations: [{ name: 'Porchlight Central', town: keyOf(0), at: [pts[48], pts[49]], box: [pts[48] - 10, pts[49] - 3, 20, 6] }],
     trains: [
       { name: 'Clockwise', dir: 1, lap, s },
-      { name: 'Anticlockwise', dir: -1, lap, offset: lap / 2, s: s.map((v) => (length - v) % length) },
+      { name: 'Anticlockwise', dir: -1, lap, offset: lap / 2, s: s.map((v) => (((2 * station - v) % length) + length) % length) },
     ],
   };
   countyCache = {

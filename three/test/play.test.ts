@@ -1,0 +1,102 @@
+// Playing (src/play/): the body keeps to the game's speeds and doesn't go through buildings, the county's ground is
+// split into rooms as the server splits it, and the train's doors open only while it stands at a station.
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { CountyMap, RailMap, Town } from '../src/api.ts';
+import { Body } from '../src/play/body.ts';
+import { Rooms } from '../src/play/rooms.ts';
+import { Trains } from '../src/play/train.ts';
+
+const town = (key: string, x0: number, y0: number, buildings: number[][] = []): Town =>
+  ({ key, name: key, x0, y0, width: 100, height: 100, private: false, roads: [], zoning: null, buildings }) as unknown as Town;
+
+// Two towns side by side with a highway between them; a building in the first, from (40, 40) to (60, 60).
+const map = {
+  towns: [town('a', 0, 0, [[0, 40, 40, 60, 60]]), town('b', 220, 0)],
+  spaces: [{ kind: 'junction', x0: 100, y0: -300, width: 48, height: 48 }],
+  highways: [[100, 50, 220, 50]],
+} as unknown as CountyMap;
+
+const still = { x: 0, y: 0, sprint: false, jump: false };
+const run = (b: Body, seconds: number, input = still, camYaw = 0) => {
+  for (let t = 0; t < seconds; t += 1 / 60) b.step(1 / 60, input, camYaw);
+};
+
+test('on foot: runs at 3.4 tiles a second, sprints at 1.8 times that, and slides along a wall rather than through it', () => {
+  const b = new Body(map);
+  b.place(10, 10);
+  run(b, 1, { ...still, y: 1 });
+  assert.ok(Math.abs(b.pace - 3.4) < 0.01, `ran at ${b.pace}`);
+  assert.ok(b.y > 12.5 && Math.abs(b.x - 10) < 1e-6, 'forward is the way the camera looks (+y at yaw 0)');
+  run(b, 1, { ...still, y: 1, sprint: true });
+  assert.ok(Math.abs(b.pace - 3.4 * 1.8) < 0.01, `sprinted at ${b.pace}`);
+  // Up against the building's west wall, pushing south and a little east: along the wall, never into it.
+  b.place(38, 45);
+  run(b, 2, { ...still, x: 1, y: 0.3 }, Math.PI / 2); // looking east: forward is east, right is south
+  assert.ok(b.x < 40, `kept out of the building (x ${b.x})`);
+  assert.ok(b.y > 45.5, `slid along it (y ${b.y})`);
+});
+
+test('a jump goes up about 0.2 tiles and comes down', () => {
+  const b = new Body(map);
+  b.place(10, 10);
+  let top = 0;
+  b.step(1 / 60, { ...still, jump: true }, 0);
+  for (let i = 0; i < 120; i++) {
+    b.step(1 / 60, { ...still, jump: i < 15 }, 0);
+    top = Math.max(top, b.lift);
+  }
+  assert.ok(top > 0.1 && top < 0.3, `rose ${top}`);
+  assert.equal(b.lift, 0);
+});
+
+test('at the wheel: tops out at 5.2, boosts to 3.4 times that, stops dead at a wall, and gets out beside the car', () => {
+  const b = new Body(map);
+  b.drive(10, 80, 0, 0);
+  run(b, 4, { ...still, y: 1 });
+  assert.ok(Math.abs(b.speed - 5.2) < 0.01, `top speed ${b.speed}`);
+  b.drive(10, 90, 0, 0);
+  run(b, 6, { ...still, y: 1, sprint: true });
+  assert.ok(b.speed > 17 || b.x > 95, `boosted to ${b.speed}`);
+  b.drive(30, 50, 0, 0);
+  run(b, 6, { ...still, y: 1 });
+  assert.ok(b.x < 40 - 0.5, `stopped short of the building (x ${b.x})`);
+  assert.equal(b.speed, 0);
+  b.getOut();
+  assert.equal(b.mode, 'foot');
+  assert.ok(b.standable(b.x, b.y));
+});
+
+test("rooms: a town is its own; a highway goes to its nearer end; the junction is the account's north room", () => {
+  const rooms = new Rooms(map, 'acct');
+  assert.equal(rooms.at(50, 10).key, 'a');
+  assert.equal(rooms.at(130, 55).key, 'a', 'nearer the west end');
+  assert.equal(rooms.at(190, 45).key, 'b', 'nearer the east end');
+  assert.equal(rooms.at(120, -280).key, 'north:acct');
+  const b = rooms.at(250, 10);
+  assert.deepEqual([b.ox, b.oy, b.width], [220, 0, 100], "measured from its town's corner");
+});
+
+test('the train: doors open only while it stands at a station, and the ride is told as the server reads it', () => {
+  // A straight line 100 tiles long; the train stands at 50 for 20 s of its 60 s lap.
+  const s = Array.from({ length: 60 }, (_, k) => (k < 20 ? 50 : 50 + ((k - 20) / 40) * 100) % 100);
+  const rail = {
+    length: 100,
+    points: [0, 0, 100, 0],
+    at: [0, 100],
+    stations: [{ name: 'Mid', town: 'a', at: [50, 3], box: [40, 1, 20, 5] }],
+    trains: [{ name: 'Only', dir: 1, lap: 60, s }],
+  } as unknown as RailMap;
+  const trains = new Trains(rail);
+  assert.equal(trains.doorsOpen(0, 10_000), true, 'standing');
+  assert.equal(trains.doorsOpen(0, 1_000), false, 'just stopped');
+  assert.equal(trains.doorsOpen(0, 18_000), false, 'about to go');
+  assert.equal(trains.doorsOpen(0, 30_000), false, 'moving');
+  const a = trains.boardable(50, 2, 10_000);
+  assert.ok(a, 'beside the doors');
+  assert.equal(trains.boardable(50, 9, 10_000), null, 'too far from it');
+  assert.match(Trains.ride(a!), /^train:([0-3]):(\d{1,2}(?:\.\d{1,3})?):(\d(?:\.\d{1,3})?)$/);
+  const off = trains.stepOff(0, 10_000, a!.u)!;
+  assert.ok(off[1] > 1, `stepped off on the station's side (y ${off[1]})`);
+});

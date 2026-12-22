@@ -24,6 +24,8 @@ import { REACH, STOPPED, doing, type Layer, type PlayerView, type RoomView, type
 import { InstancedLayer, RibbonBuilder } from './layers.ts';
 import { discMaterial, flatShape, frameUniforms, instancedMaterial, ribbonMaterial } from './materials.ts';
 import { COLORS, H, buildStill, type Still } from './still.ts';
+import type { Game } from '../play/game.ts';
+import { lookOf } from '../play/account.ts';
 
 export interface Layers {
   roads: boolean;
@@ -58,6 +60,8 @@ export const SIGNALS_FROM = 2;
 const STREET_NAMES = 6;
 const PARK_WORD = 64;
 const TRAIN_HALF = 18.5 / 2 + 2;
+/** The sky at street level, and the haze the county fades into. */
+const PLAY_SKY = '#25313d';
 const MIN_SCALE = 0.15;
 const MAX_SCALE = 40;
 const MAX_PITCH = 1.1;
@@ -177,6 +181,17 @@ export class MapView {
   private selected: string | null = null;
   hoverBuilding: { key: string; i: number } | null = null;
 
+  // --- Playing (play/game.ts): a camera behind the player, at street level, in a haze ---
+  private game: Game | null = null;
+  private readonly pcam = new THREE.PerspectiveCamera(50, 1, 0.3, 360);
+  private country: THREE.Mesh | null = null;
+  private readonly avatar = new THREE.Group();
+  private readonly myCar: THREE.Mesh;
+  private readonly parkedCar: THREE.Mesh;
+  private lastStep = 0;
+  /** The camera's pitch and distance as drawn (eased toward the game's, round walls). */
+  private readonly eye = { pitch: 0.3, dist: 2.4 };
+
   // --- Input ---
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private dragged = false;
@@ -246,6 +261,9 @@ export class MapView {
     const carriage = new THREE.BoxGeometry(TRAIN_HALF / 3 + 0.15, 1.2, 1.0).translate(0, 0.6, 0);
     this.trains = new InstancedLayer(carriage, instancedMaterial(['#c8553d', '#3d5ac8', '#3d8f5a', '#c89a3d'], { minPx: 5, size: 1, y: H.sleepers }), 64);
     this.cars.mesh.layers.enable(1);
+    this.myCar = new THREE.Mesh(car, new THREE.MeshLambertMaterial({ color: 0xffffff }));
+    this.parkedCar = new THREE.Mesh(car, new THREE.MeshLambertMaterial({ color: 0xffffff }));
+    this.myCar.visible = this.parkedCar.visible = this.avatar.visible = false;
     this.people.mesh.layers.enable(1);
 
     this.housings = new InstancedLayer(flatShape('square'), discMaterial('#0b0d12', 6), 256);
@@ -274,6 +292,9 @@ export class MapView {
       this.indoors.mesh,
       this.playerPillars,
       this.playerBoxes,
+      this.avatar,
+      this.myCar,
+      this.parkedCar,
     );
 
     // Trails: a screen-sized texture each frame faded a little and drawn on, laid between the streets and the traffic.
@@ -376,6 +397,7 @@ export class MapView {
   }
 
   showsSignals(): boolean {
+    if (this.game) return this.layers.signals || this.layers.stops;
     return (this.layers.signals || this.layers.stops) && this.cam.scale >= SIGNALS_FROM;
   }
 
@@ -428,9 +450,140 @@ export class MapView {
     this.selected = sid;
   }
 
+  // --- Playing ------------------------------------------------------------------------------------------------
+
+  /** Into play (a game, from the character screen) or back to the map (null). */
+  setPlay(game: Game | null): void {
+    this.game = game;
+    this.lastStep = 0;
+    const fog = game ? new THREE.Fog(PLAY_SKY, 110, 330) : null;
+    this.stillScene.fog = fog;
+    this.dynScene.fog = fog;
+    this.renderer.setClearColor(game ? PLAY_SKY : COLORS.background);
+    this.avatar.clear();
+    if (game) {
+      const look = lookOf(game.character.look);
+      const coat = new THREE.MeshLambertMaterial({ color: look.coat });
+      const skin = new THREE.MeshLambertMaterial({ color: look.skin });
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.55, 12).translate(0, 0.3, 0), coat);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 10).translate(0, 0.72, 0), skin);
+      // A peak on the cap, so you can see which way they face.
+      const peak = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.03, 0.12).translate(0, 0.82, 0.15), coat);
+      this.avatar.add(body, head, peak);
+      (this.myCar.material as THREE.MeshLambertMaterial).color.set(look.coat);
+      (this.parkedCar.material as THREE.MeshLambertMaterial).color.set(look.coat);
+    }
+    this.avatar.visible = this.myCar.visible = this.parkedCar.visible = false;
+    // At street level things are their true size (on the map they're drawn bigger, to be seen from far up): a
+    // townsperson 0.45 tiles tall, a car a tile long, as in the game.
+    this.carMat.uniforms.uScale.value = game ? 0.6 : 1;
+    this.personMat.uniforms.uScale.value = game ? 0.5 : 1;
+    this.avatar.scale.setScalar(0.55);
+    this.myCar.scale.setScalar(0.6);
+    this.parkedCar.scale.setScalar(0.6);
+    // The countryside between the towns, under everything.
+    if (this.country) {
+      this.stillScene.remove(this.country);
+      this.country.geometry.dispose();
+      (this.country.material as THREE.Material).dispose();
+      this.country = null;
+    }
+    if (game) {
+      const b = this.still.bounds;
+      const pad = 600;
+      this.country = new THREE.Mesh(
+        new THREE.PlaneGeometry(b.x1 - b.x0 + pad * 2, b.y1 - b.y0 + pad * 2).rotateX(-Math.PI / 2).translate((b.x0 + b.x1) / 2, -0.03, (b.y0 + b.y1) / 2),
+        new THREE.MeshBasicMaterial({ color: '#1c2620' }),
+      );
+      this.country.renderOrder = -10;
+      this.stillScene.add(this.country);
+    }
+    this.camKey = '';
+    this.labelKey = '';
+    this.labels.style.visibility = game ? 'hidden' : '';
+    this.onHover(null);
+    if (!game) this.updateCamera();
+  }
+
+  get playing(): boolean {
+    return !!this.game;
+  }
+
+  /** The camera behind the player, pulled in short of any building between them, and what's in view around them. */
+  private aimPlay(g: Game): void {
+    const b = g.body;
+    const c = g.cam;
+    const tx = b.x, ty = b.y, th = b.lift + (b.mode === 'foot' ? 0.42 : b.mode === 'train' ? 1.4 : 0.5);
+    const fx = Math.sin(c.yaw), fy = Math.cos(c.yaw);
+    let dist = c.dist;
+    let pitch = c.pitch;
+    if (b.mode !== 'train') {
+      // A wall between them and the camera: the camera rises over it (looking down on them), and only comes in
+      // closer if even that's in the wall.
+      const wall = this.wallBehind(b, tx, ty, fx, fy, dist * Math.cos(pitch));
+      if (wall !== null) {
+        pitch = Math.max(pitch, 1.15);
+        const nearer = this.wallBehind(b, tx, ty, fx, fy, dist * Math.cos(pitch));
+        if (nearer !== null) dist = Math.max(1.2, (nearer - 0.15) / Math.cos(pitch));
+      }
+    }
+    // Eased, so rising over a wall (or coming back down) is a swing, not a jump.
+    this.eye.pitch += (pitch - this.eye.pitch) * 0.15;
+    this.eye.dist += (dist - this.eye.dist) * (dist < this.eye.dist ? 0.5 : 0.15);
+    pitch = this.eye.pitch;
+    dist = this.eye.dist;
+    const h = dist * Math.cos(pitch);
+    this.pcam.position.set(tx - fx * h, th + dist * Math.sin(pitch), ty - fy * h);
+    this.pcam.lookAt(tx + fx * 0.6, th, ty + fy * 0.6);
+    this.pcam.updateMatrixWorld();
+    const m = new THREE.Matrix4().multiplyMatrices(this.pcam.projectionMatrix, this.pcam.matrixWorldInverse);
+    this.vp.set(m.elements);
+    // True sizes at street level (the map's least-pixel sizes are for looking down from far up).
+    frameUniforms.uTilesPerPx.value = 0;
+    const R = 330;
+    this.view = { x0: tx - R, y0: ty - R, x1: tx + R, y1: ty + R };
+    this.camKey = 'play';
+  }
+
+  /** How far back from (tx, ty), against the camera's look, the first building is, within `reach`; null if none. */
+  private wallBehind(b: Game['body'], tx: number, ty: number, fx: number, fy: number, reach: number): number | null {
+    for (let k = 1; k <= 10; k++) {
+      const d = (reach * k) / 10;
+      if (b.solid(tx - fx * d, ty - fy * d)) return d;
+    }
+    return null;
+  }
+
+  private placeAvatar(g: Game): void {
+    const b = g.body;
+    const foot = b.mode === 'foot';
+    this.avatar.visible = foot;
+    if (foot) {
+      this.avatar.position.set(b.x, b.lift, b.y);
+      this.avatar.rotation.y = b.yaw;
+    }
+    this.myCar.visible = b.mode === 'car';
+    if (b.mode === 'car') {
+      this.myCar.position.set(b.x, 0, b.y);
+      this.myCar.rotation.y = -b.heading;
+    }
+    const p = g.parked;
+    this.parkedCar.visible = !!p;
+    if (p) {
+      this.parkedCar.position.set(p.x, 0, p.y);
+      this.parkedCar.rotation.y = -p.heading;
+    }
+  }
+
   // --- The camera ---------------------------------------------------------------------------------------------
 
   townsInView(minScale = 1.5): string[] {
+    if (this.game) {
+      const here = this.game.net.place?.key;
+      const v = this.view;
+      const near = this.map.towns.filter((t) => t.x0 < v.x1 && t.x0 + t.width > v.x0 && t.y0 < v.y1 && t.y0 + t.height > v.y0).map((t) => t.key);
+      return here && !near.includes(here) ? [here, ...near] : near;
+    }
     if (this.cam.scale < minScale || !this.width) return [];
     const v = this.view;
     return this.map.towns.filter((t) => t.x0 < v.x1 && t.x0 + t.width > v.x0 && t.y0 < v.y1 && t.y0 + t.height > v.y0).map((t) => t.key);
@@ -563,7 +716,9 @@ export class MapView {
     }
     this.camKey = '';
     this.labelKey = '';
-    this.updateCamera();
+    this.pcam.aspect = this.width / this.height;
+    this.pcam.updateProjectionMatrix();
+    if (!this.game) this.updateCamera();
   }
 
   private applyDpr(): void {
@@ -595,6 +750,7 @@ export class MapView {
   }
 
   private readonly wheel = (e: WheelEvent) => {
+    if (this.game) return; // play/controls.ts has the pointer
     e.preventDefault();
     const p = this.local(e);
     const lines = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
@@ -602,6 +758,7 @@ export class MapView {
   };
 
   private readonly context = (e: MouseEvent) => {
+    if (this.game) return; // play/controls.ts has the pointer
     e.preventDefault();
     // A long press on a touch screen opens the menu itself (below); the browser's own menu event after it doesn't.
     if (performance.now() - this.pressedAt < 1000) return;
@@ -611,6 +768,7 @@ export class MapView {
   };
 
   private readonly dbl = (e: MouseEvent) => {
+    if (this.game) return; // play/controls.ts has the pointer
     const p = this.local(e);
     this.zoomAt(p.x, p.y, this.cam.scale * 2);
   };
@@ -704,6 +862,7 @@ export class MapView {
   }
 
   private readonly down = (e: PointerEvent) => {
+    if (this.game) return; // play/controls.ts has the pointer
     if (e.button === 2) return;
     this.touch = e.pointerType === 'touch';
     this.canvas.setPointerCapture(e.pointerId);
@@ -733,6 +892,7 @@ export class MapView {
   };
 
   private readonly move = (e: PointerEvent) => {
+    if (this.game) return; // play/controls.ts has the pointer
     const p = this.local(e);
     const was = this.pointers.get(e.pointerId);
     if (!was) {
@@ -767,6 +927,7 @@ export class MapView {
   };
 
   private readonly up = (e: PointerEvent) => {
+    if (this.game) return; // play/controls.ts has the pointer
     if (e.button === 2) return;
     const p = this.local(e);
     this.pointers.delete(e.pointerId);
@@ -942,6 +1103,17 @@ export class MapView {
   frameAt(now: number): void {
     const t0 = performance.now();
     this.world.step(now);
+    const g = this.game;
+    if (g) {
+      const dt = this.lastStep ? Math.min(0.1, (now - this.lastStep) / 1000) : 0;
+      this.lastStep = now;
+      g.step(now, dt);
+      this.aimPlay(g);
+      this.placeAvatar(g);
+      this.draw();
+      this.govern(now, performance.now() - t0);
+      return;
+    }
     if (this.following) {
       const p = this.world.followed(this.following, this.followingCharacter);
       if (p && p.sid !== this.following) {
@@ -1018,10 +1190,12 @@ export class MapView {
 
   private draw(): void {
     const L = this.layers;
-    const scale = this.cam.scale;
+    const play = !!this.game;
+    const scale = play ? 10 : this.cam.scale;
+    const camera = play ? this.pcam : this.camera;
     this.still.roads.visible = L.roads;
     for (const o of this.still.zoning) o.visible = L.zoning;
-    const dim = L.reach && this.world.players().length > 0;
+    const dim = !play && L.reach && this.world.players().length > 0;
 
     this.fillEntities(dim);
     this.fillSignals(scale);
@@ -1034,16 +1208,49 @@ export class MapView {
     r.info.reset();
     r.setRenderTarget(null);
     r.clear(true, true, false);
-    this.camera.layers.set(0);
-    r.render(this.stillScene, this.camera);
-    if (L.trails && (L.cars || L.people)) this.drawTrails();
+    camera.layers.set(0);
+    r.render(this.stillScene, camera);
+    if (!play && L.trails && (L.cars || L.people)) this.drawTrails();
     else if (this.trailKey) this.trailKey = '';
-    r.render(this.dynScene, this.camera);
+    r.render(this.dynScene, camera);
     this.perf.drawCalls = r.info.render.calls;
     this.perf.instances = this.cars.count + this.people.count;
 
-    this.drawLabels();
-    this.drawMarks();
+    if (play) this.drawPlayMarks();
+    else {
+      this.drawLabels();
+      this.drawMarks();
+    }
+  }
+
+  /** Playing: the names of the players near, over their heads. */
+  private drawPlayMarks(): void {
+    const ctx = this.markCtx;
+    const dpr = this.textDpr;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.marks.width, this.marks.height);
+    this.marksDirty = true;
+    if (!this.layers.players || !this.layers.names) return;
+    const g = this.game!;
+    const e = this.vp;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.font = '600 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#05080b';
+    ctx.fillStyle = '#ffffff';
+    for (const p of this.world.players()) {
+      if (!p.seen || p.id === g.character.id) continue;
+      if (Math.hypot(p.x - g.body.x, p.y - g.body.y) > 80) continue;
+      const x = p.x, y = p.y, h = Math.max(0, p.z) + 0.75;
+      const w = e[3] * x + e[7] * h + e[11] * y + e[15];
+      if (w <= 0.5) continue; // behind the camera
+      const sx = (((e[0] * x + e[4] * h + e[8] * y + e[12]) / w + 1) / 2) * this.width;
+      const sy = ((1 - (e[1] * x + e[5] * h + e[9] * y + e[13]) / w) / 2) * this.height;
+      ctx.strokeText(p.name, sx, sy);
+      ctx.fillText(p.name, sx, sy);
+    }
   }
 
   private fillEntities(dim: boolean): void {
@@ -1172,17 +1379,20 @@ export class MapView {
   private fillPlayers(scale: number): void {
     let pillars = 0, boxes = 0;
     if (this.layers.players) {
-      const R = Math.max(0.5, 5.5 / scale);
-      const tall = Math.max(1.6, 10 / scale);
+      const play = this.game;
+      const R = play ? 0.11 : Math.max(0.5, 5.5 / scale);
+      const tall = play ? 0.45 : Math.max(1.6, 10 / scale);
       for (const p of this.world.players()) {
         if (!p.seen) continue;
+        if (play && p.id === play.character.id) continue; // drawn as themselves
         const v = this.view;
         if (p.x < v.x0 - REACH || p.x > v.x1 + REACH || p.y < v.y0 - REACH || p.y > v.y1 + REACH) continue;
         const driving = p.car > 0;
         const mesh = driving ? this.playerBoxes : this.playerPillars;
         const i = driving ? boxes++ : pillars++;
         if (i >= 64) continue;
-        this.m4.makeScale(R, tall, R).setPosition(p.x, Math.max(0, p.z), p.y);
+        if (play && driving) this.m4.makeScale(0.5, 0.35, 0.26).setPosition(p.x, 0, p.y);
+        else this.m4.makeScale(R, tall, R).setPosition(p.x, Math.max(0, p.z), p.y);
         mesh.setMatrixAt(i, this.m4);
         mesh.setColorAt(i, this.color.setHex(p.rgb));
       }

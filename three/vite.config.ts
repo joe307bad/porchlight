@@ -15,8 +15,13 @@ const APP_URL = process.env.APP_URL ?? 'http://localhost:5173';
 
 const toServer: ProxyOptions = {
   target: `http://127.0.0.1:${process.env.SERVER_PORT ?? 3017}`,
+  ws: true,
   configure: (proxy) => {
     proxy.on('proxyReq', (req) => {
+      if (req.getHeader('origin')) req.setHeader('origin', APP_URL);
+    });
+    // The town's room is a WebSocket: its upgrade carries an Origin too.
+    proxy.on('proxyReqWs', (req) => {
       if (req.getHeader('origin')) req.setHeader('origin', APP_URL);
     });
   },

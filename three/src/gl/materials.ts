@@ -11,6 +11,9 @@ export const frameUniforms = {
   uTilesPerPx: { value: 1 },
 };
 
+/** Fog's uniforms, filled in by three when a scene has fog (playing, at street level); nothing without it (the map). */
+const fogUniforms = () => THREE.UniformsUtils.clone(THREE.UniformsLib.fog);
+
 /**
  * Ribbons: streets, highways, rails, congestion, rims. Each vertex is a centre point, a unit direction to push it
  * out along (zero for a joint's middle), the true half-width (tiles) and the least width (pixels).
@@ -18,7 +21,8 @@ export const frameUniforms = {
 export function ribbonMaterial(opts: { opacity?: number } = {}): THREE.ShaderMaterial {
   const transparent = (opts.opacity ?? 1) < 1;
   return new THREE.ShaderMaterial({
-    uniforms: { ...frameUniforms, uOpacity: { value: opts.opacity ?? 1 } },
+    uniforms: { ...frameUniforms, ...fogUniforms(), uOpacity: { value: opts.opacity ?? 1 } },
+    fog: true,
     vertexColors: true,
     transparent,
     depthWrite: !transparent,
@@ -31,19 +35,24 @@ export function ribbonMaterial(opts: { opacity?: number } = {}): THREE.ShaderMat
       attribute float aY;
       uniform float uTilesPerPx;
       varying vec3 vColor;
+      #include <fog_pars_vertex>
       void main() {
         float hw = max(aHalf, 0.5 * aMinPx * uTilesPerPx);
         vec2 p = aCenter + aDir * hw;
         vColor = color;
-        gl_Position = projectionMatrix * viewMatrix * vec4(p.x, aY, p.y, 1.0);
+        vec4 mvPosition = viewMatrix * vec4(p.x, aY, p.y, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
       }
     `,
     fragmentShader: /* glsl */ `
       uniform float uOpacity;
       varying vec3 vColor;
+      #include <fog_pars_fragment>
       void main() {
         gl_FragColor = vec4(vColor, uOpacity);
         #include <colorspace_fragment>
+        #include <fog_fragment>
       }
     `,
   });
@@ -59,11 +68,14 @@ export function instancedMaterial(palette: string[], opts: { minPx: number; size
   const colors = palette.map((c) => new THREE.Color(c));
   while (colors.length < 16) colors.push(new THREE.Color('#ffffff'));
   return new THREE.ShaderMaterial({
+    fog: true,
     uniforms: {
       ...frameUniforms,
+      ...fogUniforms(),
       uPalette: { value: colors },
       uMinPx: { value: opts.minPx },
       uSize: { value: opts.size },
+      uScale: { value: 1 },
       uY: { value: opts.y ?? 0 },
       uDim: { value: new THREE.Color('#0b0f14') },
       uTrail: { value: 0 },
@@ -74,15 +86,17 @@ export function instancedMaterial(palette: string[], opts: { minPx: number; size
       uniform float uTilesPerPx;
       uniform float uMinPx;
       uniform float uSize;
+      uniform float uScale;
       uniform float uY;
       uniform vec3 uPalette[16];
       uniform vec3 uDim;
       varying vec3 vColor;
       varying float vShade;
+      #include <fog_pars_vertex>
       void main() {
         float grow = max(1.0, uMinPx * uTilesPerPx / uSize);
         float c = cos(aInst.z), s = sin(aInst.z);
-        vec3 p = position * grow;
+        vec3 p = position * grow * uScale;
         // Turned on the ground: +x (the car's nose) to (cos h, sin h) on the map, the map's y being three's z.
         vec3 w = vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
         vec3 n = vec3(normal.x * c - normal.z * s, normal.y, normal.x * s + normal.z * c);
@@ -92,7 +106,9 @@ export function instancedMaterial(palette: string[], opts: { minPx: number; size
         vec3 col = uPalette[idx];
         vColor = mix(col, uDim, dim * 0.55);
         ${opts.lit === false ? 'vShade = 1.0;' : 'vShade = 0.62 + 0.38 * max(dot(n, normalize(vec3(-0.4, 1.0, -0.3))), 0.0);'}
-        gl_Position = projectionMatrix * viewMatrix * vec4(aInst.x + w.x, uY + w.y, aInst.y + w.z, 1.0);
+        vec4 mvPosition = viewMatrix * vec4(aInst.x + w.x, uY + w.y, aInst.y + w.z, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
       }
     `,
     fragmentShader: /* glsl */ `
@@ -100,10 +116,12 @@ export function instancedMaterial(palette: string[], opts: { minPx: number; size
       uniform vec4 uTrailColor;
       varying vec3 vColor;
       varying float vShade;
+      #include <fog_pars_fragment>
       void main() {
         if (uTrail > 0.5) gl_FragColor = uTrailColor;
         else gl_FragColor = vec4(vColor * vShade, 1.0);
         #include <colorspace_fragment>
+        #include <fog_fragment>
       }
     `,
   });
@@ -120,7 +138,8 @@ export function decalMaterial(opacity: number): THREE.MeshBasicMaterial {
  */
 export function discMaterial(color: string, minPx: number, opacity = 1): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { ...frameUniforms, uColor: { value: new THREE.Color(color) }, uMinPx: { value: minPx }, uOpacity: { value: opacity } },
+    fog: true,
+    uniforms: { ...frameUniforms, ...fogUniforms(), uColor: { value: new THREE.Color(color) }, uMinPx: { value: minPx }, uOpacity: { value: opacity } },
     transparent: opacity < 1,
     depthWrite: opacity >= 1,
     side: THREE.DoubleSide,
@@ -128,17 +147,22 @@ export function discMaterial(color: string, minPx: number, opacity = 1): THREE.S
       attribute vec4 aInst;
       uniform float uTilesPerPx;
       uniform float uMinPx;
+      #include <fog_pars_vertex>
       void main() {
         float r = max(aInst.z, 0.5 * uMinPx * uTilesPerPx);
-        gl_Position = projectionMatrix * viewMatrix * vec4(aInst.x + position.x * r, aInst.w, aInst.y + position.z * r, 1.0);
+        vec4 mvPosition = viewMatrix * vec4(aInst.x + position.x * r, aInst.w, aInst.y + position.z * r, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
       }
     `,
     fragmentShader: /* glsl */ `
       uniform vec3 uColor;
       uniform float uOpacity;
+      #include <fog_pars_fragment>
       void main() {
         gl_FragColor = vec4(uColor, uOpacity);
         #include <colorspace_fragment>
+        #include <fog_fragment>
       }
     `,
   });

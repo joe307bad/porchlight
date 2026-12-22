@@ -1,6 +1,7 @@
 // The map under load, in a real (headless) Chromium, with no server: ?mock=1's county at `BUSY` times the sim's
 // most slots (default 2: seven towns of 1,800 car and 2,400 person slots, about 25,000 things moving), timed frame
-// by frame in four views: the whole county, close in on a town, tilted (3D), and with trails.
+// by frame in four views (the whole county, close in on a town, tilted (3D), and with trails), then playing: on
+// foot, driving, and aboard the train.
 //
 //   npm run test:perf                  BUSY=4 SHOT=/tmp/x.png npm run test:perf
 //   HEADED=1 CHROME_PATH=/usr/bin/google-chrome npm run test:perf    (a real browser on a real GPU: the fps that count)
@@ -59,8 +60,7 @@ try {
       v.layers = { ...v.layers, trails: true };
     },
   };
-  for (const [name, set] of Object.entries(views)) {
-    await page.evaluate(`(${set.toString()})(window.__view)`);
+  async function measure(name) {
     await page.waitForTimeout(800);
     const r = await page.evaluate(
       () =>
@@ -91,6 +91,41 @@ try {
       `${ok ? 'ok  ' : 'FAIL'} ${name.padEnd(7)} JS a frame avg ${r.jsAvg.toFixed(2)} ms, p95 ${r.js95.toFixed(2)} ms (budget ${JS_BUDGET}); ` +
         `${(1000 / r.gapAvg).toFixed(0)} fps here; feed frame ${r.perf.feedMs.toFixed(2)} ms; ${r.perf.instances.toLocaleString()} drawn, ${r.perf.drawCalls} draw calls, ×${r.perf.dpr} res`,
     );
+  }
+  for (const [name, set] of Object.entries(views)) {
+    await page.evaluate(`(${set.toString()})(window.__view)`);
+    await measure(name);
+  }
+  // Playing: on foot, at the wheel (boosting), and aboard the train, with the camera behind them at street level.
+  await page.evaluate(() => {
+    const v = window.__view;
+    v.setTilt(false);
+    v.layers = { ...v.layers, trails: false };
+  });
+  await page.click('text=▶ Play');
+  await page.click('.char >> nth=0');
+  await page.waitForFunction(() => window.__game?.ready, null, { timeout: 30_000 });
+  const plays = {
+    walking: (g) => {
+      g.input.y = 1;
+      g.input.sprint = true;
+    },
+    driving: (g) => {
+      g.body.drive(g.body.x, g.body.y, 0, 0);
+      g.input.y = 1;
+      g.input.x = 0.3;
+      g.input.sprint = true;
+    },
+    train: (g) => {
+      g.input.y = g.input.x = 0;
+      g.input.sprint = false;
+      g.body.mode = 'train';
+      g.aboard = { k: 0, u: 9, v: 1 };
+    },
+  };
+  for (const [name, set] of Object.entries(plays)) {
+    await page.evaluate(`(${set.toString()})(window.__game)`);
+    await measure(name);
   }
 } finally {
   await browser.close();

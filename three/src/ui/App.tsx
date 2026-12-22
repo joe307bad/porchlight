@@ -16,6 +16,10 @@ import { backToApp, backToGame, embedded } from './embed.ts';
 import { Panel } from './Panel.tsx';
 import { PerfBadge } from './PerfBadge.tsx';
 import { SpotMenu, type SpotClick } from './SpotMenu.tsx';
+import { CharacterScreen, PlayHud } from './Play.tsx';
+import { Game } from '../play/game.ts';
+import { Controls } from '../play/controls.ts';
+import type { Character } from '../play/account.ts';
 
 type Phase = { state: 'loading' } | { state: 'signedOut' } | { state: 'error'; why: string } | { state: 'ready'; who: Me; map: CountyMap };
 
@@ -135,6 +139,8 @@ function Live({ who, map: firstMap, onSignedOut }: { who: Me; map: CountyMap; on
   const [crumbs, setCrumbs] = useState<Crumb[]>([COUNTY]);
   const [tilted, setTilted] = useState(false);
   const [yaw, setYaw] = useState(0);
+  const [choosing, setChoosing] = useState(false);
+  const [play, setPlay] = useState<{ game: Game; controls: Controls } | null>(null);
   const [editable, setEditable] = useState<{ key: string; editable: boolean }[]>([]);
   const [editNote, setEditNote] = useState<string | null>(null);
   const memory = useMemo(() => new Memory(), []);
@@ -431,6 +437,41 @@ function Live({ who, map: firstMap, onSignedOut }: { who: Me; map: CountyMap; on
   );
   const players = useCallback(() => world.players().filter((p) => p.seen), [world]);
 
+  const startPlay = (c: Character, account: string) => {
+    if (!view || !host.current) return;
+    setChoosing(false);
+    setSpot(null);
+    setHover(null);
+    closeFocus();
+    follow(null);
+    const game = new Game(map, world, c, account);
+    view.setPlay(game);
+    const controls = new Controls(host.current, game);
+    game.start();
+    // The perf test drives the game (test/perf.mjs).
+    if (isMock()) (window as unknown as { __game: Game }).__game = game;
+    setPlay({ game, controls });
+  };
+
+  const stopPlay = useCallback(() => {
+    setPlay((p) => {
+      if (!p) return null;
+      p.controls.dispose();
+      p.game.stop();
+      view?.setPlay(null);
+      view?.fitAll();
+      return null;
+    });
+  }, [view]);
+
+  useEffect(() => {
+    if (!play) return;
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && stopPlay();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [play, stopPlay]);
+  useEffect(() => () => void (play && (play.controls.dispose(), play.game.stop())), [play]);
+
   const editHere = () => {
     const at = view?.lookingAt();
     if (!at) return setEditNote('Move the map over a town to edit its streets');
@@ -444,7 +485,12 @@ function Live({ who, map: firstMap, onSignedOut }: { who: Me; map: CountyMap; on
       <div className="map-wrap" ref={host}>
         {hover && <Tip hover={hover} onGone={clearHover} />}
         {spot && <SpotMenu at={spot} map={map} onClose={closeSpot} />}
-        <div className="map-buttons">
+        {play && <PlayHud game={play.game} controls={play.controls} onLeave={stopPlay} />}
+        {choosing && <CharacterScreen onPlay={startPlay} onClose={() => setChoosing(false)} />}
+        <div className="map-buttons" hidden={!!play}>
+          <button className="btn btn-primary" onClick={() => setChoosing(true)} title="Play as one of your characters, in the county">
+            ▶ Play
+          </button>
           {!embedded && inDesktopApp() && (
             <button className="btn btn-primary" onClick={() => void backToApp()} title="Back to the Porchlight app (this stays open here)">
               ← Back to Porchlight
@@ -469,7 +515,7 @@ function Live({ who, map: firstMap, onSignedOut }: { who: Me; map: CountyMap; on
           {editNote && <p className="map-note">{editNote}</p>}
         </div>
         {view && <PerfBadge view={view} />}
-        <div className="map-zoom" role="group" aria-label="Zoom and turn">
+        <div className="map-zoom" role="group" aria-label="Zoom and turn" hidden={!!play}>
           <button className="btn" onClick={() => view?.zoomBy(2)} aria-label="Zoom in" title="Zoom in">
             +
           </button>
@@ -483,7 +529,7 @@ function Live({ who, map: firstMap, onSignedOut }: { who: Me; map: CountyMap; on
           )}
         </div>
       </div>
-      <Panel
+      {!play && <Panel
         personName={(town, id) => names.current.get(`${town}|${id}`)}
         buildingName={(town, i) => buildingNames.current.get(`${town}|${i}`)}
         onBuilding={(town, i) => clicks.current.building({ key: town, i }, 'entity')}
@@ -513,7 +559,7 @@ function Live({ who, map: firstMap, onSignedOut }: { who: Me; map: CountyMap; on
         players={players}
         following={following}
         onFollow={follow}
-      />
+      />}
     </div>
   );
 }

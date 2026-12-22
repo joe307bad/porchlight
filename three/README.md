@@ -58,6 +58,35 @@ and the buildings stand up.
 Under 720 px wide the panel sits under the map and starts folded (Show opens it); on touch screens rows, buttons and
 checkboxes are finger-sized.
 
+## Playing
+
+**▶ Play** on the map plays one of the account's characters in the county, as the game does: choose one (or make
+one, with a name and one of the game's looks, and give them a home town), and they're in their town's room
+(`/mp/matchmake` → the `city` room, docs: reference/player-rooms), at their house or where they last were.
+
+| | |
+| --- | --- |
+| On foot | Walk, run (3.4 tiles/s), sprint (1.8×, 2.4× with the sprint unlock), jump (about 0.2 tiles, higher held). Buildings are solid; you slide along them. |
+| Cars | **G** (or **Drive**) beside a traffic car takes it (`take` "t12") and you drive it: top speed 5.2, boost 3.4× that, the game's steering, braking and reverse. Getting out leaves it parked where you can get back in. Beside a player who's driving, you ride along as their passenger (`ride` = their session). |
+| The train | Where a County Loop train stands at a station with its doors open (from 1.5 s after it stops until 3.5 s before it goes), **T** (or **Board**) gets on, if the account has All aboard (the `train` unlock), as in the game. You're carried along, the room told where you are in the train (`ride` = "train:g:u:v"), from town to town; **T** at a station gets off onto the platform. |
+| Towns | Crossing onto another room's ground (a town's rectangle, a highway's nearer end, the account's north room for the junction and lone stations: `play/rooms.ts`, the server's `roomAt`) joins that room with `arrive`, as you go; at once aboard the train. |
+| The room | Moves at the game's rate (every 33 ms while moving, for 300 ms after, then once a second), `pong` to its `ping`, `correct` obeyed, its close codes told. Traffic and other players come from the feed, as on the map, so the room's own traffic messages aren't decoded. |
+
+Controls: **WASD**/arrows, **Shift** run (boost), **Space** jump (brake), **G** car, **T** train, drag to look round,
+the wheel to come in or go out, **Esc** back to the map. On a touch screen: a thumbstick wherever the left thumb lands,
+drag on the right half to look round (pinch to come in or go out), and buttons for Run/Boost, Jump/Brake, Drive/Get
+out and Board/Get off as they apply.
+
+At street level everything is drawn at its true size (on the map, cars and people are drawn bigger to be seen from far
+up), with a perspective camera 2.4 tiles behind on foot (4.1 driving, 9 on the train), as the game's chase camera.
+What keeps it at 60 is the map's: the same instanced traffic and still meshes, with only what's within 330 tiles
+filled and drawn, the far end faded into a haze (fog in every shader) so nothing pops in, and the same resolution
+governor. The body, the room and the camera are a few hundred lines of arithmetic a frame with no allocation.
+
+What the game has that this doesn't: interiors (houses are solid here), missions, picnics, hugs and high fives,
+planes and boats, your own car (as opposed to one taken from the traffic), and character models (a figure in your
+look's colours stands in).
+
 ## Parity with Manage
 
 | Manage | Here |
@@ -96,9 +125,17 @@ src/
   gl/materials.ts the shaders: ribbons, instanced things, discs
   gl/layers.ts    instance buffers filled by index; ribbon builder
   gl/view.ts      the map: camera, input, each frame, hit testing, the governor
-  ui/             React: the app, the panel, the right-click menu, the fps badge
+  play/account.ts the account's characters and towns, and the looks
+  play/net.ts     the town's room: join, moves, ping, correct, changing rooms
+  play/body.ts    on foot and at the wheel, with the game's numbers, against the buildings
+  play/train.ts   the County Loop: when its doors are open, where you are aboard
+  play/rooms.ts   which room's ground a county point is
+  play/game.ts    all of it a frame, and the camera behind them
+  play/controls.ts keys, mouse, thumbstick
+  ui/             React: the app, the panel, the right-click menu, the fps badge, the character screen and the HUD
 test/
   feed.test.ts    the feed and the smoothing
+  play.test.ts    the body's speeds and walls, rooms, the train's doors
   crumbs.test.ts  Manage's breadcrumb tests, run on this page's crumbs
   perf.mjs        the frame budget, in a real Chromium
 ```
