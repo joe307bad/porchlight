@@ -1,0 +1,315 @@
+---
+title: Drawing the map
+description: Streets, buildings, parks, roundabouts, highways, the railway and its trains, street names and people indoors, drawn from the county map.
+order: 2
+---
+
+Everything on this page comes from one request, [`GET /mp/traffic/county`](/docs/api/county), plus a town's life
+for the people indoors. None of it moves except the trains, and the trains run on a timetable you already have, so
+you can build it all once and redraw it only when the view changes.
+
+## The transform
+
+Everything in the county map is in **tiles** (a tile is about 4 m). Towns' own data (roads, buildings, parks,
+roundabouts) is in the **town's frame**. Add the town's `x0` and `y0` to put it in the **county's frame**. Highways,
+spaces and the railway are already in the county's frame. `x` runs east and `y` runs south, as on screen. See
+[coordinates](/docs/concepts/coordinates).
+
+A camera is a center in county tiles (`cx`, `cy`) and a scale in screen pixels per tile:
+
+```ts
+interface Camera { cx: number; cy: number; scale: number }
+
+const toScreen = (cam: Camera, w: number, h: number, x: number, y: number) => ({
+  x: (x - cam.cx) * cam.scale + w / 2,
+  y: (y - cam.cy) * cam.scale + h / 2,
+});
+
+const toCounty = (cam: Camera, w: number, h: number, px: number, py: number) => ({
+  x: cam.cx + (px - w / 2) / cam.scale,
+  y: cam.cy + (py - h / 2) / cam.scale,
+});
+```
+
+On a 2D canvas, set the transform once and draw in county tiles directly. Multiply by `devicePixelRatio` for a sharp
+canvas (Manage caps it at 2):
+
+```ts
+function useCountyFrame(ctx: CanvasRenderingContext2D, cam: Camera, w: number, h: number, dpr: number) {
+  const s = cam.scale * dpr;
+  ctx.setTransform(s, 0, 0, s, (w / 2 - cam.cx * cam.scale) * dpr, (h / 2 - cam.cy * cam.scale) * dpr);
+}
+```
+
+In that frame, one screen pixel is `px = 1 / cam.scale` tiles. Use it for anything that should keep a size on
+screen whatever the zoom: `ctx.lineWidth = Math.max(roadWidth, 0.9 * px)` draws a road at its true width close in,
+and never thinner than about a pixel far out.
+
+To zoom about the pointer, keep the county point under it fixed: work out `toCounty` before changing the scale, then
+move the center so the same point is under the pointer after.
+
+## Draw order
+
+Manage draws the still layers in this order, bottom to top:
+
+1. Each town's ground (a filled rectangle, `x0, y0, width, height`), private towns a little different.
+2. The `spaces` (the junction north of Porchlight, an account's empty places for towns), dashed outlines.
+3. The highways.
+4. The railways, their stations and platforms.
+5. Parks, then buildings colored by zone, then discs for people indoors.
+6. Streets: paths, then streets, then main roads, each by width.
+7. Roundabouts over the streets.
+8. Park marks, street names and town names, in screen pixels.
+
+Then, every animation frame: traffic-light lamps, cars, people, players, the trains, and anything selected.
+
+Manage draws layers 1 to 7 into an offscreen canvas and only redraws it when the camera, the canvas size, a layer
+toggle or a town's life changes. Each frame copies it, then draws what moves.
+
+## Streets
+
+Each town's `roads` is a list of streets. Each street is a flat array:
+
+```
+[kind, width, x0, y0, x1, y1, x2, y2, ...]     // the town's frame
+```
+
+- `kind`: `0` a main road, `1` a street, `2` a path.
+- `width`: the road's width in tiles.
+- Then the centerline's points.
+
+`roadNames`, if present, has each street's name in the same order (`""` for a path). It can be `null` for a town
+the simulation hasn't made yet.
+
+Build each street into a path once. Group by kind and width so that each group is one stroke:
+
+```ts
+const groups = new Map<string, { kind: number; width: number; path: Path2D }>();
+for (const t of map.towns) {
+  for (const r of t.roads ?? []) {
+    const kind = r[0];
+    const width = Math.max(0.5, Math.round(r[1] * 2) / 2);   // half-tile steps: fewer groups
+    const key = `${kind}:${width}`;
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { kind, width, path: new Path2D() }));
+    g.path.moveTo(t.x0 + r[2], t.y0 + r[3]);
+    for (let i = 4; i + 1 < r.length; i += 2) g.path.lineTo(t.x0 + r[i], t.y0 + r[i + 1]);
+  }
+}
+// Paths under streets, streets under main roads; narrow under wide.
+const streets = [...groups.values()].sort((a, b) => b.kind - a.kind || a.width - b.width);
+
+// Each redraw:
+ctx.lineCap = 'round';
+ctx.lineJoin = 'round';
+for (const s of streets) {
+  ctx.strokeStyle = s.kind === 0 ? '#3a4654' : s.kind === 1 ? '#2a3440' : '#1f2832';
+  ctx.lineWidth = Math.max(s.width, (s.kind === 2 ? 0.6 : 0.9) * px);
+  ctx.stroke(s.path);
+}
+```
+
+Round caps and joins close the gaps where one street's end meets another's.
+
+## Buildings and land use
+
+Each town's `buildings` is a list of rectangles, one per building, in the town's frame:
+
+```
+[zone, x0, y0, x1, y1, homes, jobs, kind]     // x1 and y1 exclusive
+```
+
+`zone` indexes the game's zones (`Zoning.Zone`), in this order. Manage's colors:
+
+| `zone` | Label | Color | Homes | Business |
+| --- | --- | --- | --- | --- |
+| 0 | Residential | `#d9b44a` | yes | no |
+| 1 | Mixed use | `#e8833a` | yes | yes |
+| 2 | Retail | `#e2525c` | no | yes |
+| 3 | Office | `#c85fb4` | no | yes |
+| 4 | Industrial | `#8f78e0` | no | yes |
+| 5 | Civic | `#4a9ee0` | no | no |
+
+`kind` (index 7, when present) is the building's kind (`Model.BuildingKind`): 0 to 2 are houses, shops and workshops,
+then `3` Church, `4` Hall, `5` School, `6` Supermarket, `7` Petrol station, `8` Fire station, `9` Clinic.
+
+A building's **index** in this list is how the server names it everywhere else: in a town's life (`inside`), in
+[`GET /mp/sim/building?i=`](/docs/api/building), and in a person's day. Keep it.
+
+Draw the buildings as one path per zone, so it's six fills for the whole county:
+
+```ts
+const zones = ZONES.map(() => new Path2D());
+for (const t of map.towns)
+  for (const b of t.buildings ?? []) zones[b[0]]?.rect(t.x0 + b[1], t.y0 + b[2], b[3] - b[1], b[4] - b[2]);
+
+ctx.globalAlpha = 0.5;
+zones.forEach((path, z) => { ctx.fillStyle = ZONES[z].color; ctx.fill(path); });
+ctx.globalAlpha = 1;
+```
+
+`buildings` and `zoning` are `null` until known. The starter towns' come from files on the server. A player's town's
+come from the simulation once it has made the town. Manage loads the county map once, when it opens. If your UI
+stays open for long, fetch it again now and then (or when a town you're showing has none) rather than assuming
+they'll never come.
+
+## Parks
+
+Each town's `parks` lists its parks. Each has a middle `at: [x, y]` and an outline of one or more `rings`, each a
+flat `[x0, y0, x1, y1, ...]`, in the town's frame. A park can have holes (a building or a pond inside it). The holes
+are rings too, running the other way round.
+
+Fill all the rings as one path with the **even-odd** rule, so a hole inside a park comes out empty:
+
+```ts
+const parks = new Path2D();
+for (const t of map.towns)
+  for (const p of t.parks ?? [])
+    for (const r of p.rings) {
+      if (r.length < 6) continue;                       // fewer than three points
+      parks.moveTo(t.x0 + r[0], t.y0 + r[1]);
+      for (let i = 2; i + 1 < r.length; i += 2) parks.lineTo(t.x0 + r[i], t.y0 + r[i + 1]);
+      parks.closePath();
+    }
+
+ctx.fillStyle = '#3f9a4a';
+ctx.globalAlpha = 0.45;
+ctx.fill(parks, 'evenodd');
+ctx.globalAlpha = 1;
+```
+
+A park's area is the shoelace sum over its rings (holes run the other way, so they subtract). Manage uses its square
+root as the park's size across, to decide when there's room on screen to draw a tree and the word "Park" in it.
+`parkArea` and `parkAt` are in `manage/src/zoning.ts`.
+
+## Roundabouts
+
+Each town's `roundabouts` is a list of `[x, y, radius]`, the middle of the ring and its radius in the town's frame.
+The streets already include the ring's road. Manage picks each one out over the streets: an amber rim, the ring, and
+a green island, with arrows round it close in (traffic goes round the way `RoadNet.RingCurve` says; Manage draws
+three arrows clockwise on screen). The rim is kept a few pixels wide at any zoom, so roundabouts can be found from
+far out.
+
+## Highways and spaces
+
+`highways` is a list of centerlines in the county's frame, each a flat `[x0, y0, x1, y1, ...]`. They join the towns'
+gates. Stroke them like main roads, a little wider.
+
+`spaces` is a list of `{ kind, x0, y0, width, height }` rectangles: `"junction"` (the junction north of Porchlight)
+and `"vacant"` (an account's empty places for towns). Manage outlines them dashed.
+
+## The railway and its trains
+
+`rail` is the County Loop, the same in every county. `homeRail` is your own line, round your own towns, or `null`.
+Both have the same shape:
+
+```ts
+interface RailMap {
+  length: number;          // tiles, round the whole loop
+  points: number[];        // its middle, flat [x0, y0, x1, y1, ...], a closed loop, county frame
+  at?: number[];           // each point's distance along the line
+  stations: { name: string; town: string; at: [number, number]; box: [number, number, number, number] }[];
+  trains: { name: string; dir: number; lap: number; offset?: number; s: number[] }[];
+}
+```
+
+Stroke `points` for the line. Each station has a platform middle `at` and its ground `box` (`x0, y0, width,
+height`).
+
+Trains don't come in the feed. They follow a timetable, the same one the game uses (`Shared/Rail/Timetable`), and
+you can place them yourself from the clock:
+
+- `lap` is how many seconds one lap takes.
+- `s[k]` is the train's distance along the line (from the line's start) at second `k` of its lap.
+- Second `k` is `(now + offset) mod lap`, where `now` is the clock's seconds since the epoch.
+
+Between two samples, interpolate the shorter way, since the samples wrap round at the line's start. Then turn the
+distance into a point using `at` (each point's distance along the line). Use the server's `at`, not distances
+measured along the points: the points are chords that cut every bend short, and would put each train further behind
+the further round the loop it is.
+
+```ts
+function trainPositions(rail: RailMap, nowMs = Date.now()) {
+  const pts = rail.points;
+  const at = rail.at ?? measuredAlong(pts);       // only for an older server
+  const pointAt = (s: number): [number, number] => {
+    s = ((s % rail.length) + rail.length) % rail.length;
+    let lo = 0, hi = at.length - 1;               // binary search for the segment
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (at[m] <= s) lo = m; else hi = m; }
+    const f = at[hi] > at[lo] ? (s - at[lo]) / (at[hi] - at[lo]) : 0;
+    return [pts[2 * lo] + (pts[2 * hi] - pts[2 * lo]) * f, pts[2 * lo + 1] + (pts[2 * hi + 1] - pts[2 * lo + 1]) * f];
+  };
+  const now = nowMs / 1000;
+  return rail.trains.filter((t) => t.lap > 0 && t.s.length > 0).map((t) => {
+    const phase = (((now + (t.offset ?? 0)) % t.lap) + t.lap) % t.lap;
+    const i = Math.floor(phase) % t.s.length;
+    const a = t.s[i], b = t.s[(i + 1) % t.s.length];
+    let d = b - a;                                 // the shorter way across the line's start
+    if (d > rail.length / 2) d -= rail.length;
+    if (d < -rail.length / 2) d += rail.length;
+    const s = a + d * (phase - Math.floor(phase));
+    return { name: t.name, dir: t.dir, middle: pointAt(s), pointAt };
+  });
+}
+
+function measuredAlong(pts: number[]): number[] {
+  const at = [0];
+  for (let i = 2; i + 1 < pts.length; i += 2) at.push(at[at.length - 1] + Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]));
+  return at;
+}
+```
+
+`s` is the train's middle. Manage draws each train as a thick stroke from `s − dir × 11.25` to `s + dir × 11.25`
+tiles along the line (three carriages of 18.5 tiles in all, and a 2-tile nose at each end), sampling a few points so
+it bends with the track.
+
+## Street names
+
+`manage/src/streets.ts` places one label per named street per town. For each street with a name, it finds its
+longest straight stretch (two consecutive points), and writes the name at that stretch's middle, along it. The angle
+is turned by π when needed, so the text never reads upside down. Main roads come first, then the longest stretches.
+
+When drawing, Manage:
+
+- only writes names from 6 pixels a tile;
+- skips a name wider (plus 8 pixels) than its stretch is long on screen;
+- keeps a list of the screen boxes already written, and skips any name that would overlap one.
+
+Draw names in screen pixels, not county tiles, so the text stays one size whatever the zoom: reset the transform,
+`translate` to the label's screen position, `rotate` by its angle, then `strokeText` (a dark outline) and `fillText`.
+
+## People indoors
+
+A town's life ([`GET /mp/sim/life`](/docs/api/life)) has `inside`: a list of `[building, people]` pairs, the building
+by its index in the town's `buildings`. Manage draws a disc on each such building, its area proportional to the
+people inside:
+
+```ts
+const indoorRadius = (n: number) => Math.max(0.35, Math.min(4, Math.sqrt(n) * 0.35));   // tiles
+
+for (const [i, n] of life.inside) {
+  const b = town.buildings?.[i];
+  if (!b) continue;
+  const cx = town.x0 + (b[1] + b[3]) / 2, cy = town.y0 + (b[2] + b[4]) / 2;
+  const r = indoorRadius(n);
+  ctx.moveTo(cx + r, cy);
+  ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+}
+ctx.fill();   // one fill for all of them
+```
+
+People at the market in the plaza aren't in `inside`. They're in `life.market.people`, at `life.market.at`.
+
+## Cars, people and players
+
+These are drawn every frame from their smoothed positions (see [smoothing](/docs/rendering/smoothing)). Manage:
+
+- colors cars by speed: red under 0.25 tiles a second (stopped), amber under 1.5, green under 4, blue above;
+- draws cars as dots far out, and as their true shape, turned to their heading, from 4 pixels a tile;
+- draws people as small pale dots;
+- draws each player with a color of their own, hashed from their character id (`colorOf` in `manage/src/world.ts`),
+  so it's the same every visit;
+- only draws what's in view, and batches by color: one path per color, one fill per path.
+
+What kind each car and person is (resident's car, bus, worker on foot, and so on) is in the town's life as `kinds`,
+a letter per record. See [slots](/docs/concepts/slots) and [the life route](/docs/api/life).

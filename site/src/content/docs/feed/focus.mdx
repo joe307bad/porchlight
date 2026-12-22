@@ -1,0 +1,93 @@
+---
+title: Close-up towns
+description: Tell the server which towns your view shows closely, so it sends their traffic ten times a second and the rest once a second.
+order: 4
+---
+
+A county view rarely shows every town up close. Zoomed in on one town, the others are off screen or a few pixels
+wide. So a feed can say which towns it's looking at closely:
+
+```
+POST /mp/traffic/focus
+Content-Type: application/json
+
+{ "feed": "pZ3x9QkV0aLm", "towns": ["seed=porchlight&width=256&height=256"] }
+```
+
+| Field | What it is |
+| --- | --- |
+| `feed` | The stream's name, from its [rooms frame](/docs/feed/rooms-frame) (`feed`) |
+| `towns` | The keys of the towns you're looking at closely. Up to 64 are kept (the rest are ignored). Non-strings are dropped. `[]` means none. |
+
+The answer is `200` `{ "ok": true }`. From the next tick:
+
+- the towns listed get their cars and townsfolk **every tick**;
+- every other town gets them **every 10th tick** (`QUIET_EVERY`, so once a second), and in between is sent with only
+  its players and `age` = `0xFFFE` (`KEPT`).
+
+All towns go out in full together on every 10th tick, so the quiet ones all update at once.
+
+## Before you say anything
+
+A new stream has no focus (`null` on the server): **every town, in full, every tick.** That's the safe default, and
+it's what you get if you never call this. Saying `towns: []` is different: then every town is quiet.
+
+## Errors
+
+| Status | Body | Why |
+| --- | --- | --- |
+| 400 | `Bad focus.` | The body wasn't JSON (or was over 64 KB). |
+| 404 | `No such feed.` | No open stream of yours has that name: it closed, or the server restarted, or the name is from a stream of another account's. |
+| 405 | `Method not allowed.` | Not a `POST`. |
+
+Plus the usual `401`, `403` and `503` ([Errors](/docs/signing-in/errors)).
+
+## Keeping it in step
+
+The focus belongs to one stream. When the stream drops and you reconnect, the new stream has a new `feed` name and
+no focus, so say it again. Manage's `Feed` does this:
+
+```ts
+private id: string | null = null;           // this stream's name, once said
+private focusWanted: string[] = [];
+private focusSent: string | null = null;    // the body last sent, to skip repeats
+
+focus(towns: string[]) {
+  this.focusWanted = [...towns].sort();
+  void this.sendFocus();
+}
+
+private async sendFocus() {
+  const body = JSON.stringify({ feed: this.id, towns: this.focusWanted });
+  if (!this.id || body === this.focusSent) return;
+  this.focusSent = body;
+  try {
+    const res = await fetch('/mp/traffic/focus', { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    if (!res.ok) this.focusSent = null; // said again on the next change
+  } catch {
+    this.focusSent = null;
+  }
+}
+
+// On each rooms frame:
+if (f.feed && f.feed !== this.id) {
+  this.id = f.feed;
+  this.focusSent = null; // a new stream: say again what's looked at
+  void this.sendFocus();
+}
+```
+
+## Choosing the towns
+
+Manage calls `focus()` every 500 ms with every town whose box overlaps the screen, but only once it's zoomed in to
+1.5 pixels a tile or more (`townsInView` in `manage/src/render.ts`). Zoomed out over the whole county, it focuses
+none: at that scale, an update a second looks the same. Calling often is fine: the feed only posts when the list
+changes.
+
+Sort the keys before comparing, as above, so panning within a town doesn't send the same list again.
+
+<Note>
+  A quiet town's traffic is a second old at worst, and keeps moving between updates if you carry each car on at its
+  speed ([Smoothing](/docs/rendering/smoothing)). When an update comes, ease toward it. Don't jump: a car may have
+  gone a few tiles.
+</Note>

@@ -1,0 +1,202 @@
+---
+title: Smoothing
+description: How to draw ten updates a second as sixty smooth frames, the way Manage does it, and when to choose the game's delayed curves instead.
+order: 1
+---
+
+The feed sends each car's and townsperson's position, heading and speed about ten times a second. If you draw
+exactly what the last frame said, everything jumps a few pixels ten times a second. Smoothing hides the gaps.
+
+There are two good ways to do it, and Porchlight uses both:
+
+- **Manage eases toward a moving target** (`manage/src/world.ts`). It's simple and cheap, it shows the newest
+  position with no delay, and it looks right on a map, where each car is a few pixels.
+- **The game draws a moment behind, on a curve** (`WorldSync`, `docs/town-life.md` §10).
+  This costs 0.2 seconds of delay and more memory, and it gives perfectly smooth motion even close up, which a
+  third-person camera needs.
+
+## Target and drawn
+
+Keep two positions for each car and person:
+
+- the **target** (`tx`, `ty`, `th`, `ts`): where the feed last said it was, its heading and its speed, carried on
+  between frames;
+- the **drawn** position (`x`, `y`, `h`): what's on screen, which eases toward the target.
+
+When a positions frame comes, overwrite the targets. Every animation frame, do two things:
+
+1. **Carry the target on** along its heading at its speed, `ts × dt` tiles. This is dead reckoning: the server
+   sends a car's speed precisely so that you can do this, and its own deltas assume every client does.
+2. **Ease the drawn position toward the target**, by `k = 1 − e^(−dt × EASE)` of the way. With `EASE = 8` (per
+   second), the drawn position closes about 13% of the gap in a 60 Hz frame, and most of it within a quarter of a
+   second, whatever the frame rate.
+
+If the gap is more than `JUMP = 3` tiles, don't ease: put the drawn position straight on the target. A slot that
+jumped that far is a different car (see [slots](/docs/concepts/slots)), or a car put somewhere new by the
+simulation (gridlock broken, a gate), and easing it across the map would draw something that never happened.
+
+### Headings
+
+Cars and people use different axes. For a **car**, heading `h` faces `(cos h, sin h)`. For a **person**, it faces
+`(sin h, cos h)`. Both are in radians, from the record's `u16` (`value / 65536 × 2π`). Carry each on in its own
+convention.
+
+Ease headings the short way round. The difference between target and drawn heading has to be wrapped into
+`[−π, π]` first, or a car turning past `0` spins the long way:
+
+```ts
+let turn = th[i] - h[i];
+turn -= Math.round(turn / (2 * Math.PI)) * 2 * Math.PI;
+h[i] += turn * k;
+```
+
+### New and refilled slots
+
+A slot that's new (the town's count grew) or that was empty (the hidden sentinel, `x` and `y` both `0xFFFF`) has no
+honest drawn position. Manage sets its drawn `x` to `NaN`. The jump test is written so that `NaN` fails it:
+`!(dx * dx + dy * dy <= JUMP * JUMP)` is true for `NaN`, so the next step puts the slot straight on its target.
+Do the same whenever a slot goes hidden, so that when it fills again it appears where it is, not eased from
+where it last was.
+
+Don't carry on a hidden slot, and set its speed to 0.
+
+### Stale towns
+
+If a town's traffic stops arriving, its cars mustn't drive on forever. Manage only carries targets on while the
+town's world is fresh: its `age` at the last frame plus the time since that frame is under `STALE_MS = 2500`. Past
+that, everything stands where it is. Towns not looked at closely get their traffic once a second (see
+[focus](/docs/feed/focus)), so 2.5 seconds allows for one missed update and some delay.
+
+A room whose `age` is `NO_WORLD` has no traffic at all: clear its layers. A room whose `age` is `KEPT` sent no
+traffic this frame: keep what you have and keep carrying it on.
+
+### Players
+
+Players are smoothed the same way, but faster and with a wider jump: `PLAYER_EASE = 12` and `PLAYER_JUMP = 24`
+tiles. A player can sprint, drive or fly, and is usually the thing being watched closely. Players carry no speed in
+the feed, so they're not carried on, only eased.
+
+## The code
+
+This is Manage's `Layer`, trimmed. One `Layer` holds one room's cars, another its people. The arrays are typed and
+reused while the count doesn't change, so a frame allocates nothing (see [performance](/docs/rendering/performance)).
+
+```ts
+const EASE = 8;          // per second
+const JUMP = 3;          // tiles
+const RECORD = 7;
+const HIDDEN = 0xffff;
+const TURN = (2 * Math.PI) / 65536;
+
+export class Layer {
+  n = 0;
+  tx = new Float32Array(0); ty = new Float32Array(0); th = new Float32Array(0); ts = new Float32Array(0);
+  x = new Float32Array(0);  y = new Float32Array(0);  h = new Float32Array(0);
+  shown = new Uint8Array(0);
+  constructor(readonly people: boolean) {}
+
+  /** A positions frame's records for this layer: n of them at byte `at`, in a room whose origin is (ox, oy). */
+  read(v: DataView, at: number, n: number, ox: number, oy: number): void {
+    if (n !== this.n) this.resize(n);
+    for (let i = 0, o = at; i < n; i++, o += RECORD) {
+      const rx = v.getUint16(o, false), ry = v.getUint16(o + 2, false);   // big-endian
+      if (rx === HIDDEN && ry === HIDDEN) {
+        this.shown[i] = 0; this.ts[i] = 0; this.x[i] = NaN;              // empty: next time, straight there
+        continue;
+      }
+      this.shown[i] = 1;
+      this.tx[i] = ox + rx / 100;
+      this.ty[i] = oy + ry / 100;
+      this.th[i] = v.getUint16(o + 4, false) * TURN;
+      this.ts[i] = v.getUint8(o + 6) / 40;
+    }
+  }
+
+  /** Move on by dt seconds; `going` is false once the town's traffic is stale. */
+  step(dt: number, going: boolean): void {
+    const k = Math.min(1, 1 - Math.exp(-dt * EASE));
+    for (let i = 0; i < this.n; i++) {
+      if (!this.shown[i]) continue;
+      if (going && this.ts[i] > 0) {
+        const d = this.ts[i] * dt;
+        if (this.people) { this.tx[i] += Math.sin(this.th[i]) * d; this.ty[i] += Math.cos(this.th[i]) * d; }
+        else             { this.tx[i] += Math.cos(this.th[i]) * d; this.ty[i] += Math.sin(this.th[i]) * d; }
+      }
+      const dx = this.tx[i] - this.x[i], dy = this.ty[i] - this.y[i];
+      if (!(dx * dx + dy * dy <= JUMP * JUMP)) {            // too far, or NaN (new)
+        this.x[i] = this.tx[i]; this.y[i] = this.ty[i]; this.h[i] = this.th[i];
+        continue;
+      }
+      this.x[i] += dx * k;
+      this.y[i] += dy * k;
+      let turn = this.th[i] - this.h[i];
+      turn -= Math.round(turn / (2 * Math.PI)) * 2 * Math.PI;
+      this.h[i] += turn * k;
+    }
+  }
+
+  private resize(n: number): void {
+    const had = this.n;
+    const keep = (a: Float32Array) => { const b = new Float32Array(n); b.set(a.subarray(0, Math.min(a.length, n))); return b; };
+    this.tx = new Float32Array(n); this.ty = new Float32Array(n); this.th = new Float32Array(n); this.ts = new Float32Array(n);
+    this.x = keep(this.x); this.y = keep(this.y); this.h = keep(this.h);
+    this.shown = new Uint8Array(n);
+    if (n > had) this.x.fill(NaN, had);                    // new ones start where they are
+    this.n = n;
+  }
+}
+```
+
+And the loop that drives it. Clamp `dt`: a tab in the background gets no animation frames, and the first frame back
+must not carry every car a minute down the road.
+
+```ts
+let last = 0;
+function frame(now: number) {
+  const dt = last ? Math.min(0.25, (now - last) / 1000) : 0;
+  last = now;
+  for (const room of rooms) {
+    const going = room.age !== NO_WORLD && room.age + (now - room.receivedAt) < STALE_MS;
+    room.cars.step(dt, going);
+    room.people.step(dt, going);
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+```
+
+`room.receivedAt` is `performance.now()` when the last frame with traffic for that room came (not a `KEPT` one).
+
+## The game's way: drawn a moment behind
+
+The game draws each car `WorldSync.DELAY` (0.2 s, two ticks) in the past, between the two updates on either side of
+that moment, so it never has to guess:
+
+- **Where:** a cubic Hermite curve through each update's position, leaving and arriving at each with the velocity
+  the car had there (from the update before to the one after).
+- **Facing:** blended from each update's heading to the next, turning at the rate it was turning at each. A car's
+  middle doesn't quite go the way it faces round a corner, because its back wheels trail, so place and facing are
+  blended separately.
+- **Past the last update:** the car carries straight on at its speed for as long as the server's still talking.
+  When the next update comes, it curves to it from where it's drawn, so it never jumps.
+- **A slot handed to another car** in the same tick is put straight where it is.
+- Updates arrive unevenly, so each is taken to be from a usual gap after the last, drawn a little toward when it
+  actually came.
+
+The server helps: it sends a car again whenever its facing turns more than 0.02 radians, so a car going round a
+corner is sent every tick and the curve follows the server's own. People are still eased, as Manage eases them.
+
+### Which to choose
+
+| | Easing (Manage) | Delayed curves (the game) |
+| --- | --- | --- |
+| Delay | None: the newest position, carried on | 0.2 s behind |
+| Corrections | Small nudges, eased away | None |
+| State per car | Target and drawn position | A short history of updates |
+| Cost per frame | A few multiplies | A curve evaluation |
+| Good for | Maps, dashboards, anything zoomed out | Close-up 3D, a camera following a car |
+
+For a map, ease. If you build a close-up view where a car fills the screen, the corrections show as a nudge
+sideways and a flick of the facing at every update, worst round a corner. That's when the delayed curve pays for
+itself.

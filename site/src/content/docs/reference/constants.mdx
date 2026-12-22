@@ -1,0 +1,112 @@
+---
+title: Constants
+description: Every number a UI on the simulation depends on, with its value, where it's set and what it means.
+order: 2
+---
+
+Grouped by where they matter. "Set in" names the file the value comes from, so you can check it hasn't changed.
+
+## Records on the wire
+
+| Name | Value | Set in | Meaning |
+| --- | --- | --- | --- |
+| `RECORD` | 7 | `WorldSync.cs`, `feed.ts`, `protocol.ts` | Bytes per car or person record |
+| Record `x`, `y` | `u16` ÷ 100 | `WorldSync.cs` | Hundredths of a tile, town frame, **big-endian** |
+| Record heading | `u16` ÷ 65536 × 2π | `WorldSync.cs` | Radians, big-endian |
+| Record speed | `u8` ÷ 40 | `WorldSync.cs` | Fortieths of a tile a second |
+| `HIDDEN` | `0xFFFF` | `WorldSync.cs`, `protocol.ts` | `x` and `y` both this: an empty slot |
+| `PLAYER_BYTES` | 18 | `feed.ts`, `protocol.ts` | Bytes per player in a positions frame (little-endian) |
+| Player heading | `u16` ÷ 65536 × 2π | `feed.ts` | Radians, 0 faces +z (south) |
+| `NO_WORLD` | `0xFFFF` (65535) | `feed.ts` | A room's age: no traffic (none, or none lately) |
+| `KEPT` | `0xFFFE` (65534) | `feed.ts` | A room's age: traffic as last sent, none in this frame |
+| `FRAME_ROOMS` | 1 | `feed.ts` | Frame type: the rooms, JSON |
+| `FRAME_POSITIONS` | 2 | `feed.ts` | Frame type: positions, binary |
+| Frame length | `u32` LE | `feed.ts` | Bytes after the length: the type byte and the body |
+| Largest frame Manage accepts | 64 MiB | `manage/src/protocol.ts` | A longer length means a broken stream |
+
+## The feed
+
+| Name | Value | Set in | Meaning |
+| --- | --- | --- | --- |
+| `FEED_MS` | 100 ms | `feed.ts` | How often viewers are sent positions |
+| `QUIET_EVERY` | 10 | `feed.ts` | A town not focused has its traffic sent once in this many ticks (once a second) |
+| `MAX_VIEWERS` | 200 | `feed.ts` | Feeds open at once, all told |
+| `MAX_PER_ACCOUNT` | 4 | `feed.ts` | Feeds open at once per account (a fifth gets a `429`) |
+| `COUNTY_REFRESH_MS` | 15 000 ms | `feed.ts` | A viewer's county is looked up again this often (a new town shows up by then) |
+| `STUCK_MS` | 30 000 ms | `feed.ts` | A viewer that takes no frame this long is dropped |
+| Focus towns | 64 at most | `feed.ts` | Towns read from a `POST /mp/traffic/focus` |
+| Focus body | 64 KiB at most | `feed.ts` | |
+| Reconnect wait | 500 ms × 2ⁿ, at most 10 s | `manage/src/feed.ts` | Manage's backoff after a dropped feed |
+
+## The simulation
+
+| Name | Value | Set in | Meaning |
+| --- | --- | --- | --- |
+| Tick | 100 ms | `sim/` | The worker moves every town on ten times a second |
+| Life | 1 s | `sim/` | Each town's life (`LIFE`) is sent once a second |
+| `ASK_MS` | 2 000 ms | `server/src/sim/pool.ts` | How long the server waits for the worker's answer to a focus, building, lights or congestion ask |
+| `HOME_RAIL_MS` | 15 000 ms | `pool.ts` | How long it waits for an account's home line to be laid out |
+| `SIM_STALE_MS` | 1 500 ms | `server/src/sim/link.ts` | A town the worker hasn't moved on this long isn't counted as running (`404`s from `/mp/sim/*`) |
+| `PLAYERS_MS` | 100 ms | `link.ts` | Players' positions sent to the worker this often |
+| `TOWNS_MS` | 60 000 ms | `link.ts` | The list of towns to run is looked at again this often |
+| `RESTART_MS` | 1, 2, 5, 10, 30 s | `pool.ts` | Waits before restarting a stopped worker, longer each time it keeps stopping |
+| Car slots | `clamp(ceil(people × 0.05), 12, 900)` + vans, buses, service vehicles | `docs/town-life.md` §10 | |
+| Person slots | `clamp(ceil(people × 0.06), 16, 1200)` | `docs/town-life.md` §10 | |
+| Car problem | 30 s | `docs/town-life.md` §11 | A car waiting longer is counted as a problem (15 s for a walker) |
+
+## Players
+
+| Name | Value | Set in | Meaning |
+| --- | --- | --- | --- |
+| `ANIM_IDLE` | 0 | `server/src/multiplayer/protocol.ts` | Standing |
+| `ANIM_WALK` | 1 | | Walking |
+| `ANIM_RUN` | 2 | | Running |
+| `ANIM_JUMP` | 3 | | Jumping |
+| `ANIM_DRIVE` | 4 | | Driving |
+| `ANIM_RIDE` | 5 | | A passenger in someone else's car |
+| Flying | `y > 3` | `manage/src/world.ts` | Manage says "Flying" for a player more than 3 tiles up |
+| `CAR_SEATS` | 4 | `protocol.ts` | The driver and three passengers |
+
+## Drawing (Manage's choices)
+
+These aren't rules; they're what Manage uses, and good starting points.
+
+| Name | Value | Set in | Meaning |
+| --- | --- | --- | --- |
+| `EASE` | 8 per second | `manage/src/world.ts` | How quickly a drawn car or person closes on its target |
+| `JUMP` | 3 tiles | `world.ts` | Further off than this, it's put straight there |
+| `PLAYER_EASE` | 12 per second | `world.ts` | The same for players |
+| `PLAYER_JUMP` | 24 tiles | `world.ts` | |
+| `STALE_MS` | 2 500 ms | `world.ts` | Without traffic for a town this long, its cars stop being carried on |
+| `REACH` | 12 tiles | `world.ts` | Cars and people this near a player count as near them |
+| `STOPPED` | 0.25 tiles/s | `world.ts` | A car slower than this counts as stopped |
+| Speed bands | 0.25, 1.5, 4 tiles/s | `manage/src/render.ts` | Stopped, crawling, moving, fast |
+| `SHAPED` | 4 px/tile | `render.ts` | Closer in, cars are drawn as their shape, not dots |
+| `SIGNALS_FROM` | 2 px/tile | `render.ts` | Closer in, lamps and stop signs are drawn and asked for |
+| `STREET_NAMES` | 6 px/tile | `render.ts` | Closer in, street names are written |
+| Towns in view | from 1.5 px/tile | `render.ts` | Further out, Manage focuses on no town |
+| `AMBER_MS` | 3 000 ms | `manage/src/life.ts` | The last seconds of a green show amber |
+| Indoor disc | `max(0.35, min(4, √n × 0.35))` tiles | `life.ts` | Radius for `n` people inside |
+| Hover | 50 ms, 8 px (12 for players) | `render.ts` | Hover tests at most this often, this near |
+| Brief cache | 2 000 ms | `manage/src/App.tsx` | A hover line is reused this long |
+
+## Polling (Manage's choices)
+
+| What | Every | Set in |
+| --- | --- | --- |
+| Towns in view, to `POST /mp/traffic/focus` | 500 ms (sent only when it changes) | `manage/src/App.tsx` |
+| Every town's life, `GET /mp/sim/life` | 5 000 ms (`LIFE_MS`) | `App.tsx` |
+| Lights of towns in view, `GET /mp/sim/signals` | 1 000 ms (`SIGNALS_MS`) | `App.tsx` |
+| The focus, `GET /mp/sim/focus` | 1 000 ms (`FOCUS_MS`) | `App.tsx` |
+| Congestion, `GET /mp/sim/congestion` | 10 000 ms (`CONGESTION_MS`) | `manage/src/Panel.tsx` |
+
+## Units
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| Tile | about 4 m | The unit of every position and distance |
+| Town size | 32 to 256 tiles, in steps of 16 (default 128) | From the town's key (`keySize` in `server/src/county.ts`) |
+| `SLOT` | 256 tiles | A town's place on the county map |
+| `GAP` | 120 tiles | Between places |
+| Town clock | unix ms, shown in US Eastern time | See [time](/docs/concepts/time) |
+| `/mp/goto` `x`, `y` | 0 to 1024 | The spot, town frame, rounded to a tenth |

@@ -1,0 +1,81 @@
+---
+title: Architecture
+description: How the sim worker, the game server and a UI fit together, and what each sends the next and how often.
+order: 1
+---
+
+## Three parts
+
+```
+ sim worker (.NET)            game server (Node)                         your UI (browser)
+ ─────────────────            ──────────────────                         ─────────────────
+ every town's life     ──▶    SimPool keeps each town's latest     ──▶   GET  /mp/traffic/county  (once)
+   TICK   10 a second           records (every car, every person)        GET  /mp/traffic/feed    (a stream, ~10/s)
+   LIFE    1 a second           delta since the last tick                POST /mp/traffic/focus   (when the view changes)
+   ANSWER  to an ASK            life (clock, indoors, the day)           GET  /mp/sim/*           (on a click, or every few s)
+                       ◀──    TrafficFeed packs each town once a tick
+ TOWNS, PLAYERS,              and writes the same bytes to every viewer
+ TAKEN, COMPANY, ASK          CityRoom: the players' game rooms (Colyseus)
+```
+
+### The sim worker
+
+`sim/` is a .NET program built from the game's own engine-free C# (`unity/Assets/Porchlight/Runtime/Shared`). It
+doesn't copy the game's logic. It compiles the same files. So a town in the worker is the same town each player's game
+grows from the same key: the same streets, the same buildings, the same people.
+
+The server starts it as a child process (or several, with `SIM_WORKERS`, the towns shared between them) and talks to
+it over stdin and stdout in length-prefixed frames. Each tick, ten a second, the worker moves every town on to the
+current time and sends each town's cars and people as 7-byte records, plus a delta for the players already there.
+Once a second it sends each town's life: its clock, who's indoors where, who's off the map at each gate, and the
+day's figures. [The sim worker's wire](/docs/reference/sim-worker) has every message.
+
+A worker that stops is restarted, waiting longer each time if it keeps stopping. Its towns are made again from their
+keys. While a town isn't being made or ticked, it isn't "running" (see [fallback](/docs/concepts/fallback)).
+
+### The game server
+
+`server/` is Node (TypeScript run natively), with Colyseus for the players' rooms. For a UI the parts that matter
+are:
+
+- **`SimPool`** (`server/src/sim/pool.ts`) keeps, for each town, the latest tick's records, its life, and what the
+  worker said when it made the town (streets, street names, buildings, parks, roundabouts). It never copies records
+  per viewer.
+- **`SimLink`** (`server/src/sim/link.ts`) tells the worker which towns exist (every town in every county, checked
+  again each minute), where the players in each are ten times a second (the traffic stops for them), and which cars
+  they've taken.
+- **`TrafficFeed`** (`server/src/multiplayer/feed.ts`) serves the routes under `/mp/traffic` and `/mp/sim`. Once
+  every 100 ms it packs every town once and writes each viewer the towns of its county, as the same bytes.
+- **`CityRoom`** (`server/src/multiplayer/CityRoom.ts`) is a players' game room. A UI doesn't join one; it reads the
+  feed. See [Player rooms](/docs/reference/player-rooms) for what goes on there.
+
+### Your UI
+
+A UI reads what the server already keeps and asks for more about one thing when someone clicks. It never talks to
+the worker. All of it is plain HTTP on the server's own origin, with the session cookie.
+
+## What to fetch, and how often
+
+| Data | Route | How often |
+| --- | --- | --- |
+| Who's signed in | [`GET /auth/me`](/docs/signing-in) | Once, at start. |
+| The county map: towns, streets, buildings, parks, highways, railways | [`GET /mp/traffic/county`](/docs/api/county) | Once, then now and then (a town's streets arrive once the sim has made it). |
+| Every car, person and player | [`GET /mp/traffic/feed`](/docs/feed) | One request that stays open; frames about ten a second. |
+| Which towns you're looking at | [`POST /mp/traffic/focus`](/docs/feed/focus) | When the view changes. |
+| A town's life | [`GET /mp/sim/life`](/docs/api/life) | The server has it new once a second; every second or two is plenty. |
+| A building, a car or a person | [`/mp/sim/building`](/docs/api/building), [`/mp/sim/focus`](/docs/api/focus) | On a click, then every second or so while it's shown. |
+| Traffic lights | [`GET /mp/sim/signals`](/docs/api/signals) | Every few seconds; work out the lamps in between. |
+| Congestion | [`GET /mp/sim/congestion`](/docs/api/congestion) | Every ten seconds or so while shown. |
+
+## Why it's built like this
+
+- **One packing for everyone.** The feed's tick packs each town's bytes once and writes them to every viewer who can
+  see that town. A hundred viewers cost little more than one.
+- **Binary where it's big, JSON where it's small.** Positions are most of the traffic, so they're 7 bytes a car.
+  Everything asked about one thing is JSON.
+- **Ask, don't stream, the details.** Who someone is, their day and their way ahead are worked out by the worker only
+  when asked (an `ASK`, answered within two seconds or not at all), so they cost nothing while nobody's looking.
+- **A slow viewer skips frames.** A viewer whose connection hasn't taken the last frame is skipped, never queued. One
+  that takes nothing for 30 seconds is let go. Positions are always the latest, never a backlog.
+- **The same code everywhere.** The worker runs the game's own C#, so the server's town is exactly the town players
+  see, and a UI shows what they see.

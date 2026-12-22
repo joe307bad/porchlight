@@ -1,0 +1,28 @@
+---
+title: Getting started
+description: Run the game server, the sim worker and sign-in on your own machine, then build a first live map on top of them.
+order: 1
+---
+
+Two pages get you from a fresh checkout to a UI of your own that shows every car and townsperson in the county,
+moving:
+
+1. **[Running locally](/docs/getting-started/running-locally):** what `./dev.sh` starts, which ports it uses, how to
+   sign in, and how to serve your own UI so the server accepts its requests.
+2. **[A first UI](/docs/getting-started/first-ui):** about a hundred and fifty lines of TypeScript that fetch the county
+   map, draw its towns and streets on a canvas, open the live feed and draw every car and person as a dot.
+
+## What you need
+
+- **Node 23.6 or newer.** The server runs TypeScript natively.
+- **Docker.** Sign-in (Keycloak) and the database (Postgres) run in containers. Without them there's no session, and
+  every route a UI uses answers 401.
+- **The .NET 8 SDK or newer**, to build the sim worker. Without it the server runs no simulation. See
+  [When the sim isn't running](/docs/concepts/fallback).
+- You don't need Unity. A UI on the simulation only talks to the server. Pass `--no-game` to `./dev.sh` if you have
+  no WebGL build of the game.
+
+## After that
+
+Read [Concepts](/docs/concepts) before building anything bigger than the first UI. It explains the coordinate frames,
+how towns map to rooms, what a slot is, and the town clock. Everything else in these docs leans on those pages.

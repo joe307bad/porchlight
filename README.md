@@ -16,6 +16,7 @@ Porchlight is an online multiplayer game set inside a cozy town simulation. Ever
 | Town simulation | .NET 8 worker the server starts, built from the shared C# | `sim/` |
 | Missions | ink (inkjs on the server, ink runtime in Unity) | `server/missions`, `unity/Assets/Ink` |
 | Manage (admin / live map) | React 19, Vite 7, TypeScript; Playwright browser tests | `manage/` |
+| Sim docs + blog | Vite, React, MDX, Tailwind; prerendered static site with an OG image per page | `site/` |
 | Tests | `node --test`, .NET `Checks` harness | `server/test`, `manage/test`, `unity/Tools~/Checks` |
 | Hosting | One EC2 box, Caddy, Docker Compose, Terraform | `infra/` |
 | CI / CD | GitHub Actions (WebGL deploy, desktop releases, missions) | `.github/workflows` |

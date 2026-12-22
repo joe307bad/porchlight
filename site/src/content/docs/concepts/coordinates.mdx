@@ -1,0 +1,108 @@
+---
+title: Coordinates and units
+description: Tiles, the county's frame and each town's, which way the axes and headings point, and how precisely the feed sends positions.
+order: 2
+---
+
+## Units
+
+Everything is measured in **tiles**. A tile is about 4 meters, so a two-lane street is about 2 tiles wide and a
+town of 256 × 256 tiles is about a kilometer across. Speeds are in tiles a second (1 tile/s ≈ 14 km/h). Times
+are in milliseconds unless a field says otherwise.
+
+## Axes
+
+The map is flat, seen from above:
+
+- **x** grows to the east (right).
+- **y** grows to the **south** (down), as on a canvas. In the game this axis is called **z**, and the game's **y** is
+  height off the ground. So a player's record has `x`, `z` and `y`. Draw `x` and `z`, and treat `y` as altitude (a
+  jump, a plane).
+
+You can draw map coordinates on a canvas or an SVG as they are, with no flip.
+
+## Two frames
+
+**The county's frame** holds the whole county map: every town, the highways between them, the railway and the empty
+spaces. `GET /mp/traffic/county` gives each town's box in it (`x0`, `y0`, `width`, `height`), and the highways' and the
+railway's points.
+
+**A town's frame** starts at the town's top-left corner, `(x0, y0)` on the county map. A town's streets, buildings,
+parks and roundabouts in the county map are in its own frame. So are a car's or person's position in the feed, and
+every point the `/mp/sim/*` routes answer with: a focus's `at`, `path` and `dest`, the gates and stops in a town's life, congestion's street points, and the spot you send to `/mp/goto`.
+
+To go from a town's frame to the county's, add the town's corner:
+
+```ts
+const countyX = town.x0 + x;
+const countyY = town.y0 + y;
+```
+
+In the feed, each room carries its own origin, `ox` and `oy`, in the rooms frame. For a town's room that's the
+town's `x0`, `y0`. For the countryside room (the highways and the empty spaces between towns) it's `(0, 0)`, because
+its positions are already in the county's frame. Use `ox`, `oy` and you never need to tell them apart:
+
+```ts
+const countyX = room.ox + recordX;
+const countyY = room.oy + recordY;
+```
+
+<Note>
+  Town boxes don't move while the server runs. But an account's county changes when it makes or deletes a town, and
+  each account has its own county (see [Towns and rooms](/docs/concepts/towns-and-rooms)). Take every origin from the
+  latest county map and rooms frame rather than hard-coding one.
+</Note>
+
+## Headings
+
+A heading is an angle in radians. Which way it points depends on what it belongs to, because cars and people are
+drawn by different code in the game:
+
+| What | Facing direction for heading `h` | `h = 0` faces |
+| --- | --- | --- |
+| A **car** record | `(cos h, sin h)` | East (+x) |
+| A **person** record | `(sin h, cos h)` | South (+y) |
+| A **player** (`yaw`) | `(sin h, cos h)` | South (+y, the game's +z) |
+
+So to move a record on along its heading for `dt` seconds at speed `s`:
+
+```ts
+if (isPerson) { x += Math.sin(h) * s * dt; y += Math.cos(h) * s * dt; }
+else          { x += Math.cos(h) * s * dt; y += Math.sin(h) * s * dt; }
+```
+
+That's what Manage's `Layer.step` does (`manage/src/world.ts`), and what the game does between updates.
+
+## Precision on the wire
+
+A car's or person's record is 7 bytes, **big-endian**, as the game packs it (`WorldSync.cs`):
+
+| Bytes | Field | Decode | Range and step |
+| --- | --- | --- | --- |
+| 0–1 | x | `u16 / 100` | 0 to 655.34 tiles, in hundredths |
+| 2–3 | y | `u16 / 100` | 0 to 655.34 tiles, in hundredths |
+| 4–5 | heading | `u16 / 65536 × 2π` | About 0.0055° a step |
+| 6 | speed | `u8 / 40` | 0 to 6.375 tiles/s, in fortieths |
+
+`x` and `y` both `0xFFFF` is the **hidden** sentinel: an empty slot (see [Slots](/docs/concepts/slots)). A real
+position is clamped a hundredth of a tile short of it.
+
+A player's part of a positions frame is 18 bytes, **little-endian**: `f32 x`, `f32 z`, `f32 y` (height), `u16`
+heading (`/ 65536 × 2π`), `u8` anim, `u8` car (the model's index + 1; 0 on foot), `i16` ride (the driver's index
+among the room's players, or −1). See [The positions frame](/docs/feed/positions-frame).
+
+## Shapes in the county map
+
+The county map packs its shapes as flat number arrays to keep it small:
+
+- **A street:** `[kind, width, x0, y0, x1, y1, ...]`. `kind` is 0 for a main road, 1 a street, 2 a path. `width` is
+  in tiles. The points are in the town's frame.
+- **A building:** `[zone, x0, y0, x1, y1, homes, jobs, kind]`. The box is in the town's frame and `x1`, `y1` are
+  **exclusive**. A point `(x, y)` is in it when `x0 <= x < x1` and `y0 <= y < y1`.
+- **A park:** `{ at: [x, y], rings: [[x0, y0, x1, y1, ...], ...] }`, its middle and its outline's rings (holes run the
+  other way round), in the town's frame.
+- **A roundabout:** `[x, y, radius]`, in the town's frame.
+- **A highway:** `[x0, y0, x1, y1, ...]`, in the county's frame.
+
+[`GET /mp/traffic/county`](/docs/api/county) describes each in full, and
+[Drawing the map](/docs/rendering/drawing-the-map) draws them.

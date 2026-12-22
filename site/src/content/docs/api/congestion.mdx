@@ -1,0 +1,71 @@
+---
+title: GET /mp/sim/congestion
+description: The last 24 hours of a town's traffic hold-ups, an hour at a time, and the twelve streets that held cars up most in any one of those hours.
+order: 6
+---
+
+```
+GET /mp/sim/congestion?town=<key>&ago=<0–23>
+```
+
+The sim measures how long cars are held up on each lane: the time a lane took them beyond what it would take on an
+empty road. This route sums it by hour, and names the worst streets for one of those hours.
+
+`ago` is how many hours back: `0` is this hour so far, `1` the hour before, up to `23`. It defaults to `0`.
+
+## The answer
+
+```ts
+interface Congestion {
+  town: string;
+  ago: number;
+  hours: { from: number; time: string; cars: number; hold: number }[];
+  streets: {
+    road: number;
+    name?: string;      // "High Street"
+    stretch?: string;   // "High Street, Elm Street to Oak Lane"
+    kind: number;       // 0 main road, 1 street
+    cars: number;
+    hold: number;       // seconds, in all
+    mean: number;       // seconds, a car
+    points: number[];   // centerline, flat [x0, y0, x1, y1, …], town frame
+  }[];
+}
+```
+
+| Field | What it is |
+| --- | --- |
+| `hours` | The last 24 hours, oldest first, this hour (so far) last. Each: when it started (`from`, unix ms, and `time`), how many cars left a lane in it, and their hold-ups in all (`hold`, seconds, to a tenth). |
+| `streets` | The 12 stretches that held cars up most in all in the hour `ago` hours back, worst first. |
+| `streets[].road` | The road's index in the town's `roads`. |
+| `streets[].name`, `stretch` | The street's name, and this stretch of it named by the streets at its ends (or "at" the one street it meets). Older servers: none, so fall back to "Main road 4". |
+| `streets[].cars`, `hold`, `mean` | Cars that left it that hour, their hold-ups in all, and on average. |
+| `streets[].points` | Its centerline, to draw. |
+
+## Drawing it
+
+Manage draws a bar for each hour, as tall as its `hold` against the worst hour's, with a slider to pick one. Then it
+draws that hour's streets in red, wider the worse:
+
+```ts
+const worst = c.streets[0]?.hold ?? 0;
+for (const s of c.streets) {
+  ctx.lineWidth = (worst > 0 ? 1 + 5 * Math.min(1, s.hold / worst) : 1) / scale; // 1–6 px
+  ctx.beginPath();
+  ctx.moveTo(town.x0 + s.points[0], town.y0 + s.points[1]);
+  for (let k = 2; k + 1 < s.points.length; k += 2) ctx.lineTo(town.x0 + s.points[k], town.y0 + s.points[k + 1]);
+  ctx.stroke();
+}
+```
+
+It asks again every 10 seconds while the section is open. The figures only change as the hour goes on.
+
+See the [congestion map recipe](/docs/recipes/congestion-map) for the whole feature.
+
+## Errors
+
+| Status | Body |
+| --- | --- |
+| 400 | Say ago= hours back, 0 to 23. |
+| 403 | That town is someone else's. |
+| 404 | The simulation isn't running that town. (Also when there's no answer in 2 s.) |

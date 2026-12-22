@@ -1,0 +1,54 @@
+---
+title: Ten updates a second, sixty frames
+description: Two ways to draw a car smoothly between the server's updates, easing toward the latest and drawing a moment behind on a curve, and when each is right.
+date: 2026-11-30
+author: The Porchlight team
+---
+
+The server moves every car in every town ten times a second. Screens draw sixty frames a second. If a car is drawn
+exactly where the last update said, it sits still for six frames, then jumps. Hiding that is the whole job of
+smoothing, and Porchlight does it two different ways: one in Manage, one in the game.
+
+## Manage: ease toward a moving target
+
+Manage keeps two positions for each car: its **target**, where the feed last said it was, and where it's **drawn**.
+
+Each animation frame, the target is carried on along the car's heading at its speed, so between updates it keeps
+moving the way the car was going. Then the drawn position closes a share of the gap to it: `1 − e^(−8 × dt)` of the
+way, the same rate at any frame rate. A car more than 3 tiles from its target, or one that's just appeared, goes
+straight there instead: that's a different car in the same slot, or one the simulation put somewhere new, and easing
+it across the map would draw something that never happened.
+
+It's a few multiplies per car per frame, there's no delay, and on a map, where a car is a few pixels, it looks
+smooth. [Smoothing](/docs/rendering/smoothing) has the code.
+
+## The game: draw a moment behind
+
+Close up, it isn't enough. A car on screen in front of a third-person camera shows every correction as a nudge
+sideways and a flick of its facing, worst round a corner, where carrying a car straight on is most wrong.
+
+So the game stopped guessing (the change landed on 22 November, "Cars go round corners in one smooth curve: drawn
+between the server's words, not guessed ahead"). It draws each car 0.2 seconds in the past, two updates behind,
+between the updates either side of that moment (`docs/town-life.md` §10):
+
+- **Where:** a cubic Hermite curve through each update's position, leaving and arriving at each with the velocity the
+  car had there.
+- **Facing:** blended from each update's heading to the next, turning at the rate it was turning. A car's middle
+  doesn't quite go the way it faces round a corner, because its back wheels trail, so position and facing are blended
+  separately.
+- **Past the last update:** it carries straight on at its speed while the server's still talking, and curves to the
+  next update from where it's drawn when that comes. It never jumps.
+
+The server meets it halfway: a car whose facing turns more than 0.02 radians is sent again, so a car going round a
+corner is sent every tick, and the curve the game draws is the server's own. Turning cars are few, so the deltas stay
+small.
+
+Like a lot of networked games, it trades a delay nobody can see for motion with no corrections in it.
+
+## Which one to use
+
+For a map, a dashboard, anything zoomed out: ease. It's simpler, cheaper, and shows the newest position.
+
+For anything where one car fills the screen, or a camera follows it: draw a moment behind on a curve. It costs a
+fifth of a second and a short history per car, and it's the only way to make a car round a corner the way a real one
+does.

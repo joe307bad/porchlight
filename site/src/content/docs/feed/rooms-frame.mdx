@@ -1,0 +1,90 @@
+---
+title: The rooms frame
+description: The feed's JSON frame, which lists the towns in your view, where each sits on the county map, and the players in each.
+order: 2
+---
+
+A rooms frame (type `1`) is UTF-8 JSON. It comes first on every stream, and again whenever the list of towns or the
+people in them changes. Every [positions frame](/docs/feed/positions-frame) after it is read against it.
+
+```json
+{
+  "feed": "pZ3x9QkV0aLm",
+  "rooms": [
+    {
+      "id": 1,
+      "key": "seed=porchlight&width=256&height=256",
+      "name": "Porchlight",
+      "ox": 0,
+      "oy": 0,
+      "host": -1,
+      "players": [
+        { "sid": "a1B2c3D4e", "id": "6f0c…", "name": "Ada", "look": "people/casual-03" }
+      ]
+    }
+  ]
+}
+```
+
+(The keys and ids above are made up. Treat them as opaque strings.)
+
+## Fields
+
+| Field | Type | What it is |
+| --- | --- | --- |
+| `feed` | string | This stream's name: send it to [`POST /mp/traffic/focus`](/docs/feed/focus). It's new for every stream. |
+| `rooms` | array | The towns in your view this tick, in the order positions frames list them. |
+| `rooms[].id` | number | The town's number in the feed. Positions frames name rooms by it. It stays the same for a town as long as the server process runs, and is never reused. |
+| `rooms[].key` | string | The town's key: what the `/mp/sim/*` routes take as `town`. |
+| `rooms[].name` | string | Its name ("Porchlight"). Your north room is "Countryside"; an unnamed town is "A town". |
+| `rooms[].ox`, `oy` | number | Where the town's own frame starts on the county map, in tiles. Add these to a record's x and y to put it on the county map. |
+| `rooms[].host` | number | The index (in `players`) of the player whose game runs the town's traffic, or `-1`. It's `-1` when the server's sim runs the town, which is the usual case. See [When players run the town](/docs/concepts/fallback). |
+| `rooms[].players` | array | Everyone playing in that town now, in the order positions frames list them. |
+| `players[].sid` | string | Their session in this room. It changes when they go to another town. |
+| `players[].id` | string | Their character's id. It stays the same from town to town, so follow a player by this. |
+| `players[].name` | string | The character's name. |
+| `players[].look` | string | Their model ("people/…", "animals/…"). |
+
+A busy town can have more than one room open on the server. The feed joins them: a town is always one entry, with all
+its players.
+
+## When it's sent again
+
+The server works out a signature for each room every tick: its host index, and every player's `sid`, `name` and
+`look`, in order. Your stream's signature is all its rooms' signatures together. Whenever it differs from what it last
+sent you, it sends a new rooms frame before that tick's positions. That happens when:
+
+- a player joins, leaves, renames or changes their look;
+- the host changes (a player starts or stops running a town's traffic);
+- a town starts or stops being sent (the sim made it or stopped it, a room opened or closed);
+- your county changed (you made or deleted a town; looked up every 15 seconds).
+
+A new rooms frame replaces the old one entirely. Rooms missing from it are gone: drop their cars, people and players.
+
+## Applying it
+
+Keep each room's state keyed by `id`, and keep players' smoothing state keyed by `sid`, so nobody jumps when an
+unrelated player joins:
+
+```ts
+applyRooms(metas: RoomMeta[]) {
+  const keep = new Set<number>();
+  for (const meta of metas) {
+    keep.add(meta.id);
+    let r = this.rooms.get(meta.id);
+    if (!r) this.rooms.set(meta.id, (r = newRoom(meta)));
+    r.meta = meta;
+    const was = new Map(r.players.map((p) => [p.sid, p]));
+    r.players = meta.players.map((m, i) => ({ ...(was.get(m.sid) ?? newPlayer(m)), name: m.name, look: m.look, host: i === meta.host }));
+  }
+  for (const id of [...this.rooms.keys()]) if (!keep.has(id)) this.rooms.delete(id);
+  this.order = metas.map((m) => this.rooms.get(m.id)!);
+}
+```
+
+This is `World.applyRooms` in `manage/src/world.ts`, cut down.
+
+<Note>
+  Don't hold a player across towns by `sid`. When someone goes from one town to another, they leave one room and join
+  another, with a new session. To keep following them, look them up again by `id` (Manage's `World.followed`).
+</Note>

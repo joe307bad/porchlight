@@ -1,0 +1,191 @@
+---
+title: GET /mp/traffic/county
+description: The county map in one JSON answer, with every town's streets and names, its buildings and what they're for, parks, roundabouts, highways and the railways.
+order: 1
+---
+
+```
+GET /mp/traffic/county
+```
+
+The static part of the map: everything that doesn't move. Fetch it once when your UI opens, draw it, and lay the
+[feed](/docs/feed) on top. Fetch it again now and then (Manage does so when a town is made or deleted) because a
+town's streets and buildings only come once the sim has made it.
+
+All positions are in **tiles**. A town's own data (roads, buildings, parks) is in **the town's frame**: add the
+town's `x0`, `y0` to put it on the county map. Highways, spaces and rail are already in **the county frame**. See
+[Coordinates](/docs/concepts/coordinates).
+
+## The answer
+
+```ts
+interface CountyMap {
+  towns: Town[];
+  spaces: { kind: string; x0: number; y0: number; width: number; height: number }[];
+  highways: number[][];
+  rail?: RailMap | null;
+  homeRail?: RailMap | null;
+  sim?: boolean;
+}
+```
+
+| Field | What it is |
+| --- | --- |
+| `towns` | Every town in your county ([below](#towns)). |
+| `spaces` | The places between towns: `kind` `"junction"` (the junction north of Porchlight) or `"vacant"` (an empty place where one of your own towns could go). County frame. |
+| `highways` | Each highway's centerline, flat: `[x0, y0, x1, y1, …]`, county frame, to a tenth of a tile. |
+| `rail` | The County Loop, the same in every county ([below](#rail)); `null` if there's none. |
+| `homeRail` | Your own line, round your own towns, laid out by the sim as your game lays it out; `null` if you have no towns of your own, or no sim. |
+| `sim` | Whether this server runs the town simulation. Without it there are no lights, people in buildings or focus, and the `/mp/sim/*` routes all `404`. |
+
+## Towns
+
+```ts
+interface Town {
+  key: string;
+  name: string;
+  x0: number; y0: number; width: number; height: number;
+  private: boolean;
+  roads: number[][] | null;
+  roadNames?: string[] | null;
+  zoning: { homes: number; residents: number; workers: number; jobs: number } | null;
+  buildings: number[][] | null;
+  parks?: { at: [number, number]; rings: number[][] }[] | null;
+  roundabouts?: number[][] | null;
+}
+```
+
+| Field | What it is |
+| --- | --- |
+| `key` | The town's key: what the feed's rooms and the sim routes call it. |
+| `name` | Its name. |
+| `x0`, `y0`, `width`, `height` | Its box on the county map, in tiles. `x0`, `y0` is the town frame's origin: the same as the feed's `ox`, `oy` for it. |
+| `private` | One of an account's own towns (only ever sent to its owner). |
+| `roads` | Its streets, town frame (below). `null` until known. |
+| `roadNames` | Each street's name, in `roads`' order: "Elm Street", or `""` for a path. The same names the game's signs show. |
+| `zoning` | The town's figures: homes, residents, workers and jobs. |
+| `buildings` | Each building (below). Its index in this list is the building's number everywhere else (`life.inside`, `/mp/sim/building?i=`). |
+| `parks` | Each park's middle `[x, y]`, and its outline's rings (below). |
+| `roundabouts` | `[x, y, radius]` each: the middle of the ring and its radius. |
+
+### Where it comes from, and when it's `null`
+
+The towns that come with the game have their map saved in `server/towns/*.roads.json`, so they're always there.
+Every other town's map is the sim's, once it has made the town. Until then (a town just made, a server with no sim),
+`roads`, `zoning`, `buildings` and the rest are `null`. Draw just its box, and fetch the map again later.
+
+### Roads
+
+Each road is a flat array:
+
+```
+[kind, width, x0, y0, x1, y1, x2, y2, …]
+```
+
+| Index | What it is |
+| --- | --- |
+| 0 | `kind`: 0 a main road, 1 a street, 2 a path |
+| 1 | `width`: its width in tiles |
+| 2… | its centerline, as `x, y` pairs in the town's frame |
+
+```ts
+for (const r of town.roads ?? []) {
+  const [kind, width] = r;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(town.x0 + r[2], town.y0 + r[3]);
+  for (let k = 4; k + 1 < r.length; k += 2) ctx.lineTo(town.x0 + r[k], town.y0 + r[k + 1]);
+  ctx.stroke();
+}
+```
+
+### Buildings
+
+Each building is a flat array:
+
+```
+[zone, x0, y0, x1, y1, homes, jobs, kind]
+```
+
+| Index | What it is |
+| --- | --- |
+| 0 | `zone` (table below) |
+| 1–4 | its box in the town's frame: `x0, y0` inclusive, `x1, y1` exclusive |
+| 5 | homes in it |
+| 6 | jobs in it |
+| 7 | `kind` (table below). May be missing from an older server. |
+
+**Zones** (`Zoning.Zone`, in order; the colors are Manage's):
+
+| `zone` | Label | Homes | Business | Manage's color |
+| --- | --- | --- | --- | --- |
+| 0 | Residential | yes | no | `#d9b44a` |
+| 1 | Mixed use | yes | yes | `#e8833a` |
+| 2 | Retail | no | yes | `#e2525c` |
+| 3 | Office | no | yes | `#c85fb4` |
+| 4 | Industrial | no | yes | `#8f78e0` |
+| 5 | Civic | no | no | `#4a9ee0` |
+
+**Kinds** (`Model.BuildingKind`, in order):
+
+| `kind` | Building |
+| --- | --- |
+| 0 | House |
+| 1 | Shop |
+| 2 | Workshop |
+| 3 | Church |
+| 4 | Town hall |
+| 5 | School |
+| 6 | Supermarket |
+| 7 | Gas station |
+| 8 | Fire station |
+| 9 | Clinic |
+
+To find the building under a point, test each box (`x >= x0 && x < x1 && y >= y0 && y < y1`) in the town's frame.
+That index is what you pass to [`/mp/sim/building`](/docs/api/building).
+
+### Parks
+
+Each park has `at`, its middle (for a label or an icon), and `rings`, its outline: each ring a flat
+`[x0, y0, x1, y1, …]` in the town's frame. A park can have holes. Fill with the even-odd rule, and a point is inside
+when it's inside an odd number of rings. Its area is the shoelace formula over every ring, with the holes taken off
+(they wind the other way).
+
+## Rail
+
+`rail` (the County Loop) and `homeRail` (your own line) share a shape:
+
+```ts
+interface RailMap {
+  length: number;          // the loop's length, tiles
+  points: number[];        // its centerline, flat [x0, y0, x1, y1, …], county frame, a closed loop
+  at?: number[];           // each point's distance along the line (what the trains' s is measured in)
+  stations: { name: string; town: string; at: [number, number]; box: [number, number, number, number] }[];
+  trains: { name: string; dir: number; lap: number; offset?: number; s: number[] }[];
+}
+```
+
+- `stations[].at` is the platform's middle; `box` the station's ground, `[x0, y0, width, height]`; `town` the town it
+  serves.
+- Each train runs a fixed timetable, so no live data is needed to draw it. `lap` is how long a lap takes (seconds),
+  `s[i]` the train's distance along the line at second `i` of its lap, and `dir` which way it faces (+1 or −1).
+
+Where a train is now:
+
+```ts
+const now = Date.now() / 1000;
+const phase = (((now + (t.offset ?? 0)) % t.lap) + t.lap) % t.lap;
+const i = Math.floor(phase) % t.s.length;
+const a = t.s[i], b = t.s[(i + 1) % t.s.length];
+let d = b - a; // across the line's start, the samples wrap: go the short way
+if (d > rail.length / 2) d -= rail.length;
+if (d < -rail.length / 2) d += rail.length;
+const s = a + d * (phase - Math.floor(phase)); // distance along the line
+```
+
+Then find `s` in `at` (a binary search) and interpolate between those two points. An older server sends no `at`:
+measure the distance along `points` yourself.
+
+## Errors
+
+`401`, `403` (wrong origin, banned), `503` (starting up). See [Errors](/docs/signing-in/errors).

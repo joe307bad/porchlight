@@ -1,0 +1,526 @@
+---
+title: Types
+description: Every TypeScript type a UI on the simulation needs, collected from Manage into copyable blocks.
+order: 1
+---
+
+These are Manage's own types, gathered and lightly tidied. Fields marked optional may be missing from an older
+server; a UI should cope with that. Coordinates are in tiles. "Town frame" means relative to the town's corner; add
+the room's `ox, oy` (feed) or the town's `x0, y0` (county map) to get the county frame. See
+[coordinates](/docs/concepts/coordinates).
+
+## The feed
+
+From `manage/src/protocol.ts`. See [the feed](/docs/feed) for how frames are laid out in bytes.
+
+```ts
+export const FRAME_ROOMS = 1;
+export const FRAME_POSITIONS = 2;
+
+/** One town (room) in the feed, from a rooms frame. */
+export interface RoomMeta {
+  /** The town's number in this feed: what positions frames use. Never reused while the server runs. */
+  id: number;
+  key: string;
+  name: string;
+  /** Where the room's positions are measured from, on the county map (tiles). */
+  ox: number;
+  oy: number;
+  /** The index of the player who runs the town's traffic, or -1 (the server runs it, or nobody's there). */
+  host: number;
+  players: { sid: string; id: string; name: string; look: string }[];
+}
+
+export interface RoomsFrame {
+  type: typeof FRAME_ROOMS;
+  /** This stream's name: send it to POST /mp/traffic/focus. */
+  feed?: string;
+  rooms: RoomMeta[];
+}
+
+/** One room's part of a positions frame: offsets into the frame's bytes. */
+export interface RoomPositions {
+  id: number;
+  /** How old its world is (ms); 0xffff: none; 0xfffe: kept (no traffic in this frame). */
+  age: number;
+  players: number;
+  playersAt: number;
+  cars: number;
+  carsAt: number;
+  people: number;
+  peopleAt: number;
+}
+
+export interface PositionsFrame {
+  type: typeof FRAME_POSITIONS;
+  /** The server's clock (unix ms). */
+  time: number;
+  rooms: RoomPositions[];
+  bytes: DataView;
+}
+
+export type Frame = RoomsFrame | PositionsFrame;
+
+/** A car's or person's record, decoded. Null for an empty slot. */
+export interface EntityRecord {
+  /** Town frame, tiles (hundredths). */
+  x: number;
+  y: number;
+  /** Radians. A car faces (cos, sin); a person (sin, cos). */
+  heading: number;
+  /** Tiles a second (fortieths). */
+  speed: number;
+}
+
+/** A player's record, decoded. */
+export interface PlayerRecord {
+  /** Town frame: x east, z south (the map's y); y is height off the ground. */
+  x: number;
+  z: number;
+  y: number;
+  /** Heading, radians (0 faces +z). */
+  yaw: number;
+  /** ANIM below. */
+  anim: number;
+  /** At the wheel: the car model + 1; on foot 0. */
+  car: number;
+  /** A passenger: the driver's index in the room's players; otherwise -1. */
+  ride: number;
+}
+
+export const ANIM = { idle: 0, walk: 1, run: 2, jump: 3, drive: 4, ride: 5 } as const;
+```
+
+## Signing in
+
+From `manage/src/api.ts`. See [signing in](/docs/signing-in).
+
+```ts
+/** GET /auth/me: 200 with this, or 401. */
+export interface Me {
+  name: string;
+  email: string | null;
+  /** Their address is in the server's ADMIN_EMAILS. */
+  admin?: boolean;
+}
+```
+
+## The county map
+
+From `manage/src/api.ts`. See [`GET /mp/traffic/county`](/docs/api/county).
+
+```ts
+export interface CountyMap {
+  /** Whether the server runs the towns' simulation: without it there are no lights, people in buildings or focus. */
+  sim?: boolean;
+  towns: CountyTown[];
+  /** "junction" (north of Porchlight) and "vacant" (an account's empty places for towns), county frame. */
+  spaces: { kind: string; x0: number; y0: number; width: number; height: number }[];
+  /** Each highway's centerline, county frame: x0, y0, x1, y1, ... */
+  highways: number[][];
+  /** The County Loop (the same in every county), or null. */
+  rail?: RailMap | null;
+  /** Your own line, round your own towns, or null. */
+  homeRail?: RailMap | null;
+}
+
+export interface CountyTown {
+  key: string;
+  name: string;
+  /** Its place on the county map (tiles). */
+  x0: number;
+  y0: number;
+  width: number;
+  height: number;
+  /** One of an account's own towns, only ever shown to that account. */
+  private: boolean;
+  /** Each street: [kind (0 main, 1 street, 2 path), width, x0, y0, x1, y1, ...], town frame; null until known. */
+  roads: number[][] | null;
+  /** Each street's name in roads' order ("" for a path); null if not known. */
+  roadNames?: string[] | null;
+  /** The town's figures; null until known. */
+  zoning: { homes: number; residents: number; workers: number; jobs: number } | null;
+  /** Each building: [zone, x0, y0, x1, y1 (exclusive), homes, jobs, kind], town frame; null until known. */
+  buildings: number[][] | null;
+  /** Each park's middle and outline rings (flat x, y lists), town frame; null if not known. */
+  parks?: { at: [number, number]; rings: number[][] }[] | null;
+  /** Each roundabout: [x, y, radius], town frame; null if not known. */
+  roundabouts?: number[][] | null;
+}
+
+export interface RailMap {
+  /** Tiles round the loop. */
+  length: number;
+  /** Its middle, county frame, a closed loop: x0, y0, x1, y1, ... */
+  points: number[];
+  /** Each point's distance along the line (the trains' s). */
+  at?: number[];
+  stations: { name: string; town: string; at: [number, number]; box: [number, number, number, number] }[];
+  /** Each train's distance along the line each second of its lap, from (now + offset) mod lap. */
+  trains: { name: string; dir: number; lap: number; offset?: number; s: number[] }[];
+}
+
+/** Building zones, the building's [0]. */
+export const ZONES = ['Residential', 'Mixed use', 'Retail', 'Office', 'Industrial', 'Civic'] as const;
+/** Building kinds, the building's [7] (null: say the zone instead). */
+export const KINDS = [null, null, null, 'Church', 'Hall', 'School', 'Supermarket', 'Petrol station', 'Fire station', 'Clinic'] as const;
+```
+
+## A town's life
+
+From `manage/src/life.ts`. See [`GET /mp/sim/life`](/docs/api/life).
+
+```ts
+export interface TownLife {
+  town: string;
+  /** The town clock (unix ms), and as h:mm in the county's time zone. */
+  clock: number;
+  time: string;
+  /** [building index, people inside]. */
+  inside: [number, number][];
+  /** People off the map at each gate, in gates' order. */
+  offMap: number[];
+  /** Each gate's and bus stop's place, town frame. */
+  gates: [number, number][];
+  stops: [number, number][];
+  summary: LifeSummary;
+  /** A letter per car and person record ('-' for an empty one): see ENTITY_KINDS. */
+  kinds?: { cars: string; people: string };
+  /** Today and the week ahead. */
+  calendar?: CalendarDay[];
+  /** The market in the plaza, or null if the town has none. */
+  market?: MarketNow | null;
+}
+
+export interface LifeSummary {
+  clock: string;
+  people: number;
+  out: number;
+  cars: number;
+  trips: { started: number; finished: number; failed: number };
+  /** 24 hours, each [walk, drive, bus]: trips started. */
+  byHour: number[][];
+  /** Mean trip (seconds): [walk, drive, bus]. */
+  meanTrip: number[];
+  /** [taken, all] kerb spots. */
+  parking: [number, number];
+  /** [road, cars]: the ten roads most driven today. */
+  busiestRoads: [number, number][];
+  /** Junctions where cars waited long: town frame; seconds. */
+  waits: { x: number; y: number; mean: number; longest: number }[];
+  problems: number;
+  gridlockBroken: number;
+  gaveUp?: number;
+  mainCrossings: number;
+  hunts: number;
+  /** [kind, people, home, work or school, elsewhere, walking, driving, on the bus, off the map, own a car]. */
+  population?: [string, ...number[]][];
+}
+
+export interface CalendarDay {
+  /** Days since 1 Jan 1970, county time. */
+  day: number;
+  /** "Saturday 28 November". */
+  name: string;
+  weekend: boolean;
+  holiday: string | null;
+  school: boolean;
+  market: boolean;
+  events: string[];
+}
+
+export interface MarketNow {
+  stalls: number;
+  up: number;
+  open: boolean;
+  /** "9 AM to 12 PM", or null if it isn't market day. */
+  hours: string | null;
+  people: number;
+  at: [number, number];
+}
+
+export const ENTITY_KINDS = [
+  { of: 'car', letter: 'r', label: "Residents' cars" },
+  { of: 'car', letter: 'c', label: "Commuters' cars" },
+  { of: 'car', letter: 't', label: 'Through traffic' },
+  { of: 'car', letter: 'v', label: 'Vans on their rounds' },
+  { of: 'car', letter: 'b', label: 'Buses' },
+  { of: 'car', letter: 'g', label: 'Bin lorries' },
+  { of: 'car', letter: 'e', label: 'Ambulances and fire engines' },
+  { of: 'car', letter: 's', label: 'Boats' },
+  { of: 'car', letter: 'p', label: 'Parked cars' },
+  { of: 'person', letter: 'w', label: 'Workers' },
+  { of: 'person', letter: 's', label: 'Students' },
+  { of: 'person', letter: 'h', label: 'Out on errands' },
+  { of: 'person', letter: 'c', label: 'Commuters on foot' },
+  { of: 'person', letter: 'm', label: 'At the market' },
+  { of: 'person', letter: 'x', label: 'Wanderers' },
+] as const;
+```
+
+## A building
+
+From `manage/src/life.ts`. See [`GET /mp/sim/building`](/docs/api/building).
+
+```ts
+export interface BuildingLife {
+  town: string;
+  /** Its index in the town's buildings. */
+  building: number;
+  /** House, Shop, Workshop, Church, Hall, School, Supermarket, PetrolStation, FireStation, Clinic. */
+  kind?: string;
+  zone?: string;
+  floors?: number;
+  /** Floor area, every floor, m². */
+  area?: number;
+  homes?: number;
+  jobs?: number;
+  /** A shop's or civic building's name, what it is ("Bakery"), its trade, and what's in its window. */
+  name?: string;
+  what?: string;
+  trade?: string;
+  display?: string;
+  /** Named by an admin. */
+  named?: boolean;
+  sign?: { words: string; shape: string; edge: string; mount: string; font: string; board: string; ink: string; slogan: string };
+  /** A shop's hours today. */
+  hours?: { open: boolean; opens?: string; closes?: string; shut?: string };
+  residents?: Named[];
+  residentCount?: number;
+  staff?: Named[];
+  staffCount?: number;
+  inside: { id: number; kind: string; next: string | null; to: string | null; purpose: string | null }[];
+}
+
+/** Someone a building names: follow them by id. */
+export interface Named {
+  id: number;
+  name: string;
+  kind: string;
+}
+```
+
+## A focus: one car or person
+
+From `manage/src/life.ts`. See [`GET /mp/sim/focus`](/docs/api/focus) and
+[following someone](/docs/recipes/follow-someone).
+
+```ts
+export type FocusAnswer = EntityFocus | { empty: true };
+
+export interface EntityFocus {
+  town: string;
+  kind: 'car' | 'person';
+  /** Who they are: ask by this from now on. */
+  id: number;
+  /** The town clock when asked (unix ms), and as h:mm. */
+  clock: number;
+  time: string;
+  who: string;
+  household?: string | null;
+  name?: string;
+  ownerName?: string | null;
+  doing: string;
+  /** A person: Inside, OnTrip or OffMap; their car's id (-1: none). */
+  where?: string;
+  car?: number;
+  /** A car: its owner's id (-1: a bus or van), which bus, which van, its service, its siren, its state. */
+  owner?: number;
+  bus?: number;
+  van?: number;
+  service?: string | null;
+  siren?: boolean;
+  state?: string;
+  /** What they're drawn as now, and the slot in the feed's records. */
+  drawn: 'car' | 'person' | 'none';
+  slot: number;
+  /** Where they are, town frame. */
+  at: [number, number];
+  tree: Why[];
+  queue: QueueItem[];
+  /** The way ahead, town frame, and where it ends. */
+  path: [number, number][];
+  dest: [number, number] | null;
+  day?: DayView;
+  recent?: { purpose: string; mode: string; to: string; started: string; ended: string | null; made: boolean; failed: string | null }[];
+  met?: { started: string; ended: string | null; stopped: number; followed: number; during: string; what: string }[];
+}
+
+/** A question in the decision tree. `yes` is absent for a plain fact. */
+export interface Why {
+  q: string;
+  a: string;
+  yes?: boolean;
+  note?: string;
+  under?: Why[];
+}
+
+export interface QueueItem {
+  /** When it starts (unix ms), or null if not known yet. */
+  at: number | null;
+  time: string | null;
+  what: string;
+  now: boolean;
+}
+
+export interface DayView {
+  who: string;
+  rule: string;
+  entries: DayEntry[];
+  /** What decides what happens next, in a sentence. */
+  decides: string;
+}
+
+export interface DayEntry {
+  at: number;
+  time: string;
+  tomorrow: boolean;
+  what: string;
+  mode: string | null;
+  status: 'start' | 'done' | 'failed' | 'met' | 'now' | 'next' | 'later';
+  note: string | null;
+  place?: { building?: number; name?: string; gate?: number; market?: boolean };
+}
+
+/** GET /mp/sim/focus?...&brief=1 */
+export interface Brief {
+  line: string | null;
+}
+```
+
+## Lights and congestion
+
+From `manage/src/life.ts`. See [signals](/docs/api/signals) and [congestion](/docs/api/congestion).
+
+```ts
+export interface Signals {
+  town: string;
+  /** The town's clock when asked (ms). */
+  now: number;
+  stageMs: number;
+  lights: {
+    node: number;
+    stage: number;
+    ends: number;
+    greens?: [number, number];
+    /** x, y (town frame), and the stage the lamp goes green on. */
+    lamps: [number, number, number][];
+  }[];
+  /** With &stops=1: x, y (town frame), 1 if all-way. */
+  stops?: [number, number, number][];
+}
+
+export interface Congestion {
+  town: string;
+  ago: number;
+  hours: { from: number; time: string; cars: number; hold: number }[];
+  streets: CongestedStreet[];
+}
+
+export interface CongestedStreet {
+  road: number;
+  name?: string;
+  stretch?: string;
+  kind: number;
+  cars: number;
+  hold: number;
+  mean: number;
+  points: number[];
+}
+```
+
+## Where, and your characters
+
+From `server/src/multiplayer/feed.ts` and `manage/src/api.ts`. See [where](/docs/api/where) and
+[goto](/docs/api/goto).
+
+```ts
+/** GET /mp/sim/where */
+export interface Where {
+  town: string;
+  kind: 'car' | 'person';
+  i: number;
+  /** An empty slot: x and y are null. */
+  hidden: boolean;
+  x: number | null;
+  y: number | null;
+  heading: number;
+  speed: number;
+  /** When the simulation had it so (unix ms). */
+  at: number;
+  /** The simulation's word on who it is and what it's doing, or null. */
+  about: unknown;
+}
+
+/** GET /mp/goto: your characters playing now. */
+export interface Playing {
+  id: string;
+  name: string;
+  /** The town (room) they're in. */
+  town: string;
+}
+
+/** POST /mp/goto */
+export interface GotoRequest {
+  character: string;
+  town: string;
+  /** The spot, town frame (0 to 1024). */
+  x: number;
+  y: number;
+  how: 'directions' | 'transport';
+  /** What's there, for the directions' last line ("near Elm Street"); 80 characters at most. */
+  label: string;
+}
+```
+
+## Manage's world view
+
+From `manage/src/world.ts`: not a wire format, but a good shape for a UI's own state. See
+[smoothing](/docs/rendering/smoothing).
+
+```ts
+export interface RoomView {
+  meta: RoomMeta;
+  /** Its world's age at the last frame with traffic, and when that came (performance.now()). */
+  age: number;
+  receivedAt: number;
+  cars: Layer;
+  people: Layer;
+  players: PlayerView[];
+}
+
+/** One room's cars, or its people: typed arrays, one entry per slot. */
+export interface Layer {
+  n: number;
+  /** Target: where the feed has them (county frame), heading, speed. */
+  tx: Float32Array; ty: Float32Array; th: Float32Array; ts: Float32Array;
+  /** Drawn. */
+  x: Float32Array; y: Float32Array; h: Float32Array;
+  /** 0 for an empty slot. */
+  shown: Uint8Array;
+  /** How many are shown. */
+  out: number;
+}
+
+export interface PlayerView {
+  sid: string;
+  /** Their character's id: stays the same from room to room (sid doesn't). */
+  id: string;
+  name: string;
+  look: string;
+  roomId: number;
+  town: string;
+  tx: number; ty: number;
+  x: number; y: number;
+  z: number;
+  yaw: number;
+  anim: number;
+  car: number;
+  ride: PlayerView | null;
+  /** Runs the town's traffic. */
+  host: boolean;
+  color: string;
+  /** A positions frame has placed them. */
+  seen: boolean;
+}
+```

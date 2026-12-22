@@ -54,6 +54,8 @@ EOF
 umask 022
 
 mkdir -p /data/caddy/data /data/caddy/config /data/postgres
+# The docs' folder (site.yml copies into it), made here first so Docker doesn't make it, root's, for Caddy's mount.
+mkdir -p /opt/porchlight/docs
 
 # Disks grown in Terraform (root_block_device, aws_ebs_volume.data) get bigger
 # under a running box; grow the root partition and both filesystems to fill

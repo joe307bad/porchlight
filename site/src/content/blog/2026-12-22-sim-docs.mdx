@@ -1,0 +1,40 @@
+---
+title: Docs for building on the simulation
+description: A new site that explains everything Manage uses, so anyone can build a UI of their own on Porchlight's town simulation.
+date: 2026-12-22
+author: The Porchlight team
+---
+
+Every Porchlight town is simulated on the server: its townsfolk and their days, their cars queueing at junctions,
+the buses, the vans on their rounds, the traffic lights. Until now, the only UI built on all of that was
+[Manage](/docs/concepts/architecture), the live county map at `/manage/`, and the only documentation was its source
+and the comments in the server.
+
+This site changes that. It documents everything Manage uses, from the bytes on the wire to the way a car is drawn
+between two updates, so that you can build a UI of your own on the same data.
+
+## What's here
+
+- **[Getting started](/docs/getting-started):** run the server, the sim worker and sign-in locally, then build a first
+  UI that draws a live county map.
+- **[Concepts](/docs/concepts):** how the worker, the server and a viewer fit together; tiles, town frames and the
+  county frame; towns and rooms; why the feed sends *slots* rather than people; and the town clock.
+- **[The feed](/docs/feed):** `GET /mp/traffic/feed`, the binary stream of every car, townsperson and player, frame
+  by frame and byte by byte, with a decoder you can copy.
+- **[The sim API](/docs/api):** every JSON route: a town's life, one building, one car or person and why it's doing
+  what it's doing, the traffic lights, congestion, and sending your characters places.
+- **[Rendering](/docs/rendering):** drawing the map, smoothing ten updates a second into sixty frames, traffic lights,
+  hit testing, and staying fast with thousands of things moving.
+- **[Recipes](/docs/recipes):** a town dashboard, following someone through their day, a congestion map, and how
+  Manage runs inside the game.
+- **[Reference](/docs/reference):** types, constants, the sim worker's own wire, the game's rooms, and
+  troubleshooting.
+
+## How it's written
+
+Every page is checked against the code in the repository, and names the files it comes from. The code is the source
+of truth: if a page and the code ever disagree, the code is right, and the page needs fixing.
+
+The site itself is deliberately plain: Vite, MDX and a few Tailwind classes, prerendered to static HTML, with an
+image for each page generated when the site is built. It lives in `site/` in the repository, next to everything it
+describes.

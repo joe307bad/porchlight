@@ -1,0 +1,92 @@
+---
+title: Account routes
+description: The other /mp routes a UI may want to read, covering the account's characters, towns and homes, mission progress, where a player is, race records, and edited towns' skeletons.
+order: 9
+---
+
+These belong to the game rather than the simulation. The game uses them to manage characters and towns. A UI on
+the simulation mostly needs them to label things: whose character that is, which towns are yours, what they've
+earned. They follow [the same conventions](/docs/api): the session cookie, the app's origin, JSON errors.
+
+Only the reads are described here. The writes (making and deleting characters and towns, moving house) are the
+game's business. See the header of `server/src/multiplayer/accounts.ts` for all of them.
+
+## Characters
+
+```
+GET /mp/characters?tab=<id>
+```
+
+`{ characters: [...] }`: the account's characters, each with where they live, the town each is playing in (if any),
+and whether someone other than this tab has them. `tab` is the calling game tab's own id, so a character
+played in that tab isn't reported as taken by someone else.
+
+## Towns
+
+```
+GET /mp/towns
+```
+
+```ts
+{
+  towns: { /* each town this account can live in */ playing: number }[];
+  made: number;    // how many of its own it has made
+  max: number;     // how many it may have
+  account: string; // the account's id (its north room is named for it)
+}
+```
+
+The towns the account can live in: Porchlight and the other starter towns, which are everyone's, and its own. Each
+has `playing`, the number of people playing there now.
+
+```
+GET /mp/towns/:id/homes
+```
+
+`{ homes: [...] }`: the houses people live in, in that town.
+
+## Progress
+
+```
+GET /mp/progress
+```
+
+```ts
+{
+  missions: { id: string; title: string; summary: string; unlocks: string | null; times: number; firstAt: string | null; lastAt: string | null; firstCharacter: string | null }[];
+  unlocks: { id: string; name: string; at: string | null; mission: string | null }[];
+}
+```
+
+Every mission, and how many times (and when) the account finished it. Every unlock (`animals`, `firefighter`,
+`sprint`, `feast`, `christmas`, `train`), with its name, when the account earned it (`null`: not yet), and which
+mission earns it.
+
+## Where a player is
+
+```
+GET /mp/players/:id
+```
+
+Where a character (anyone's, by the character id the feed's rooms frame shows) is playing right now:
+`{ town, session, x, z, name }`. It's `404` "Not playing right now." when they aren't, and also when they're in a
+town that's someone else's: then not even its key is given.
+
+## Race records
+
+```
+GET /mp/records?town=<key>&mission=<id>
+```
+
+A race mission's best times in a town, and this account's. `400` "That isn't a town." for a malformed key; `403` for
+a town you can't enter.
+
+## A town's skeleton
+
+```
+GET /mp/towns/skeleton?key=<key>
+```
+
+`{ key, rev, skeleton }`: the street editor's committed changes for a town whose key has a `rev`. Anyone signed in
+may read it (the game grows edited towns with it). `404` if that key has no skeleton. Its format is in
+`docs/street-editor-api.md` in the repo. The rest of the street editor's routes (`/mp/edit/…`) are for admins only.

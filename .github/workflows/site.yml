@@ -1,0 +1,119 @@
+name: Docs site
+
+# The sim docs and blog (site/), served at https://porchlight.joebad.com/docs.
+# Built and copied to the box on their own, never with the game's deploy
+# (deploy.yml): the box's /opt/porchlight/docs is Caddy's /srv/docs
+# (infra/docker/Caddyfile, docker-compose.yml), and nothing else writes there.
+#
+# A push to main runs this only if it changed site/ (or this file), and the
+# first step checks that again against the commits the push brought, so the
+# site is only rebuilt when something in it changed. Run it by hand
+# (workflow_dispatch) to rebuild regardless. A pull request that changes the
+# site is built and checked the same way, but never copied anywhere.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - '.github/workflows/site.yml'
+  pull_request:
+    paths:
+      - 'site/**'
+      - '.github/workflows/site.yml'
+  workflow_dispatch:
+
+env:
+  DOMAIN: porchlight.joebad.com
+
+concurrency:
+  # One copy at a time; a pull request's runs are their own (a newer push cancels the older).
+  group: ${{ github.event_name == 'pull_request' && format('site-pr-{0}', github.ref) || 'site' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Enough history to compare with the commit before the push.
+          fetch-depth: 0
+
+      # Did anything that makes the site change? A push compares the commit before it with this one; a pull
+      # request, its base with its head. Run by hand, or with nothing to compare against (a new branch, a force
+      # push past history we don't have): yes.
+      - name: Changes to the site?
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          from=""
+          [ "$EVENT" = push ] && from="$BEFORE"
+          [ "$EVENT" = pull_request ] && from="$BASE"
+          if [ -z "$from" ] || [ "$from" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$from^{commit}" 2>/dev/null; then
+            echo "::notice::Nothing to compare with ($EVENT): building the site."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$from" "$GITHUB_SHA" -- site .github/workflows/site.yml)
+          if [ -z "$changed" ]; then
+            echo "::notice::Nothing in site/ changed since ${from::7}: the live site stays as it is."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Changed since ${from::7}:"
+            echo "$changed"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.changes.outputs.build == 'true'
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      # Every page compiles, the code typechecks, and the build prerenders every route with its OG image
+      # (it fails on a link to a page that isn't there).
+      - name: Build
+        if: steps.changes.outputs.build == 'true'
+        working-directory: site
+        env:
+          SITE_URL: https://${{ env.DOMAIN }}
+        run: |
+          npm ci
+          npm run typecheck
+          node scripts/check-mdx.mjs
+          npm run build
+
+      - name: SSH key
+        if: steps.changes.outputs.build == 'true' && github.event_name != 'pull_request'
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.EC2_SSH_PRIVATE_KEY }}" > ~/.ssh/id_porchlight
+          chmod 600 ~/.ssh/id_porchlight
+
+      # Deletes delayed till the end, so a page mid-load still finds the assets it asked for.
+      - name: Copy to the box
+        if: steps.changes.outputs.build == 'true' && github.event_name != 'pull_request'
+        run: |
+          SSH='ssh -i ~/.ssh/id_porchlight -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10'
+          # Made by us (ec2-user) if it isn't there yet, before Docker can make it, root's, for Caddy's mount.
+          $SSH "ec2-user@$DOMAIN" 'mkdir -p /opt/porchlight/docs'
+          rsync -az --delete --delete-delay -e "$SSH" site/dist/ "ec2-user@$DOMAIN:/opt/porchlight/docs/"
+
+      # Served? Caddy serves /docs once the full deploy has put its Caddyfile and the docs' mount in place.
+      - name: Check it's served
+        if: steps.changes.outputs.build == 'true' && github.event_name != 'pull_request'
+        run: |
+          bad=0
+          for path in /docs /docs/feed /docs/blog /docs/og/index.png; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --retry 3 --retry-delay 5 --retry-all-errors "https://$DOMAIN$path" || true)
+            echo "$code https://$DOMAIN$path"
+            [ "$code" = 200 ] || bad=1
+          done
+          if [ "$bad" = 1 ]; then
+            echo "::warning::The docs are copied, but not served yet: Caddy gets the /docs route with the full deploy (deploy.yml)."
+          fi

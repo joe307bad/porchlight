@@ -1,0 +1,168 @@
+---
+title: Troubleshooting
+description: Symptoms you're likely to hit building a UI on the simulation, what causes each, and how to fix it.
+order: 5
+---
+
+## Signing in and requests
+
+### Every request answers 401 "Not signed in."
+
+The session cookie (`pl_session`) isn't reaching the server.
+
+- Sign in on the app's own address first (in development, `http://localhost:5173`, as **dev / dev**). Cookies don't
+  care about ports, so a page on `localhost:5174` then sends it too. They do care about the host: `127.0.0.1` and
+  `localhost` are different hosts.
+- Use `credentials: 'same-origin'` (the default for `fetch`) and call relative URLs (`/mp/...`), so the request goes
+  to your page's own origin and through its proxy.
+- The session lasts as long as the Keycloak session. Check `GET /auth/me`: a `401` there means sign in again
+  (`/auth/login?returnTo=<your page>`).
+
+See [signing in](/docs/signing-in).
+
+### 403 "Wrong origin."
+
+The server turns away any `/mp` request whose `Origin` header is set and isn't the server's `APP_URL` exactly. Browsers
+send `Origin` on `POST`s, and on cross-origin requests. So a page served from another origin, or from a dev server on
+another port (`http://localhost:5174`, while `APP_URL` is `http://localhost:5173`), gets a `403` from
+`POST /mp/traffic/focus` and `POST /mp/goto`, even through a proxy that passes the cookie.
+
+Fix it in the proxy: set the `Origin` header to the app's own before passing the request on. With Vite:
+
+```ts
+server: {
+  proxy: {
+    '/mp': {
+      target: 'http://127.0.0.1:3017',
+      configure: (proxy) => proxy.on('proxyReq', (req) => req.setHeader('origin', 'http://localhost:5173')),
+    },
+    '/auth': 'http://127.0.0.1:3017',
+  },
+},
+```
+
+Or serve your built UI from the app's origin, as Manage is (see [embedding](/docs/recipes/embedding)).
+
+### 403 "That town is someone else's."
+
+You asked about a private town. A town an account made is only ever shown to that account. Use the towns your own
+county map lists.
+
+### 403 "This account is banned."
+
+As it says.
+
+### 503 "The game is starting up."
+
+The server's database isn't ready yet. Try again in a moment.
+
+## The feed
+
+### 429 "Too many traffic views open."
+
+Each account can have 4 feeds open at once, and the server 200 in all. Each tab with your UI holds one, and so can a
+tab a hot reload left behind until the server notices it's gone. Close tabs, stop the old feed when your component
+unmounts (abort its `fetch`), and don't open a second feed in the same page: one carries every town.
+
+A viewer that takes nothing for 30 seconds is let go, so a stuck slot frees itself.
+
+### The feed connects, but frames arrive in bursts, or not at all
+
+Something between you and the server is buffering the response. The feed is one long response of small frames.
+
+- The server sends `cache-control: no-store, no-transform` and `x-accel-buffering: no`. A proxy must pass the response
+  on as it comes. Caddy needs `flush_interval -1` on `/mp/traffic/feed` (`infra/docker/Caddyfile`); nginx honours
+  `x-accel-buffering`.
+- Don't compress it.
+- Read it with `res.body.getReader()`, not `res.arrayBuffer()`: the latter waits for the end, which never comes.
+
+### Rooms and players come, but no cars or people
+
+- **It's night.** The town clock is real time in US Eastern time. At night there's hardly a car on the road. Check a
+  town's life (`time`) and `summary.out`.
+- **The server isn't running the simulation** (`sim: false` in the county map), and nobody's in the town to run its
+  traffic. With no world, each room's `age` is `NO_WORLD` (`0xFFFF`) and it has no records. See
+  [fallback](/docs/concepts/fallback).
+- **You're reading `KEPT` rooms as empty.** A town you haven't focused on carries traffic only once a second. In
+  between its `age` is `KEPT` (`0xFFFE`) and it has no records at all, not zero of each. Keep what you had. See
+  [focus](/docs/feed/focus).
+- **Your focus list is wrong.** Towns not in it come once a second, not ten times. Check you're sending town **keys**
+  and the feed's own name (`feed` from the rooms frame).
+
+### "A positions frame of N bytes said M", or garbage after the first room
+
+You're walking the positions frame wrong. In order:
+
+- After the frame's `f64` time and `u16` room count, each room is `u32` id, `u16` age, `u16` players, then 18 bytes
+  per player.
+- If the age is `KEPT`, **stop there for that room**: no car or person counts follow.
+- Otherwise `u16` cars, 7 bytes each, then `u16` people, 7 bytes each.
+
+Everything is little-endian except the car and person records, which are big-endian. The frame's length counts the
+type byte too: the body is `length − 1` bytes. See [positions frames](/docs/feed/positions-frame).
+
+### Everything's in the wrong place, or jumps about
+
+- **You forgot the room's origin.** Records are in the town's frame. Add the room's `ox` and `oy` (from the rooms
+  frame) to put them on the county map.
+- **Endianness.** Read records with `getUint16(o, false)` (big-endian), and everything else with `true`.
+- **A player's axes.** A player record is `x`, `z`, `y`: the map's `y` is the record's `z`, and its `y` is height.
+- **A car's heading.** Cars face `(cos h, sin h)`, people `(sin h, cos h)`.
+- **Easing a refilled slot.** A slot that was empty and fills again is someone else. Put it straight there, don't ease
+  it across the map. See [smoothing](/docs/rendering/smoothing).
+- **Matching players by index across frames.** A player's index is its place in the last rooms frame's list. When a
+  rooms frame comes, rebuild your list in its order (Manage keys players by `sid`).
+
+### Players vanish when they change towns
+
+Each town is its own room, and a player in a new room has a new session id (`sid`). Their character `id` stays the
+same. To follow a player across towns, look them up by character `id` when their `sid` disappears.
+
+## The sim API
+
+### `/mp/sim/*` answers 404 "The simulation isn't running that town."
+
+- The server runs without the worker (`sim: false` in the county map).
+- The worker is restarting. A town not moved on for 1.5 seconds isn't counted as running; it comes back once the
+  worker has made it again.
+- A player on an older game is running that town's traffic.
+
+Keep polling, and show that the town's details aren't available right now.
+
+### A focus by slot finds someone else, or nobody
+
+Slots are drawing places, not people. A car that parks far off, or a walker who goes indoors, gives up their slot, and
+someone else takes it. Ask by slot once, then follow by the `id` the answer gives you. An answer of `{ empty: true }`
+means the slot was empty when the server asked. See [following someone](/docs/recipes/follow-someone).
+
+### A focus by id 404s after a while
+
+The town stopped running (a worker restart), or it was rebuilt from a street editor's commit and has a new key. A
+restart brings the same townsfolk back with the same ids; a rebuilt town doesn't.
+
+### Answers take two seconds, then 404
+
+Every focus, building, lights and congestion request is a question to the sim worker, which has 2 seconds to answer.
+A busy worker can miss that. Ask less often (see [performance](/docs/rendering/performance)).
+
+## The map
+
+### A town has no streets or buildings
+
+`roads`, `buildings` and `zoning` are `null` until known. A player's town has them once the simulation has made it.
+Fetch the county map again later.
+
+### A new town doesn't show up in the feed
+
+The server looks a viewer's county up again every 15 seconds. A town made in the meantime shows up by then. Fetch the
+county map again too, for its streets.
+
+### Traffic lights are the wrong color, or change at the wrong moment
+
+Your clock isn't the server's. Lights are on the town clock: keep `now − Date.now()` from each signals answer and
+add it before calling `lampColor`. See [traffic lights](/docs/rendering/traffic-lights).
+
+### Trains are in the wrong place round bends
+
+Use the line's own `at` (each point's distance along it), not distances measured between points. See
+[drawing the map](/docs/rendering/drawing-the-map#the-railway-and-its-trains).

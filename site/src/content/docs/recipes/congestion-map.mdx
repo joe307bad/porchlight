@@ -1,0 +1,154 @@
+---
+title: A congestion map
+description: Where a town's traffic jams and when, as 24 hourly bars and the worst streets of any hour drawn on the map, from GET /mp/sim/congestion.
+order: 3
+---
+
+The simulation measures how long cars are held up on each lane, hour by hour. [`GET
+/mp/sim/congestion?town=<key>&ago=<hours>`](/docs/api/congestion) gives you a town's last 24 hours of hold-ups, and the
+streets that held cars up most in any one of those hours. Manage shows it as the first section of a town's panel: a
+bar per hour, a slider to pick one, and that hour's worst streets in red on the map.
+
+## Asking
+
+```ts
+async function congestionOf(town: string, ago: number): Promise<Congestion | null> {
+  const res = await fetch(`/mp/sim/congestion?town=${encodeURIComponent(town)}&ago=${ago}`, { cache: 'no-store', credentials: 'same-origin' });
+  if (!res.ok) return null;
+  return res.json();
+}
+```
+
+`ago` is how many hours back, `0` (this hour so far) to `23`. Anything else is a `400`.
+
+```ts
+interface Congestion {
+  town: string;
+  ago: number;
+  /** The last 24 hours, oldest first. */
+  hours: { from: number; time: string; cars: number; hold: number }[];
+  /** The worst streets in the hour asked about, worst first. */
+  streets: CongestedStreet[];
+}
+
+interface CongestedStreet {
+  road: number;
+  name?: string;       // "High Street"
+  stretch?: string;    // "High Street, Elm Street to Oak Lane"
+  kind: number;        // 0 a main road, 1 a street
+  cars: number;        // cars that left a lane on it that hour
+  hold: number;        // seconds of hold-ups, all told
+  mean: number;        // seconds, on average
+  points: number[];    // its centerline, town frame: x0, y0, x1, y1, ...
+}
+```
+
+Each hour has `from` (when it started, unix ms), `time` (as h:mm), `cars` (cars that left a lane in it) and `hold`
+(their hold-ups, in seconds, all told). The last entry is this hour so far, so it grows.
+
+## Refreshing
+
+The current hour fills in as it goes, so ask again every 10 seconds while the view is open (Manage's
+`CONGESTION_MS`), and when the user picks another hour. An answer can come back after the user has moved the slider
+on: only draw it if its `ago` is still the one picked.
+
+```ts
+function watchCongestion(town: string, ago: () => number, onAnswer: (c: Congestion) => void): () => void {
+  let live = true;
+  const ask = () => void congestionOf(town, ago()).then((c) => live && c && c.ago === ago() && onAnswer(c));
+  ask();
+  const t = setInterval(ask, 10_000);
+  return () => { live = false; clearInterval(t); };
+}
+```
+
+## The bars
+
+Scale each hour against the worst of the 24:
+
+```ts
+function holdBars(hours: Congestion['hours']): number[] {
+  const most = Math.max(0, ...hours.map((h) => h.hold));
+  return hours.map((h) => (most > 0 ? h.hold / most : 0));
+}
+```
+
+Draw 24 bars, oldest on the left, this hour on the right, each as tall as its share. Clicking a bar (or moving a
+slider under them) picks `ago = 23 − index`.
+
+Say the picked hour's figures in words. `heldText()` in `manage/src/life.ts` keeps hold-ups short:
+
+```ts
+function heldText(seconds: number): string {
+  if (seconds < 90) return `${Math.round(seconds)} s`;
+  if (seconds < 90 * 60) return `${Math.round(seconds / 60)} min`;
+  return `${(seconds / 3600).toFixed(1)} h`;
+}
+// "8:00 AM: cars held up 3.4 h in all, 1,240 cars"
+```
+
+## The streets, listed
+
+The server sends the worst 12 streets of the hour. List them worst first, by name. A stretch is named by the streets at
+its ends ("High Street, Elm Street to Oak Lane"), or "at" the one street it meets. An older server sends no names;
+then fall back to the kind and number:
+
+```ts
+const streetText = (s: CongestedStreet) => s.stretch || s.name || `${s.kind === 0 ? 'Main road' : 'Street'} ${s.road}`;
+```
+
+Manage also splits the stretch into the street's name and the part after it (`streetName`, `streetBetween`), to show
+the name large and "Elm Street to Oak Lane" under it.
+
+## The streets, drawn
+
+Draw each street's centerline over the map in red, wider the worse it is compared to the worst one, and number it at
+its middle point so it matches the list:
+
+```ts
+const congestionWidth = (hold: number, worst: number) => (worst > 0 ? 1 + 5 * Math.min(1, hold / worst) : 1);   // 1–6 px
+
+function drawCongestion(ctx: CanvasRenderingContext2D, town: Town, streets: CongestedStreet[], px: number) {
+  if (streets.length === 0) return;
+  const worst = streets[0].hold;                 // worst first
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#ff4d4d';
+  ctx.globalAlpha = 0.8;
+  for (const s of streets) {
+    if (s.points.length < 4) continue;
+    ctx.lineWidth = Math.max(0.3, congestionWidth(s.hold, worst) * 2 * px);
+    ctx.beginPath();
+    ctx.moveTo(town.x0 + s.points[0], town.y0 + s.points[1]);
+    for (let i = 2; i + 1 < s.points.length; i += 2) ctx.lineTo(town.x0 + s.points[i], town.y0 + s.points[i + 1]);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  streets.forEach((s, n) => {
+    const m = Math.floor(s.points.length / 4) * 2;   // the middle point
+    const x = town.x0 + s.points[m], y = town.y0 + s.points[m + 1];
+    ctx.fillStyle = '#ff4d4d';
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(0.6, 7 * px), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `bold ${Math.max(0.8, 9 * px)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(n + 1), x, y);
+  });
+}
+```
+
+The points are in the town's frame. `town` is the county map's town for the key, so `x0` and `y0` put them on the
+county map.
+
+## Taking the map there
+
+When the user clicks a street in the list, fit the view to it: its points' bounding box, with a few tiles of padding
+(Manage uses 6), at the town's offset. That's all `fitStreet` in `manage/src/render.ts` does.
+
+## Going further
+
+The same answer makes a heatmap of the whole day: ask for each `ago` from 0 to 23 once, and keep each hour's worst
+streets. Do that once, not every 10 seconds: only the current hour changes. Past hours don't.

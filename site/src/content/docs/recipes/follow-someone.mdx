@@ -1,0 +1,166 @@
+---
+title: Following someone
+description: Click a car or townsperson, keep them in view as they go about their day, and show what they're doing, why, what's next and where they're headed.
+order: 2
+---
+
+This is Manage's focus: click anyone on the map and it follows them, with a panel that says who they are, what
+they're doing and why, their next steps, and their whole day. It's built on one route,
+[`GET /mp/sim/focus`](/docs/api/focus), and the feed you're already reading.
+
+## 1. From a click to an id
+
+The feed only knows **slots**: the places cars and people are drawn. A slot holds someone else as soon as its car
+parks far away or its walker goes indoors (see [slots](/docs/concepts/slots)). So the first thing to do with a click
+is find out who's in the slot now. [Hit testing](/docs/rendering/hit-testing) gives you the town, kind and slot under
+the pointer. Ask by slot:
+
+```ts
+type Kind = 'car' | 'person';
+
+async function focusOn(town: string, kind: Kind, by: 'slot' | 'id', i: number): Promise<EntityFocus | { empty: true } | null> {
+  const res = await fetch(`/mp/sim/focus?town=${encodeURIComponent(town)}&kind=${kind}&${by}=${i}`, { cache: 'no-store', credentials: 'same-origin' });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+const isFocus = (a: unknown): a is EntityFocus => !!a && typeof a === 'object' && 'id' in a;
+
+async function clicked(town: string, kind: Kind, slot: number) {
+  const a = await focusOn(town, kind, 'slot', slot);
+  if (!isFocus(a)) return showNote('Nobody there now.');
+  follow({ town, kind: a.kind, id: a.id });
+}
+```
+
+The answer's `id` is who they are: a person's index in the town's townsfolk, or a car's in its cars. It stays theirs
+for as long as the town runs. From now on, ask by `id`.
+
+`a.kind` can differ from what was clicked. Use the answer's.
+
+## 2. Poll by id
+
+The focus changes as they go: their trip, their queue, their way ahead. Ask again every second (Manage's
+`FOCUS_MS`):
+
+```ts
+function follow(target: { town: string; kind: Kind; id: number }) {
+  let stopped = false;
+  const once = async () => {
+    const a = await focusOn(target.town, target.kind, 'id', target.id).catch(() => null);
+    if (stopped) return;
+    if (isFocus(a)) showFocus(a);
+    else showNote("Lost track of them: the server isn't running that town now.");
+  };
+  void once();
+  const t = setInterval(once, 1000);
+  return () => { stopped = true; clearInterval(t); };
+}
+```
+
+A `404` by id means the town isn't running right now, most often because the sim worker is restarting. Keep the
+target and keep asking. A town made again from the same key has the same townsfolk and cars in the same order
+(`sim/README.md`), so the same id is the same person. A town rebuilt from a street editor's commit gets a new key
+(see [towns and rooms](/docs/concepts/towns-and-rooms)), and its ids don't carry over: let the focus go.
+
+## 3. Where they are, every frame
+
+The focus answer says where they were when it was made (`at`, the town frame), and where they're drawn now:
+`drawn` (`'car'`, `'person'` or `'none'`) and `slot`. A person who's driving is drawn as their car, so `drawn` is
+`'car'` and `slot` is the car's slot.
+
+Between answers, take their position from the smoothed feed, so the marker moves as smoothly as everything else.
+When they're not drawn (indoors, parked, off the map), use `at`:
+
+```ts
+function focusPoint(f: EntityFocus, room: RoomView | undefined): { x: number; y: number; live: boolean } | null {
+  if (!room) return null;
+  const layer = f.drawn === 'car' ? room.cars : f.drawn === 'person' ? room.people : null;
+  if (layer && f.slot >= 0 && f.slot < layer.n && layer.shown[f.slot])
+    return { x: layer.x[f.slot], y: layer.y[f.slot], live: true };
+  return { x: room.meta.ox + f.at[0], y: room.meta.oy + f.at[1], live: false };
+}
+```
+
+`room` is the feed's room for `f.town` (match `room.meta.key`). `live: false` means they're standing still where the
+simulation last said, so you might draw the marker hollow.
+
+To follow them with the camera, set the camera's center to this point every frame. Ease it if you like, but a camera
+locked to an already smoothed point is smooth.
+
+## 4. Their way ahead
+
+`path` is their way ahead, a list of `[x, y]` points in the town's frame, and `dest` is where it ends (or `null`).
+Draw it as a line from where they are now, then a mark at the end:
+
+```ts
+function drawWayAhead(ctx: CanvasRenderingContext2D, f: EntityFocus, room: RoomView, here: { x: number; y: number }, px: number) {
+  if (f.path.length === 0) return;
+  ctx.beginPath();
+  ctx.moveTo(here.x, here.y);
+  for (const [x, y] of f.path) ctx.lineTo(room.meta.ox + x, room.meta.oy + y);
+  ctx.strokeStyle = '#ffcf4a';
+  ctx.lineWidth = 2.5 * px;
+  ctx.setLineDash([6 * px, 4 * px]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (f.dest) {
+    ctx.beginPath();
+    ctx.arc(room.meta.ox + f.dest[0], room.meta.oy + f.dest[1], 4 * px, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+```
+
+The path comes with each answer, once a second, so between answers part of it is already behind them. That's
+fine at a second's lag. If it bothers you, drop the points they've passed.
+
+## 5. The panel
+
+An answer has, for a person:
+
+- `name` and `who` ("Works, and lives in town"), and `household` ("34, an adult, in a household of 4 ...");
+- `doing`: what they're doing now, in a line;
+- `tree`: **why**. A decision tree of questions, each with its answer (`q`, `a`), whether it was a yes or a no (`yes`;
+  absent for a plain fact), a `note` on what it went by, and the questions `under` it. Draw it as a nested list,
+  with ✓ for yes and ✗ for no;
+- `queue`: **what's next**. Steps, each with `what`, when it starts (`at` in town ms and `time` as h:mm, or `null` if
+  not known yet), and `now` for the one under way. `untilText()` in `manage/src/life.ts` says "now", "in 40 s", "in
+  12 min" or "at 5:30 PM";
+- `day`: **their day**. `entries` in order, each with its `time`, `what`, `mode`, a `status` (`start`, `done`,
+  `failed`, `met`, `now`, `next`, `later`), whether it's `tomorrow`, and the `place` it's to (a building index you
+  can open with [`GET /mp/sim/building`](/docs/api/building)). `decides` says what decides what happens next, in a
+  sentence;
+- `recent`: their last few trips, and `met`: the last few times a player stopped them.
+
+For a car, `who` is "A car", `ownerName` is whose it is, `state` is its state, and `service` and `siren` say if it's
+a bin lorry, ambulance or fire engine and whether the siren's going. A car's `day` is its owner's.
+
+Manage marks each day entry by its status:
+
+```ts
+const dayMark = (status: DayEntry['status']) =>
+  ({ start: '⌂', done: '✓', failed: '✗', met: '◆', now: '▶', next: '→', later: '·' })[status];
+```
+
+`dayLines()` in `manage/src/life.ts` turns a day into one line per entry under Today and Tomorrow.
+
+## 6. Between a person and their car
+
+A person who owns a car has `car`, the car's id (`-1` if none). A car has `owner`, its owner's id (`-1` for a bus or
+a van). So you can switch between them without a click on the map: follow `{ kind: 'car', id: f.car }`, or
+`{ kind: 'person', id: f.owner }`.
+
+```ts
+if (f.kind === 'person' && f.car !== undefined && f.car >= 0) offer('Their car', { town: f.town, kind: 'car', id: f.car });
+if (f.kind === 'car' && f.owner !== undefined && f.owner >= 0) offer('Its driver', { town: f.town, kind: 'person', id: f.owner });
+```
+
+Manage replaces the last breadcrumb when you do this, rather than adding one, so toggling back and forth between a
+van and its driver doesn't build up a trail.
+
+<Note>
+  Every focus request is a question to the sim worker, answered between ticks. One a second for the one person being
+  followed is fine. Don't poll a focus for every car on screen; use the feed for positions and the town's life
+  `kinds` for what each one is.
+</Note>

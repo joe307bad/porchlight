@@ -1,0 +1,78 @@
+---
+title: GET /mp/sim/building
+description: One building, with what it is, a shop's name and sign, its hours today, who lives and works there, and who's inside now.
+order: 3
+---
+
+```
+GET /mp/sim/building?town=<key>&i=<n>
+```
+
+`i` is the building's index in the town's `buildings` from [the county map](/docs/api/county): the same number
+`life.inside` uses. Ask when someone clicks a building. It's an [ask](/docs/api#the-sim-only-routes), so it can take
+up to 2 seconds and shouldn't be polled quickly. Manage asks once, when a building is opened.
+
+## The answer
+
+```ts
+interface BuildingLife {
+  town: string;
+  building: number;
+  kind?: string;   // House, Shop, Workshop, Church, Hall, School, Supermarket, PetrolStation, FireStation, Clinic
+  zone?: string;   // Residential, MixedUse, Retail, Office, Industrial, Civic
+  floors?: number;
+  area?: number;   // floor area, every floor, m²
+  homes?: number;
+  jobs?: number;
+  name?: string;   // a shop's or civic building's name
+  what?: string;   // what it is: "Bakery"
+  trade?: string;  // its trade
+  display?: string; // what's in its window
+  named?: boolean; // named by an admin
+  sign?: { words: string; shape: string; edge: string; mount: string; font: string; board: string; ink: string; slogan: string };
+  hours?: { open: boolean; opens?: string; closes?: string; shut?: string };
+  residents?: Named[];
+  residentCount?: number;
+  staff?: Named[];
+  staffCount?: number;
+  inside: { id: number; kind: string; next: string | null; to: string | null; purpose: string | null }[];
+}
+
+interface Named { id: number; name: string; kind: string }
+```
+
+Everything but `town`, `building` and `inside` may be missing, from an older server or because it doesn't apply (a
+house has no hours or sign).
+
+| Field | What it is |
+| --- | --- |
+| `kind`, `zone` | What it is and what it's zoned for. |
+| `name`, `what`, `trade`, `display` | A business's identity: the same the game draws on its front (`Explore/Storefronts.cs`). |
+| `sign` | Its sign, enough to draw a small copy: the words, the board's shape and edge, how it's mounted, the font, and the board and ink colors. |
+| `hours` | A shop's hours today: `open` now; `opens` and `closes` as times of day; or `shut` with why ("Thanksgiving"). |
+| `residents`, `staff` | Who lives and works there, by name. Lists may be cut short: `residentCount` and `staffCount` are the totals. Click one to [focus](/docs/api/focus) them by `id`. |
+| `inside` | Who's in now, up to 50: their person `id`, `kind` (`Worker`, `Student`, `AtHome`, `CommuterIn`, `Through`), when they next go out (`next`, a time, or `null`: in for the day), and where to and why (`to`, `purpose`). |
+
+## Showing it
+
+```ts
+function hoursText(h: BuildingLife['hours']): string | null {
+  if (!h) return null;
+  if (h.shut) return `Shut today${h.shut !== 'Shut today' ? ` (${h.shut})` : ''}`;
+  if (h.open) return `Open till ${h.closes} · from ${h.opens}`;
+  return `Shut · open ${h.opens}–${h.closes}`;
+}
+
+const title = b.name ?? `${b.kind ?? 'Building'} ${b.building}`; // "House 12"
+```
+
+Manage's helpers for this are in `manage/src/life.ts` (`buildingTitle`, `buildingFacts`, `hoursText`,
+`describeInside`).
+
+## Errors
+
+| Status | Body |
+| --- | --- |
+| 403 | That town is someone else's. |
+| 404 | No such building. (Also: `i` isn't a whole number of 0 or more, or no answer in 2 s.) |
+| 404 | The simulation isn't running that town. |

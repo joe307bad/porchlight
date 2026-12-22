@@ -1,0 +1,35 @@
+---
+title: Rendering
+description: Drawing the county map and everything moving on it, smoothly and fast, from the county map and the live feed.
+order: 6
+---
+
+The server gives you two kinds of data. Things that stay still (streets, buildings, parks, highways, the railway)
+come once from [`GET /mp/traffic/county`](/docs/api/county). Things that move (cars, townsfolk, players) come about
+ten times a second from [the feed](/docs/feed). A UI draws the still things once and the moving things every frame.
+
+This section is about that drawing. Everything here is how Manage does it (`manage/src/render.ts`,
+`manage/src/world.ts`, `manage/src/streets.ts`, `manage/src/zoning.ts`), written so you can do the same in your own
+renderer, whether that's a 2D canvas, WebGL, SVG or something else.
+
+- **[Smoothing](/docs/rendering/smoothing):** turning ten updates a second into sixty smooth frames.
+- **[Drawing the map](/docs/rendering/drawing-the-map):** streets, buildings, parks, roundabouts, highways, the
+  railway and its trains, street names, and people indoors. Also the county-to-screen transform.
+- **[Traffic lights](/docs/rendering/traffic-lights):** showing every lamp's color without asking the server every
+  frame.
+- **[Hit testing](/docs/rendering/hit-testing):** what's under the pointer, and how to ask the server about it.
+- **[Performance](/docs/rendering/performance):** keeping thousands of moving things at 60 frames a second.
+
+## The frame loop in one picture
+
+```
+ feed frame (~10/s)                        animation frame (~60/s)
+ ───────────────────                       ────────────────────────
+ decode positions  ──▶  targets (tx, ty)    step(): carry targets on at their speed,
+ work out who's near whom                           ease drawn (x, y) toward them
+                                            draw the cached still layer
+                                            draw everything moving that's in view
+```
+
+Work that only changes when the feed does (decoding, who's near whom, totals for a panel) runs once per feed frame.
+Work that has to look smooth (positions, headings) runs once per animation frame, and allocates nothing.

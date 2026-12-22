@@ -1,0 +1,21 @@
+---
+title: Recipes
+description: Whole features built on the simulation, start to finish, each one a pattern Manage uses.
+order: 7
+---
+
+Each recipe puts the pieces from the earlier sections together into something a user would recognize. They assume
+you've read [the feed](/docs/feed) and [the sim API](/docs/api), and have a page signed in and on the server's origin
+(see [running locally](/docs/getting-started/running-locally)).
+
+- **[A town dashboard](/docs/recipes/town-dashboard):** a town's clock, population, trips, parking and its week
+  ahead, from one request a second.
+- **[Following someone](/docs/recipes/follow-someone):** click a car or a person, keep them in view, and show what
+  they're doing, why, and their day.
+- **[A congestion map](/docs/recipes/congestion-map):** the last 24 hours of hold-ups as bars, and the worst streets
+  of any hour drawn on the map.
+- **[Embedding](/docs/recipes/embedding):** how Manage runs inside the web game and the desktop app, and how a new UI
+  could ship the same way.
+
+The code in these recipes is plain TypeScript with `fetch`. Where Manage has a helper for the same thing, the recipe
+names its file, so you can copy it.

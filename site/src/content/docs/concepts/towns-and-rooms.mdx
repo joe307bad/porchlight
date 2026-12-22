@@ -1,0 +1,102 @@
+---
+title: Towns and rooms
+description: Town keys and revisions, the towns everyone shares and an account's own, the countryside between them, and how the feed numbers its rooms.
+order: 3
+---
+
+## A town is its key
+
+Every town is grown from a **key**, a query string of the generator's settings:
+
+```
+seed=porchlight&width=256&height=256&edgeFalloff=0&waterFraction=0&...&gardens=0
+```
+
+The same key grows the same town everywhere: in each player's game, in the sim worker and in the checks. So the key is
+the town's identity. It's what you pass as `town=` to every `/mp/sim/*` route, and what joins the feed's rooms to the
+county map's towns.
+
+A town's size comes from its key: `width` and `height`, 128 by default, 32 to 256 in steps of 16.
+
+### Revisions
+
+When an admin commits street edits to a town in the street editor, the town gets a new revision, and its key gets
+`&rev=N` on the end. The old key's room warns its players, then closes, and everyone moves to the new key. For a UI:
+
+- The town's `key` in the county map and in the rooms frame changes. The town's `name` and place stay the same.
+- Its streets and buildings in the county map change too. Fetch the county map again when a key you know disappears
+  from the rooms frame.
+- Anything you asked about under the old key (a building's index, a focus) may be gone. Start again from the new key.
+
+`docs/street-editor-api.md` in the repository covers revisions in full.
+
+## The county
+
+Each account sees a **county**: a map of towns joined by highways. Every county has the four towns that come with the
+game, in the same places:
+
+| Town | Place |
+| --- | --- |
+| Porchlight | The middle |
+| Lanternport | East |
+| Ember Crossing | South |
+| Juniper Falls | West |
+
+Everyone shares these. Players from every account meet in them, and their traffic is the same for everyone.
+
+An account can also make up to three **towns of its own**, in a row to the north (the places `mine1`, `mine2`,
+`mine3`). These are **private**: `private: true` in the county map, and only the account that made it sees it. The
+feed never sends another account's town, and every `/mp/sim/*` route answers 403 "That town is someone else's." for
+one. An empty place in that row is a `vacant` space in the county map. The `junction` space is the crossroads north of
+Porchlight where the highways to the private row meet.
+
+So two accounts see different counties: the same four towns, plus each one's own. Always take the towns from the
+signed-in account's `GET /mp/traffic/county`.
+
+## Rooms
+
+A **room** is where players play together: one for each town, plus the **countryside** (the highways and spaces
+between towns). The feed is organized by room, not by town:
+
+- **A town's room** has the town's key as its `key`, and the town's corner as its origin (`ox`, `oy`).
+- **The countryside room** has the key `north:<account id>` and the name "Countryside". Its origin is `(0, 0)`: its
+  positions are in the county's frame. It has players in it but no simulated traffic.
+
+A busy town can have more than one game room open at once (a room holds up to 100 players). The feed joins them into
+one entry for the town, with every player from all of them, so a UI sees one room per town either way.
+
+### Room ids
+
+Each room in the feed has a numeric `id`. Positions frames refer to rooms by id, and list them in the order of the
+last rooms frame.
+
+- An id stands for a key **in this server process only**. The server numbers keys as it first sees them, and never
+  reuses an id while it runs. After a restart the same town may have another id.
+- So never store an id, or use it to name a town. Use it to match a positions frame's rooms to the latest rooms frame,
+  and use `key` for everything else.
+
+### Which rooms come in the feed
+
+A room is in the feed when there's something in it:
+
+- every town the sim is running, whether or not anyone's playing there;
+- every town or countryside with a game room open (players in it), whether or not the sim runs it.
+
+A town with nobody in it and no simulation (with `SIM=off`, say) isn't in the feed at all. See
+[When the sim isn't running](/docs/concepts/fallback).
+
+## Joining the two
+
+The county map is about places (where each town is, its streets and buildings). The feed is about rooms (who and what
+is moving in each). Join them by key:
+
+```ts
+const townByKey = new Map(county.towns.map((t) => [t.key, t]));
+
+for (const room of roomsFrame.rooms) {
+  const town = townByKey.get(room.key); // undefined for the countryside, or a town the map doesn't have yet
+}
+```
+
+A room whose key isn't in your county map is either the countryside, or a town that's new since you fetched the map.
+Fetch the map again in the second case.

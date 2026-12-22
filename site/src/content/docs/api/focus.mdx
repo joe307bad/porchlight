@@ -1,0 +1,179 @@
+---
+title: GET /mp/sim/focus
+description: One car or townsperson in depth, with who they are, what they're doing and why, what's next, their whole day, and their way ahead.
+order: 4
+---
+
+```
+GET /mp/sim/focus?town=<key>&kind=car|person&slot=<n>
+GET /mp/sim/focus?town=<key>&kind=car|person&id=<n>
+GET /mp/sim/focus?town=<key>&kind=car|person&slot=<n>&brief=1
+```
+
+This is the richest route: everything the sim knows about one agent, explained. Manage's sidebar for a car or person
+is drawn from it.
+
+## Finding someone: `slot` or `id`
+
+- **`slot=n`** finds whoever is drawn in the feed's `n`th car or person record now. Use it when someone clicks a dot
+  on the map.
+- **`id=n`** finds an agent by who they are: the `id` an earlier answer gave. Use it to keep following them.
+
+The difference matters because slots are reused. A car that parks and is put away hands its slot to another, and a
+person who goes indoors leaves theirs empty. Following by slot, you'd jump to someone else. So:
+
+1. On a click, ask by `slot`. The answer has the agent's `id`.
+2. From then on, ask by `id`. Manage asks once a second while the panel is open.
+3. Each answer says where they're drawn now (`drawn` and `slot`), so you can keep a marker on them in the feed, even
+   as they change slots, or go from walking to driving.
+
+```ts
+let target: { town: string; kind: 'car' | 'person'; id: number } | null = null;
+
+async function clicked(town: string, kind: 'car' | 'person', slot: number) {
+  const a = await get<FocusAnswer>('/mp/sim/focus', { town, kind, slot });
+  if (!a || 'empty' in a) return;
+  target = { town, kind, id: a.id };
+}
+
+setInterval(async () => {
+  if (!target) return;
+  const a = await get<EntityFocus>('/mp/sim/focus', { town: target.town, kind: target.kind, id: target.id });
+  if (a) show(a);
+}, 1000);
+```
+
+A slot with nobody in it answers `200` `{ "town": "…", "empty": true }`, not `404`.
+
+## `brief=1`: a line for a hover
+
+With `brief=1` (and `slot=`), the answer is just a line, cheap enough for a hover tooltip:
+
+```json
+{ "town": "…", "id": 812, "line": "Ada Brekke · Going to work, by car · trip 1 of 3 today" }
+```
+
+A person's brief also has `name` and `doing`, separately.
+
+## The answer
+
+```ts
+interface EntityFocus {
+  town: string;
+  kind: 'car' | 'person';
+  id: number;
+  clock: number;  time: string;      // the town clock when asked
+  who: string;                        // "Works, and lives in town"; "A car"
+  household?: string | null;          // "34, an adult, in a household of 4 (a family with two children)"
+  name?: string;                      // a person's name; a car's driver's
+  ownerName?: string | null;
+  doing: string;                      // what they're doing, in a line
+  where?: string;                     // a person: Inside, OnTrip or OffMap
+  car?: number;                       // a person's car id, or -1
+  owner?: number;                     // a car's owner (a person id), or -1 for a bus or van
+  bus?: number;                       // which bus, or -1
+  van?: number;                       // which van on its rounds, or -1
+  service?: string | null;            // Bins, Ambulance, FireEngine
+  siren?: boolean;
+  state?: string;                     // a car's state
+  drawn: 'car' | 'person' | 'none';   // what they're drawn as now
+  slot: number;                       // and in which record
+  at: [number, number];               // where they are, town frame
+  tree: Why[];                        // why they're doing what they're doing
+  queue: QueueItem[];                 // what's next
+  path: [number, number][];           // the way ahead, town frame
+  dest: [number, number] | null;      // where it ends
+  day?: DayView;                      // their day
+  recent?: { purpose: string; mode: string; to: string; started: string; ended: string | null; made: boolean; failed: string | null }[];
+  met?: { started: string; ended: string | null; stopped: number; followed: number; during: string; what: string }[];
+}
+```
+
+### Where they're drawn
+
+A person driving is drawn as their car: `drawn: "car"` and `slot` is the car's record. Indoors or off the map,
+`drawn` is `"none"`. To put a marker on them:
+
+```ts
+function focusPoint(f: EntityFocus, room: RoomView) {
+  const layer = f.drawn === 'car' ? room.cars : f.drawn === 'person' ? room.people : null;
+  if (layer && f.slot >= 0 && f.slot < layer.n && layer.shown[f.slot]) return { x: layer.x[f.slot], y: layer.y[f.slot], live: true };
+  return { x: room.ox + f.at[0], y: room.oy + f.at[1], live: false }; // indoors, parked: where the sim last said
+}
+```
+
+The live point moves smoothly with the feed. `at` is only as fresh as the last answer.
+
+### The decision tree
+
+`tree` explains the agent's current choice as questions and answers:
+
+```ts
+interface Why {
+  q: string;       // "Is it a school day?"
+  a: string;       // "Yes, Tuesday"
+  yes?: boolean;   // which way a yes-or-no decision went; absent for a plain fact
+  note?: string;   // what it went by
+  under?: Why[];   // the questions this one depends on
+}
+```
+
+Draw it as a nested list, with ✓ for `yes: true`, ✗ for `yes: false`, and nothing for a fact.
+
+### The queue
+
+`queue` is what's next, in order: the step under way (`now: true`), then the ones after.
+
+```ts
+interface QueueItem { at: number | null; time: string | null; what: string; now: boolean }
+```
+
+`at` is when a step starts (unix ms, town clock), or `null` if that isn't known yet. To say "in 40 s" or "in 12 min",
+compare `at` with the answer's `clock`, not your own clock.
+
+### The day
+
+```ts
+interface DayView { who: string; rule: string; entries: DayEntry[]; decides: string }
+
+interface DayEntry {
+  at: number; time: string; tomorrow: boolean;
+  what: string; mode: string | null;
+  status: 'start' | 'done' | 'failed' | 'met' | 'now' | 'next' | 'later';
+  note: string | null;
+  place?: { building?: number; name?: string; gate?: number; market?: boolean };
+}
+```
+
+`who` and `rule` say who they are and the rule their day was drawn up by. `decides` says in a sentence what happens
+next and what decides it. `entries` is the whole day, in order:
+
+| `status` | Mark | Means |
+| --- | --- | --- |
+| `start` | ⌂ | Where the day began (at home) |
+| `done` | ✓ | A trip made |
+| `failed` | ✗ | A trip that couldn't be made |
+| `met` | ◆ | A player stopped them for a while |
+| `now` | ▶ | Under way |
+| `next` | → | Next |
+| `later` | · | Later today, or tomorrow (`tomorrow: true`) |
+
+`place.building` is a building index you can open with [`/mp/sim/building`](/docs/api/building).
+
+### Recent and met
+
+`recent` is their last few trips (purpose, mode, where to, when, whether made and why not). `met` is the last few
+times a player stopped them: when, how many seconds they stood chatting (`stopped`) and following (`followed`), what
+they were doing, and all of it in a line (`what`).
+
+## Errors
+
+| Status | Body |
+| --- | --- |
+| 400 | Say kind=car or person, and slot= or id=. |
+| 403 | That town is someone else's. |
+| 404 | The simulation isn't running that town. |
+| 404 | No such car. / No such townsperson. (Also when there's no answer in 2 s.) |
+
+The full design of focus is in `docs/town-life.md` §11 in the repo, and the code in
+`unity/Assets/Porchlight/Runtime/Shared/Life/Focus.cs`.

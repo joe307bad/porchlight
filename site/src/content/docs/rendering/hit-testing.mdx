@@ -1,0 +1,172 @@
+---
+title: Hit testing
+description: Finding what's under the pointer (a car, a person, a player, a building, a park, a street) and asking the server about it.
+order: 4
+---
+
+A map is more useful when you can point at things. The feed tells you where everything is, but not who it is. The
+county map tells you where buildings are, but not who's in them. Hit testing finds what's under the pointer locally;
+then you ask the server about that one thing.
+
+All of this works in the county's frame. Turn the pointer into county tiles first (see
+[drawing the map](/docs/rendering/drawing-the-map#the-transform)):
+
+```ts
+const w = { x: cam.cx + (px - width / 2) / cam.scale, y: cam.cy + (py - height / 2) / cam.scale };
+```
+
+## Cars and people
+
+Search the drawn positions (not the targets: the user clicked what they see) for the nearest shown slot within a few
+pixels. Manage uses 8 pixels, converted to tiles:
+
+```ts
+function entityAt(w: { x: number; y: number }, withinPx: number) {
+  let best = (withinPx / cam.scale) ** 2;
+  let hit: { key: string; kind: 'car' | 'person'; slot: number } | null = null;
+  for (const r of world.order) {
+    for (const [kind, l] of [['car', r.cars], ['person', r.people]] as const) {
+      for (let i = 0; i < l.n; i++) {
+        if (!l.shown[i]) continue;                    // an empty slot
+        const d = (l.x[i] - w.x) ** 2 + (l.y[i] - w.y) ** 2;
+        if (d < best) { best = d; hit = { key: r.meta.key, kind, slot: i }; }
+      }
+    }
+  }
+  return hit;
+}
+```
+
+Skip anything your UI isn't drawing (a hidden layer, a filtered kind), or a click will find things that aren't
+there.
+
+What you get is a **slot**: the record's index in its room's cars or people. A slot is only a drawing place. The
+same slot can hold another car a moment later (see [slots](/docs/concepts/slots)). So use it once, to ask the server
+who's there now, and from then on use the **id** it answers with:
+
+```ts
+const res = await fetch(`/mp/sim/focus?town=${encodeURIComponent(hit.key)}&kind=${hit.kind}&slot=${hit.slot}`, { credentials: 'same-origin' });
+const answer = res.ok ? await res.json() : null;
+if (answer && 'id' in answer) {
+  // follow { town: hit.key, kind: answer.kind, id: answer.id } from now on
+}
+```
+
+The answer's `kind` can differ from what you clicked. A person driving is drawn as their car; clicking the car and
+asking about the person works either way. An answer of `{ empty: true }` means nobody's there (the slot emptied
+between drawing and asking). See [following someone](/docs/recipes/follow-someone) and
+[`GET /mp/sim/focus`](/docs/api/focus).
+
+## Players
+
+Players are few, so compare screen distances directly. Manage checks players first, within 12 pixels, so a player
+standing among townsfolk is the one found:
+
+```ts
+function playerAt(px: number, py: number, withinPx = 12) {
+  let best = null, bestD = withinPx;
+  for (const p of world.players()) {
+    if (!p.seen) continue;
+    const s = toScreen(p.x, p.y);
+    const d = Math.hypot(s.x - px, s.y - py);
+    if (d < bestD) { bestD = d; best = p; }
+  }
+  return best;
+}
+```
+
+A player's name, what they're doing (`doing()` in `manage/src/world.ts`: walking, driving, flying and so on) and
+their town come from the feed itself; there's nothing to ask.
+
+## Towns, buildings, parks and streets
+
+These are all in the county map, so they need no request to find.
+
+**Which town.** Towns don't overlap. Test each town's rectangle and turn the point into the town's own frame:
+
+```ts
+function townAt(towns: Town[], x: number, y: number) {
+  for (const t of towns)
+    if (x >= t.x0 && y >= t.y0 && x < t.x0 + t.width && y < t.y0 + t.height)
+      return { town: t, x: x - t.x0, y: y - t.y0 };
+  return null;
+}
+```
+
+**Which building.** Buildings are rectangles with exclusive far edges. Their index in the list is what the server
+calls them:
+
+```ts
+function buildingIndexAt(t: Town, x: number, y: number): number {
+  const list = t.buildings ?? [];
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    if (x >= b[1] && x < b[3] && y >= b[2] && y < b[4]) return i;
+  }
+  return -1;
+}
+```
+
+Then ask [`GET /mp/sim/building?town=<key>&i=<index>`](/docs/api/building) for what it is and who's inside. For a
+hover, you don't need to ask: the town's life `inside` already has how many people are in it.
+
+**Which park.** A point is in a park if it's inside an odd number of the park's rings (so a hole doesn't count):
+
+```ts
+function parkAt(t: Town, x: number, y: number) {
+  for (const p of t.parks ?? []) {
+    let inside = false;
+    for (const r of p.rings)
+      for (let i = 0, j = r.length - 2; i + 1 < r.length; j = i, i += 2) {
+        const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1];
+        if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+      }
+    if (inside) return p;
+  }
+  return null;
+}
+```
+
+**Which street.** `nearestStreet` in `manage/src/streets.ts` finds the named street closest to a point (within 6
+tiles by default), by its distance to each segment of each named street. Manage's right-click menu uses it to name
+a spot ("Lanternport, near Elm Street"), and sends that as the `label` of a [`/mp/goto`](/docs/api/goto).
+
+All of these loop over every building or street in one town. That's a few thousand rectangles at most, cheap enough
+for a click. For hover over a big town, a grid index pays off; Manage doesn't need one.
+
+## Hover
+
+Hover needs care, because it can fire a hundred times a second.
+
+- **Throttle the search.** Manage runs at most one hover test every 50 ms.
+- **Only ask when the thing changes.** Key the hover by town, kind and slot, and do nothing while it's the same.
+- **Ask the short form.** `GET /mp/sim/focus?...&slot=<n>&brief=1` answers `{ line }`: one line of who and what
+  they're doing ("Ada Brekke · Going to work, by car · trip 1 of 3 today"), without the decision tree and day.
+- **Cache answers briefly.** Manage keeps each brief for 2 seconds, so moving back and forth over the same car asks
+  once.
+- **Drop stale answers.** By the time an answer comes, the pointer may be somewhere else. Only show it if the hover
+  key is still the same.
+
+```ts
+let hovered = '';
+const briefs = new Map<string, { line: string | null; at: number }>();
+
+function onHoverEntity(e: { key: string; kind: 'car' | 'person'; slot: number } | null) {
+  const k = e ? `${e.key}|${e.kind}|${e.slot}` : '';
+  if (k === hovered) return;
+  hovered = k;
+  if (!e) return hideTooltip();
+  const kept = briefs.get(k);
+  if (kept && performance.now() - kept.at < 2000) return showTooltip(kept.line);
+  void fetch(`/mp/sim/focus?town=${encodeURIComponent(e.key)}&kind=${e.kind}&slot=${e.slot}&brief=1`, { credentials: 'same-origin' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((a) => {
+      const line = a?.line ?? null;
+      briefs.set(k, { line, at: performance.now() });
+      if (hovered === k) showTooltip(line);
+    });
+}
+```
+
+Every one of these asks reaches the sim worker, and each waits for an answer for up to 2 seconds. Keep them to what
+the user actually points at.

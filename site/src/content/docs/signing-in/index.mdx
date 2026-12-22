@@ -1,0 +1,101 @@
+---
+title: Signing in
+description: How a UI gets a session, how to find out who's signed in, and the two rules every /mp request must keep.
+order: 3
+---
+
+Everything a UI reads about the simulation is under `/mp`, and every `/mp` route needs a signed-in session. There are
+no API keys or tokens to manage: a UI rides on the same session cookie as the game.
+
+## The session cookie
+
+Signing in goes through Keycloak (and on to Google in production) and ends with the server setting one cookie:
+
+| Cookie | What | Lifetime |
+| --- | --- | --- |
+| `pl_session` | Who signed in (their id, name and email) and their id token, sealed with the server's secret. | As long as Keycloak's session. |
+| `pl_signin` | A sign-in in progress (state, nonce, PKCE verifier). Path `/auth` only. | Ten minutes. |
+
+Both are `HttpOnly` and `SameSite=Lax`, and `Secure` over HTTPS. Your scripts can't read them, and don't need to: the
+browser sends `pl_session` with every same-origin request. With `fetch`, that's the default (`credentials:
+'same-origin'`). Pass it explicitly if you like, as Manage does.
+
+## Who's signed in
+
+```ts
+const res = await fetch('/auth/me', { cache: 'no-store' });
+if (res.status === 401) {
+  // Nobody: show a sign-in button.
+} else {
+  const me = (await res.json()) as { name: string; email: string | null; admin: boolean };
+}
+```
+
+| Status | Body |
+| --- | --- |
+| 200 | `{ name, email, admin }`. `admin` is true when the address is in the server's `ADMIN_EMAILS`. |
+| 401 | `{ signIn }`: the identity provider hint (`"google"` in production, `null` in dev). |
+
+`admin` matters only for the street editor's routes (`/mp/edit/*`). Every simulation route in these docs is open to
+any signed-in account.
+
+## Signing in and out
+
+To sign in, send the browser to `/auth/login` with where to come back to:
+
+```ts
+location.href = `/auth/login?returnTo=${encodeURIComponent(location.pathname + location.search)}`;
+```
+
+`returnTo` must be a path on this site, starting with `/` (not `//`, and with no backslashes). Anything else is
+replaced with `/`. After sign-in the browser comes back to `APP_URL` followed by that path.
+
+To sign out, `POST /auth/logout`. It clears the cookie and answers with a redirect (303) to Keycloak's logout, which
+ends the Keycloak session too. The simplest way is a form, so the browser follows the redirect:
+
+```html
+<form method="post" action="/auth/logout"><button>Sign out</button></form>
+```
+
+## The two rules for `/mp`
+
+Every route under `/mp/traffic` and `/mp/sim` (and the rest of `/mp`) checks, in this order:
+
+1. **A session.** No valid `pl_session` cookie: **401** `{ "error": "Not signed in." }`.
+2. **The right origin.** A request with an `Origin` header that isn't exactly the server's `APP_URL`: **403**
+   `{ "error": "Wrong origin." }`. A request with no `Origin` header passes. Browsers leave it off same-origin `GET`s,
+   and always send it on `POST`s and cross-origin requests.
+
+So a UI must be served from the server's own origin, or from a proxy that passes requests on as if it were. There's
+no CORS: the server never answers a cross-origin request with permission to read it.
+[Running locally](/docs/getting-started/running-locally#serving-your-own-ui) shows a proxy for development. In
+production, serve your UI on the same host as the game, where Caddy passes `/auth` and `/mp` to the server.
+
+After those, a route may also answer:
+
+- **503** while the server's database isn't ready yet (it's just started).
+- **403** `{ "error": "This account is banned." }` for a banned account.
+- **403** `{ "error": "That town is someone else's." }` for another account's private town.
+
+[Errors](/docs/signing-in/errors) lists every status a UI can meet.
+
+## The desktop app
+
+The desktop game has no browser cookies to share, so it serves Manage itself. It listens on a one-off port on
+`127.0.0.1`, serves Manage's files at `http://127.0.0.1:<port>/manage/`, and opens that in the system browser
+(`ManageLink.cs`, `unity/Assets/Porchlight/Runtime/Game/Net/`). The page's requests to the server go to that
+address, and the game passes them on with its own session.
+
+It passes only a fixed list of routes:
+
+- `GET`: `/auth/me`, `/mp/traffic/county`, `/mp/traffic/feed`, `/mp/sim/life`, `/mp/sim/building`, `/mp/sim/focus`,
+  `/mp/sim/signals`, `/mp/sim/congestion`, `/mp/sim/where`, `/mp/goto`;
+- `POST` from the page itself (its `Origin` must be `http://127.0.0.1:<port>`): `/mp/traffic/focus`, `/mp/goto`, and
+  `/app/front` (bring the game's window to the front);
+- the street editor's routes.
+
+Anything else answers 404 there. A UI meant to run inside the desktop app as well as on the web should stick to that
+list, and check `location.hostname === '127.0.0.1'` if it needs to tell them apart (Manage's `inDesktopApp`). There's
+no sign-in page in the desktop app: the game is already signed in, so `/auth/me` answers for its player.
+
+On the web, the game shows Manage in a frame over itself instead. See [Embedding](/docs/recipes/embedding).

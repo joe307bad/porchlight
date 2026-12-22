@@ -1,0 +1,191 @@
+---
+title: A town dashboard
+description: A live dashboard for one town, with its clock, who's where, trips by mode and hour, parking, its population table and its week ahead, from GET /mp/sim/life.
+order: 1
+---
+
+One route has almost everything a town dashboard needs: [`GET /mp/sim/life?town=<key>`](/docs/api/life). The sim
+worker recomputes it once a second, and the server keeps the latest, so asking costs the server almost nothing (it
+doesn't reach the worker).
+
+## Polling
+
+```ts
+async function townLife(key: string): Promise<TownLife | null> {
+  const res = await fetch(`/mp/sim/life?town=${encodeURIComponent(key)}`, { cache: 'no-store', credentials: 'same-origin' });
+  if (!res.ok) return null;      // 404: the simulation isn't running that town
+  return res.json();
+}
+
+function watchTown(key: string, onLife: (life: TownLife | null) => void, everyMs = 1000): () => void {
+  let stopped = false;
+  const once = async () => {
+    const life = await townLife(key).catch(() => null);
+    if (!stopped) onLife(life);
+  };
+  void once();
+  const t = setInterval(once, everyMs);
+  return () => { stopped = true; clearInterval(t); };
+}
+```
+
+Once a second matches how often the data changes. For a panel that's one of many, every few seconds is plenty
+(Manage asks for every town's life every 5 seconds).
+
+A `404` means the server isn't running that town's simulation: the worker is restarting, the server runs with
+`SIM=off`, or a player on an old game is running its traffic (see [fallback](/docs/concepts/fallback)). Show that,
+and keep polling: it comes back on its own.
+
+## What's in it
+
+```ts
+interface TownLife {
+  town: string;
+  clock: number;                    // the town clock (unix ms)
+  time: string;                     // and as h:mm in the county's time zone ("8:05 AM")
+  inside: [number, number][];       // [building index, people inside]
+  offMap: number[];                 // people off the map at each gate
+  gates: [number, number][];        // each gate's place (town frame)
+  stops: [number, number][];        // each bus stop's place
+  summary: LifeSummary;             // the day's figures so far
+  kinds?: { cars: string; people: string };   // a letter per record (see slots)
+  calendar?: CalendarDay[];         // today and the week ahead
+  market?: MarketNow | null;        // the market in the plaza, or null if the town has none
+}
+```
+
+The full types are in [reference: types](/docs/reference/types).
+
+## The headline figures
+
+`figures()` in `manage/src/life.ts` sums the life up for a panel. Here's what it works out, and how:
+
+```ts
+function figures(life: TownLife) {
+  const s = life.summary;
+  const indoors = life.inside.reduce((n, [, k]) => n + k, 0);
+  const offMap = life.offMap.reduce((n, k) => n + k, 0);
+
+  // Trips started today by mode, and the busiest hour.
+  const byMode = [0, 0, 0];                 // walk, drive, bus
+  let busiestHour = -1, most = 0;
+  s.byHour.forEach((h, hour) => {
+    const n = h[0] + h[1] + h[2];
+    for (let m = 0; m < 3; m++) byMode[m] += h[m];
+    if (n > most) { most = n; busiestHour = hour; }
+  });
+  const total = byMode[0] + byMode[1] + byMode[2];
+
+  return {
+    people: s.people,                       // everyone in the town's population
+    indoors,                                // in a building now
+    atMarket: life.market?.people ?? 0,     // at the market (not in any building)
+    offMap,                                 // gone out of town through a gate
+    out: s.out,                             // out and about on the map now
+    made: s.trips.finished,
+    failed: s.trips.failed,
+    shares: byMode.map((n) => (total ? n / total : 0)),        // each mode's share, 0–1
+    busiestHour,                                                // 0–23, or -1 before any
+    meanMinutes: s.meanTrip.map((sec) => (sec > 0 ? sec / 60 : null)),
+    parked: s.parking[1] ? s.parking[0] / s.parking[1] : 0,     // share of kerb spots taken
+  };
+}
+```
+
+`summary` has more you can show:
+
+| Field | What it is |
+| --- | --- |
+| `clock` | The clock as the summary was made |
+| `people`, `out`, `cars` | Everyone in the town's population, those on a trip now, cars on the road now (buses too) |
+| `trips` | `{ started, finished, failed }` today |
+| `byHour` | 24 entries, each `[walk, drive, bus]`: trips started in that hour |
+| `meanTrip` | Mean trip in seconds: `[walk, drive, bus]` |
+| `parking` | `[taken, all]` kerb spots |
+| `busiestRoads` | `[road, cars]`: the ten roads most driven today, by the simulation's own road number |
+| `waits` | `{ x, y, mean, longest }`: junctions where a car's longest wait was over 15 s (town frame; seconds) |
+| `problems` | Waits of over 30 s for a car or 15 s for a walker |
+| `gridlockBroken`, `gaveUp`, `mainCrossings`, `hunts` | Gridlocks broken, drivers who gave up in the traffic, walkers over main roads, hunts for a parking spot |
+| `population` | The population table (below) |
+
+`byHour` is a ready-made bar chart: 24 bars, each stacked by mode.
+
+## The population table
+
+`summary.population` (on a current server) is one row per kind of person, then where they are now:
+
+```
+[kind, people, home, work or school, elsewhere, walking, driving, on the bus, off the map, own a car]
+```
+
+`kind` is one of `Worker`, `Student`, `AtHome` (at home in the day), `CommuterIn` (comes in to work) and `Through`
+(through traffic). Manage labels the columns and rows like this:
+
+```ts
+const POPULATION_COLUMNS = ['People', 'Home', 'Work / school', 'Elsewhere', 'Walking', 'Driving', 'Bus', 'Off map', 'Own a car'];
+const POPULATION_KINDS: Record<string, string> = {
+  Worker: 'Workers', Student: 'Students', AtHome: 'At home in the day', CommuterIn: 'Commuters', Through: 'Through traffic',
+};
+
+function populationTable(life: TownLife) {
+  return (life.summary.population ?? []).map(([kind, ...n]) => ({ label: POPULATION_KINDS[kind] ?? kind, cells: n }));
+}
+```
+
+## The week ahead
+
+`calendar` is today, then the days after it:
+
+```ts
+interface CalendarDay {
+  day: number;           // days since 1 Jan 1970, county time
+  name: string;          // "Saturday 28 November"
+  weekend: boolean;
+  holiday: string | null;
+  school: boolean;       // a school day
+  market: boolean;       // a market day
+  events: string[];      // what's on, in words: the holiday, market day, school hours, the bins
+}
+```
+
+`events` is already written for people. A simple list of each day's name and its events is a good calendar.
+
+## The market
+
+`market` is `null` for a town with no market in its plaza. Otherwise:
+
+```ts
+interface MarketNow {
+  stalls: number;          // its pitches
+  up: number;              // taken today
+  open: boolean;
+  hours: string | null;    // today's ("9 AM to 12 PM"), or null if it isn't market day
+  people: number;          // shoppers and stallholders there now
+  at: [number, number];    // where (town frame)
+}
+```
+
+`marketText()` in `manage/src/life.ts` says it in a line: open with how many there, packing up, on later today, or
+the next market day from the calendar.
+
+## Putting it on the map too
+
+Two of the life's fields are places:
+
+- `inside` puts a disc on each building with people in it (see
+  [drawing the map](/docs/rendering/drawing-the-map#people-indoors));
+- `offMap` with `gates` says how many are out of town through each gate. Label each gate with its count.
+
+And `kinds` tells you what each car and person in the feed is. Count the letters for "12 buses, 340 residents' cars"
+without asking anything else:
+
+```ts
+function countKinds(s: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const ch of s) if (ch !== '-') out[ch] = (out[ch] ?? 0) + 1;
+  return out;
+}
+countKinds(life.kinds?.cars ?? '');   // { r: 340, c: 85, b: 12, ... }
+```
+
+The letters are listed in [slots](/docs/concepts/slots).

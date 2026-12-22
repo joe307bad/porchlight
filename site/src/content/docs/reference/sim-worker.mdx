@@ -1,0 +1,95 @@
+---
+title: The sim worker
+description: How the game server runs the .NET simulation worker and talks to it over stdin and stdout, for context; a UI never talks to it directly.
+order: 3
+---
+
+<Note>
+  A UI never talks to the sim worker. It has no network port. Everything on this page happens inside the server, and
+  reaches you through [the feed](/docs/feed) and [the sim API](/docs/api). It's here so that you know where your data
+  comes from, how fresh it is, and why it sometimes isn't there.
+</Note>
+
+## What it is
+
+The worker (`sim/`, `porchlight-sim`) is a .NET 8 program built from the game's own engine-free C#
+(`unity/Assets/Porchlight/Runtime/Shared`, compiled in). A town in the worker is the same town each player's game
+builds from the same key: the same cars and people, in the same order, from the same seeds. `sim/src/SimTown.cs`
+follows the game's `ExploreView.Populate` step for step.
+
+It runs every town in every county ten times a second: each town's traffic, its townsfolk's days, its buses, vans,
+bin lorries and emergency vehicles, and its traffic lights. Once a second it also reports each town's life.
+
+The server starts it as a child process, or several (`SIM_WORKERS`, default 1), with the towns shared between them
+by id (`id % workers`). In development the server runs `dotnet sim/bin/Release/net8.0/porchlight-sim.dll`, which
+`dev.sh` builds. In production CI publishes a self-contained binary into `server/sim/`.
+
+## The wire
+
+Each message is a `u32` (little-endian) giving the length of what follows, a `u8` type, then the body. Log lines go
+to stderr, and the server prints them prefixed `[sim N]`.
+
+### Server to worker (stdin)
+
+| Type | Name | Body |
+| --- | --- | --- |
+| 1 | `TOWNS` | JSON `[{ id, key, skeleton? }]`: every town to run (the rest stop). An edited town comes with its skeleton. Towns with players are listed first, so after a restart they're made first. |
+| 2 | `PLAYERS` | `u16` towns, then for each: `u32` id, `u16` n, n × (`f32` x, `f32` y), little-endian. Where the players are (and their parked cars), so the traffic stops for them. Every 100 ms. |
+| 3 | `TAKEN` | JSON `{ id, taken: ["t3", "p12"] }`: the cars players are in |
+| 4 | `ASK` | JSON `{ ask, town, kind, i, by? }`: a question about one car, person or building (below) |
+| 5 | `COMPANY` | JSON `[{ id, people: [[record, mode, x, y, heading], …] }]`: townsfolk in the players' company, held where the players say. Every 100 ms while any town has someone held, once more when none has. |
+
+### Worker to server (stdout)
+
+| Type | Name | Body |
+| --- | --- | --- |
+| 1 | `READY` | JSON `{ id, cars, people, roads, roadNames, zoning, buildings, parks, roundabouts }` once a town is made, or `{ id, error }` |
+| 2 | `TICK` | `f64` time (unix ms), `u16` towns, then for each: `u32` id, `u16` cars, `u16` people, the records (7 bytes each), `u32` delta length, the delta |
+| 3 | `LOOKS` | JSON `{ id, looks }`: townsfolk added since the town was made (drivers put out of taken cars). The next tick goes to players whole. |
+| 4 | `STATS` | JSON `{ towns, ticks, avgMs, maxMs, ... }`, once a minute, for the server's log |
+| 5 | `LIFE` | JSON `{ id, clock, time, inside, offMap, gates, stops, summary, kinds, calendar, market }`: each town's life, once a second |
+| 6 | `ANSWER` | JSON `{ ask, answer }`, answering an `ASK`; `answer` is null if there's no such town, car, person or building |
+
+## Where your data comes from
+
+| What you see | From the worker | Kept by the server |
+| --- | --- | --- |
+| Cars and people in the feed | `TICK` records | The latest tick, per town (`SimTown.cars`, `.people`) |
+| A player's town delta | `TICK` delta | The latest delta, per town |
+| `roads`, `roadNames`, `buildings`, `zoning`, `parks`, `roundabouts` of a player's town | `READY` | Per town, once made (the starter towns' come from `server/towns/*.roads.json` instead) |
+| [`/mp/sim/life`](/docs/api/life) | `LIFE` | The latest, per town: no ask needed |
+| [`/mp/sim/building`](/docs/api/building) | `ASK` kind `building` | Not kept: asked each time |
+| [`/mp/sim/focus`](/docs/api/focus) | `ASK` kind `focus-car`, `focus-person`, or `brief-car`, `brief-person` | Not kept |
+| [`/mp/sim/signals`](/docs/api/signals) | `ASK` kind `signals` (`i` 1 for stop signs too) | Not kept |
+| [`/mp/sim/congestion`](/docs/api/congestion) | `ASK` kind `congestion` (`i` is hours back) | Not kept |
+| [`/mp/sim/where`](/docs/api/where) `about` | `ASK` kind `car` or `person` | Not kept |
+| `homeRail` in the county map | `ASK` kind `home-rail` | Per county's towns |
+
+Every `ASK` waits up to 2 seconds for its `ANSWER` (15 for `home-rail`). Past that, the route answers as if there
+were nothing: a `404`. The worker answers asks between ticks; the slow ones (`home-rail`, and `ground` for each room
+as it opens) run on their own threads or are worked out once and kept, so they don't hold up every town's tick.
+
+## When it isn't there
+
+- **No worker** (`SIM=off`, or no build of it): `sim` is `false` in the county map, the `/mp/sim/*` routes answer
+  `404`, and each town's players run its traffic as before. See [fallback](/docs/concepts/fallback).
+- **The worker stopped** (it crashed, or ran out of memory and was killed): its towns stop ticking. After
+  `SIM_STALE_MS` (1.5 s) without a tick, a town isn't counted as running, and the `/mp/sim/*` routes answer `404`
+  for it. The server starts the worker again after 1, 2, 5, 10 or 30 seconds (longer each time it keeps stopping),
+  sends it everything again, and each town comes back once it's made.
+- **A town not made yet**: `READY` hasn't come, so a player's town has `roads`, `buildings` and the rest `null` in the
+  county map.
+
+## Running it yourself
+
+```sh
+dotnet build sim/Porchlight.Sim.csproj -c Release
+dotnet sim/bin/Release/net8.0/porchlight-sim.dll --bench server/towns 10 1.0    # cost of a tick, 40 towns
+dotnet sim/bin/Release/net8.0/porchlight-sim.dll --follow server/towns          # a follower stays true to the server
+dotnet sim/bin/Release/net8.0/porchlight-sim.dll --soak server/towns 40 porchlight  # 40 hours of town time, flat out
+```
+
+The same binary with `--draft` is the street editor's draft worker: one JSON request a line on stdin, one answer a
+line on stdout (`docs/street-editor-api.md`). It's a separate process, and has nothing to do with the live towns.
+
+`sim/README.md` has the rest: the delta's design, slow-tick logging, and memory.

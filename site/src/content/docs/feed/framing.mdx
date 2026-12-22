@@ -1,0 +1,115 @@
+---
+title: Framing
+description: How the feed's byte stream splits into frames, and a complete frame reader that handles frames split across chunks.
+order: 1
+---
+
+The feed is a plain byte stream. HTTP and the browser cut it into chunks however they like: one chunk can hold
+several frames, and one frame can be split over several chunks. So the first job is to put frames back together.
+
+## A frame
+
+```
+┌──────────────┬──────────┬──────────────────────────┐
+│ u32 length   │ u8 type  │ body (length − 1 bytes)  │
+│ little-endian│          │                          │
+└──────────────┴──────────┴──────────────────────────┘
+```
+
+- **length** is little-endian, and counts everything after itself: the type byte plus the body. So a frame takes
+  `4 + length` bytes in all, and its body is `length − 1` bytes.
+- **type** is `1` (rooms) or `2` (positions). Skip any other type: a newer server may add kinds an older UI doesn't
+  know, and the length lets you step over them.
+- **body** depends on the type: [rooms](/docs/feed/rooms-frame), [positions](/docs/feed/positions-frame).
+
+A length below 1 is malformed. Manage also treats anything over 64 MiB as malformed and drops the connection, which
+is a sensible guard.
+
+## A frame reader
+
+This is the reader Manage uses (`manage/src/protocol.ts`), trimmed a little. It keeps one growable buffer and never
+copies a chunk more than it must.
+
+```ts
+export const FRAME_ROOMS = 1;
+export const FRAME_POSITIONS = 2;
+
+export type RawFrame = { type: number; body: Uint8Array };
+
+export class FrameReader {
+  private buf = new Uint8Array(64 * 1024);
+  private start = 0; // first byte not yet read
+  private end = 0;   // one past the last byte held
+
+  /** Every frame this chunk completes (none, one or many). */
+  push(chunk: Uint8Array): RawFrame[] {
+    this.append(chunk);
+    const out: RawFrame[] = [];
+    for (;;) {
+      const have = this.end - this.start;
+      if (have < 4) break;
+      const b = this.buf;
+      const s = this.start;
+      const len = (b[s] | (b[s + 1] << 8) | (b[s + 2] << 16) | (b[s + 3] << 24)) >>> 0;
+      if (len < 1 || len > 64 * 1024 * 1024) throw new Error(`a frame of ${len} bytes`);
+      if (have < 4 + len) break; // the rest is still on its way
+      const type = b[s + 4];
+      // A copy of its own: the buffer is reused for later chunks.
+      const body = b.slice(s + 5, s + 4 + len);
+      this.start += 4 + len;
+      out.push({ type, body });
+    }
+    return out;
+  }
+
+  private append(chunk: Uint8Array): void {
+    if (this.start === this.end) this.start = this.end = 0;
+    if (this.end + chunk.length > this.buf.length) {
+      // Out of room at the end: what's left moves to the front, into a bigger buffer if need be.
+      const have = this.end - this.start;
+      if (have + chunk.length > this.buf.length) {
+        const next = new Uint8Array((have + chunk.length) * 2);
+        next.set(this.buf.subarray(this.start, this.end));
+        this.buf = next;
+      } else this.buf.copyWithin(0, this.start, this.end);
+      this.start = 0;
+      this.end = have;
+    }
+    this.buf.set(chunk, this.end);
+    this.end += chunk.length;
+  }
+}
+```
+
+## Reading the stream
+
+Use `fetch` and the body's reader. `EventSource` and WebSockets don't apply: this is a plain streamed response.
+
+```ts
+const res = await fetch('/mp/traffic/feed', { cache: 'no-store', credentials: 'same-origin', signal });
+if (!res.ok || !res.body) throw new Error(`The server said ${res.status}.`);
+const reader = res.body.getReader();
+const frames = new FrameReader();
+const text = new TextDecoder();
+
+for (;;) {
+  const { value, done } = await reader.read();
+  if (done) break; // the server closed it: reconnect
+  for (const f of frames.push(value)) {
+    if (f.type === FRAME_ROOMS) onRooms(JSON.parse(text.decode(f.body)));
+    else if (f.type === FRAME_POSITIONS) onPositions(f.body);
+    // anything else: a kind this build doesn't know, skipped
+  }
+}
+```
+
+A few things to get right:
+
+- **Decode a whole frame, never a chunk.** A rooms frame's JSON can be split mid-character, so only decode it once
+  the reader hands you the complete body.
+- **Handle every frame a chunk completes.** After a stall (a background tab, a slow network), one chunk can hold a
+  dozen frames. If you only draw the latest positions, still apply every rooms frame in order.
+- **Keep the body's bytes.** The reader gives each body its own copy, so it's safe to keep a `DataView` on it until
+  the next frame (Manage reads records out of it lazily).
+
+Next: what's inside each frame, starting with [the rooms frame](/docs/feed/rooms-frame).

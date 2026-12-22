@@ -1,0 +1,75 @@
+---
+title: Errors
+description: Every status the traffic, sim and goto routes answer with, what each means, and what a UI should do about it.
+order: 1
+---
+
+Every error is JSON, `{ "error": "..." }`, with `cache-control: no-store`. The `error` is a sentence written for a
+person, so you can show it as it is. Branch on the **status**, never on the wording, which may change.
+
+## By status
+
+| Status | Meaning | Routes | What a UI should do |
+| --- | --- | --- | --- |
+| **400** | The request is malformed. | `POST /mp/traffic/focus` ("Bad focus."), `/mp/sim/focus` ("Say kind=car or person, and slot= or id="), `/mp/sim/congestion` ("Say ago= hours back, 0 to 23."), `POST /mp/goto` ("Who, where and how?") | A bug in the UI. Log it; don't retry the same request. |
+| **401** | No session, or it has expired. | All | Show a sign-in button, or go to `/auth/login?returnTo=…`. Stop the feed: retrying won't help until the user signs in. |
+| **403** | Wrong origin. | All | Your UI isn't served from the server's origin, or your proxy doesn't rewrite `Origin`. A setup problem, not a user one. See [Signing in](/docs/signing-in#the-two-rules-for-mp). |
+| **403** | This account is banned. | All | Show the message. Don't retry. |
+| **403** | That town is someone else's. | `/mp/sim/*`, `POST /mp/goto` | You asked about another account's private town. Only ask about towns in this account's county map. |
+| **404** | The simulation isn't running that town. | `/mp/sim/life`, `building`, `focus`, `signals`, `congestion` | Not an error for the user: the server runs no sim, or it's restarting, or a player's game runs the town. Keep the last answer, and ask again later. See [When the sim isn't running](/docs/concepts/fallback). |
+| **404** | Nobody's running that town. | `/mp/sim/where` | No sim and no player host: there's no traffic there now. |
+| **404** | No such car, townsperson or building. | `/mp/sim/where`, `focus`, `building` | The slot is out of range, the id has gone (a commuter left the map), or the building index doesn't exist. Drop the selection. |
+| **404** | No such feed. | `POST /mp/traffic/focus` | The feed stream you named has closed, or isn't this account's. Send focus again once your new stream's rooms frame names it. |
+| **404** | No such character. | `POST /mp/goto` | The character was deleted. Fetch `GET /mp/goto` again. |
+| **405** | Method not allowed. | All | A bug: `/mp/traffic/focus` and `POST /mp/goto` are POSTs; the rest are GETs. |
+| **409** | Not playing right now. | `POST /mp/goto` | The character left the game since you listed them. Fetch `GET /mp/goto` again. |
+| **415** | Send JSON. | `POST /mp/goto` | A bug: send `content-type: application/json`. |
+| **429** | Too many traffic views open. | `GET /mp/traffic/feed` | At most 4 feeds per account, and 200 on the whole server. Tell the user to close another tab. Don't retry in a loop. |
+| **500** | Internal error. | All | Retry later, with backoff. |
+| **503** | The game is starting up. | All | The server's database isn't ready yet. Retry in a few seconds. |
+
+## In order
+
+A request to `/mp/traffic/*` or `/mp/sim/*` is checked in this order, so the first that fails decides the status:
+
+1. The method (405).
+2. The session (401).
+3. The origin (403).
+4. The database is ready (503).
+5. The account isn't banned (403).
+6. For a route about one town: the account may enter it (403).
+7. The route's own checks: its query (400), the sim running the town (404), the thing asked about (404).
+
+## The feed
+
+The feed's errors come as the response's status, before any frames. Once it's answered 200 and frames are flowing,
+it never sends an error. It just ends, when the server restarts, the connection drops, or the server lets go of a
+viewer that took nothing for 30 seconds. Treat an end as a reason to reconnect with backoff. Manage's `Feed`
+(`manage/src/feed.ts`) splits it like this:
+
+```ts
+if (res.status === 401) return signedOut();                 // stop: sign in first
+if (res.status === 429 || res.status === 403) return refused(await res.json()); // stop: show why
+if (!res.ok || !res.body) throw new Error(`The server said ${res.status}.`);    // retry with backoff
+```
+
+[Reconnecting](/docs/feed/reconnecting) has the whole loop.
+
+## A small helper
+
+```ts
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+/** GET a JSON route; null for "not running now" (404), an ApiError for anything else that isn't 200. */
+export async function getJson<T>(url: string): Promise<T | null> {
+  const res = await fetch(url, { cache: 'no-store', credentials: 'same-origin' });
+  if (res.ok) return (await res.json()) as T;
+  if (res.status === 404) return null;
+  const body = (await res.json().catch(() => null)) as { error?: string } | null;
+  throw new ApiError(res.status, body?.error ?? `The server said ${res.status}.`);
+}
+```

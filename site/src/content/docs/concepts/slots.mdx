@@ -1,0 +1,100 @@
+---
+title: Slots
+description: Why the feed sends a fixed list of car and person records rather than every agent, what an empty slot is, and how to tell what each record is.
+order: 4
+---
+
+## A town is drawn through slots
+
+A town's life has thousands of agents: every resident, every car, every bus. Most of them are indoors or parked off
+the map at any moment. The game doesn't draw every agent. It draws a fixed set of **slots**, and the agents that are
+out take them and give them back:
+
+- **Car slots:** `clamp(ceil(people × 0.05), 12, 900)`, plus one for each van, then the buses' slots, then one for
+  each service vehicle (bin lorries, ambulances, the fire engine).
+- **Person slots:** `clamp(ceil(people × 0.06), 16, 1200)`.
+
+A car takes a slot when it comes out onto the road. When it parks at the kerb it keeps the slot, drawn standing there,
+so its driver can be seen getting out and walking off. A parked car's slot is the first given up when a car with no
+slot comes out. A walker takes a slot when they step outside, and gives it back at the door.
+
+The feed's records for a room are these slots, in order: every car slot, then every person slot (in separate lists).
+A record's place in its list, its **slot index**, is how you refer to it when you ask the sim about it
+(`/mp/sim/focus?slot=`, `/mp/sim/where?i=`).
+
+The car list can also hold records past the life's own slots, such as boats on the water, which aren't part of
+anyone's day.
+
+## Empty slots
+
+A slot nobody is using is **hidden**: its record's x and y are both `0xFFFF`. The feed always sends every slot, so
+expect many hidden ones, especially at night.
+
+```ts
+const HIDDEN = 0xffff;
+const empty = v.getUint16(at, false) === HIDDEN && v.getUint16(at + 2, false) === HIDDEN;
+```
+
+Don't draw a hidden record, and don't count it. When a hidden slot fills again, it's someone new, somewhere new. Put
+it straight where it is, rather than easing it from where the slot's last occupant was. Manage marks a slot's drawn
+position as `NaN` when it empties, so the next fill jumps instead of gliding (`Layer.read` in `manage/src/world.ts`).
+
+## Slots are reused
+
+A slot is not an identity:
+
+- The same slot index holds different cars over the day. A car that parks keeps its slot, but if its slot is taken
+  back while it's parked, it gets another when it drives off.
+- A slot can be handed from one car to another within one tick (one parks, another comes out). The record jumps
+  across town. Treat any jump of more than a few tiles as a new occupant, and don't animate it.
+- Each slot keeps one car model or one walker look for good, so the game never has to swap a slot's model.
+
+To follow one car or person over time, use their **id**, not their slot. `GET /mp/sim/focus?slot=` answers with the
+agent's `id`, and its current `slot` and `drawn` kind. After that, ask by `id=` and read the `slot` from each answer.
+A person who drives off is drawn as their car (`drawn: "car"`), in a car slot. See
+[Following someone](/docs/recipes/follow-someone).
+
+## How many slots
+
+The counts are fixed while a town runs, but they can change, so never assume them:
+
+- When townsfolk are added to a town (drivers put out of cars players took), the worker sends their looks, and the
+  room's next tick has the new person count.
+- When the sim restarts, or the town's key changes, the counts can differ.
+- When a player's game runs the town instead of the sim (see [fallback](/docs/concepts/fallback)), the counts are that
+  game's.
+
+Read the counts from each positions frame. If they change, resize your arrays and keep what you can of the old
+positions, as `Layer.read` does.
+
+## What each record is
+
+`GET /mp/sim/life` includes `kinds`: a letter for each car record and each person record, in the same order as the
+feed's, or `-` for an empty one.
+
+```json
+{ "kinds": { "cars": "rrc-pbv--g", "people": "ww-hs-c-m" } }
+```
+
+| Cars | | People | |
+| --- | --- | --- | --- |
+| `r` | A resident's car | `w` | A worker on foot |
+| `c` | A commuter's car | `s` | A student on foot |
+| `t` | Through traffic | `h` | At home in the day, out on errands |
+| `v` | A van on its rounds | `c` | A commuter on foot |
+| `b` | A bus | `m` | At the market (shopping, or at a stall) |
+| `g` | A bin lorry | `-` | Empty |
+| `e` | An ambulance or fire engine | | |
+| `s` | A boat | | |
+| `p` | Parked | | |
+| `-` | Empty | | |
+
+Manage's `ENTITY_KINDS` (`manage/src/life.ts`) has these letters with labels, and filters the map by them. It also
+lists `x` for wanderers, which the current sim doesn't send (`SimTown.Kinds` in `sim/src/SimTown.cs` is the source).
+Treat any letter you don't know as "other".
+
+<Note>
+  `kinds` comes with a town's life, which the server has new once a second, while positions come ten times a second.
+  A slot can change hands in between, so a letter may be up to a second stale. That's fine for coloring or filtering
+  dots. For a definite answer about one record, ask `/mp/sim/focus`.
+</Note>

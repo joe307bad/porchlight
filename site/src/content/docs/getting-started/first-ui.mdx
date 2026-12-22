@@ -1,0 +1,345 @@
+---
+title: A first UI
+description: A whole working live map in one TypeScript file, covering sign-in, the county's towns and streets, and every car and townsperson from the feed.
+order: 2
+---
+
+This page builds the smallest useful UI on the simulation. It's a canvas with every town's streets on it and a dot
+for every car (red), townsperson (blue) and player (black), updated about ten times a second. It's one TypeScript
+file with no libraries.
+
+It leaves out smoothing (the dots jump ten times a second), zoom, clicking and reconnecting with backoff. The
+[Rendering](/docs/rendering) and [Feed](/docs/feed) sections add each of those.
+
+## Set up
+
+```sh
+npm create vite@latest my-ui -- --template vanilla-ts
+cd my-ui
+```
+
+Add the proxy from [Running locally](/docs/getting-started/running-locally#serving-your-own-ui) to `vite.config.ts`.
+Then make `index.html`'s body just a canvas and the script:
+
+```html
+<body style="margin: 0">
+  <canvas id="map" style="display: block; width: 100vw; height: 100vh"></canvas>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+```
+
+With `./dev.sh` running and a session from http://localhost:5173/, `npm run dev` and open http://localhost:5175/.
+
+## The whole of `src/main.ts`
+
+```ts
+// A live map of the county: its towns' streets, and a dot for every car, townsperson and player.
+
+// --- What the server sends ---------------------------------------------------------------
+
+/** GET /mp/traffic/county (only what this page uses). Every number is in tiles, the county's frame. */
+interface County {
+  sim?: boolean;
+  towns: {
+    key: string;
+    name: string;
+    x0: number;
+    y0: number;
+    width: number;
+    height: number;
+    /** Each street: [kind (0 main, 1 street, 2 path), width, x0, y0, x1, y1, ...] in the town's own tiles. */
+    roads: number[][] | null;
+  }[];
+  /** Each highway: x0, y0, x1, y1, ... in the county's tiles. */
+  highways: number[][];
+}
+
+/** One room in a rooms frame (type 1). */
+interface RoomMeta {
+  id: number;
+  key: string;
+  name: string;
+  /** Where the room's positions are measured from, in the county's tiles. */
+  ox: number;
+  oy: number;
+  host: number;
+  players: { sid: string; id: string; name: string; look: string }[];
+}
+
+const FRAME_ROOMS = 1;
+const FRAME_POSITIONS = 2;
+const RECORD = 7; // bytes per car or townsperson
+const PLAYER_BYTES = 18; // bytes per player
+const HIDDEN = 0xffff; // a record's x and y both this: an empty slot
+const NO_WORLD = 0xffff; // a room's age: no traffic (or none lately)
+const KEPT = 0xfffe; // a room's age: traffic as last sent, none in this frame
+
+// --- What we know --------------------------------------------------------------------------
+
+/** Each room's latest: flat [x, y, x, y, ...] in the county's tiles. */
+interface RoomDots {
+  cars: number[];
+  people: number[];
+  players: number[];
+}
+
+const rooms = new Map<number, RoomMeta>();
+const dots = new Map<number, RoomDots>();
+
+// --- Signing in, and the map -----------------------------------------------------------------
+
+async function main(): Promise<void> {
+  const me = await fetch('/auth/me', { cache: 'no-store' });
+  if (me.status === 401) {
+    // Not signed in: off to sign in, and back here afterwards.
+    location.href = `/auth/login?returnTo=${encodeURIComponent(location.pathname)}`;
+    return;
+  }
+  const res = await fetch('/mp/traffic/county', { cache: 'no-store' });
+  if (!res.ok) throw new Error(`The county map: ${res.status}`);
+  const county = (await res.json()) as County;
+  if (county.sim === false) console.warn('This server runs no simulation: only towns with players in them have traffic.');
+
+  const canvas = document.getElementById('map') as HTMLCanvasElement;
+  const draw = () => {
+    drawMap(canvas, county);
+    requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
+  void readFeed();
+}
+
+// --- The feed --------------------------------------------------------------------------------
+
+/** Splits the stream into frames: u32 length (little-endian, of what follows), u8 type, then the body. */
+class FrameReader {
+  private buf = new Uint8Array(0);
+
+  push(chunk: Uint8Array): { type: number; body: Uint8Array }[] {
+    const all = new Uint8Array(this.buf.length + chunk.length);
+    all.set(this.buf);
+    all.set(chunk, this.buf.length);
+    const view = new DataView(all.buffer);
+    const out: { type: number; body: Uint8Array }[] = [];
+    let at = 0;
+    while (all.length - at >= 4) {
+      const length = view.getUint32(at, true);
+      if (all.length - at < 4 + length) break; // the rest of this frame is in a later chunk
+      out.push({ type: all[at + 4], body: all.subarray(at + 5, at + 4 + length) });
+      at += 4 + length;
+    }
+    this.buf = all.slice(at);
+    return out;
+  }
+}
+
+async function readFeed(): Promise<void> {
+  try {
+    const res = await fetch('/mp/traffic/feed', { cache: 'no-store' });
+    if (res.status === 401 || res.status === 403 || res.status === 429) {
+      console.error('The feed:', res.status, await res.text());
+      return; // retrying won't help
+    }
+    if (!res.ok || !res.body) throw new Error(`The feed: ${res.status}`);
+    const reader = res.body.getReader();
+    const frames = new FrameReader();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      for (const f of frames.push(value)) {
+        if (f.type === FRAME_ROOMS) applyRooms(f.body);
+        else if (f.type === FRAME_POSITIONS) applyPositions(f.body);
+        // Any other type is one this page doesn't know: skipped.
+      }
+    }
+  } catch (err) {
+    console.warn('The feed dropped:', err);
+  }
+  setTimeout(() => void readFeed(), 2000);
+}
+
+/** Type 1: JSON, the rooms and who's in them. Sent first, and again whenever that changes. */
+function applyRooms(body: Uint8Array): void {
+  const json = JSON.parse(new TextDecoder().decode(body)) as { feed?: string; rooms: RoomMeta[] };
+  rooms.clear();
+  for (const r of json.rooms) rooms.set(r.id, r);
+  for (const id of [...dots.keys()]) if (!rooms.has(id)) dots.delete(id);
+}
+
+/** Type 2: binary, where everything is. Little-endian, but for the cars' and people's 7-byte records. */
+function applyPositions(body: Uint8Array): void {
+  const v = new DataView(body.buffer, body.byteOffset, body.byteLength);
+  // f64 server time at 0, then the room count.
+  const n = v.getUint16(8, true);
+  let o = 10;
+  for (let i = 0; i < n; i++) {
+    const id = v.getUint32(o, true);
+    const age = v.getUint16(o + 4, true);
+    const playerCount = v.getUint16(o + 6, true);
+    o += 8;
+    const meta = rooms.get(id);
+    const ox = meta?.ox ?? 0;
+    const oy = meta?.oy ?? 0;
+    let d = dots.get(id);
+    if (!d) dots.set(id, (d = { cars: [], people: [], players: [] }));
+
+    // Players: f32 x, f32 z (the map's y), f32 y (height), u16 heading, u8 anim, u8 car, i16 ride.
+    d.players = [];
+    for (let p = 0; p < playerCount; p++, o += PLAYER_BYTES) {
+      d.players.push(ox + v.getFloat32(o, true), oy + v.getFloat32(o + 4, true));
+    }
+
+    // A town not looked at closely, between its once-a-second updates: no cars or people follow. Keep the last.
+    if (age === KEPT) continue;
+
+    const cars = v.getUint16(o, true);
+    o += 2;
+    const carDots = records(v, o, cars, ox, oy);
+    o += cars * RECORD;
+    const people = v.getUint16(o, true);
+    o += 2;
+    const peopleDots = records(v, o, people, ox, oy);
+    o += people * RECORD;
+
+    // No traffic in this room (nobody running it, or not lately): nothing to draw.
+    d.cars = age === NO_WORLD ? [] : carDots;
+    d.people = age === NO_WORLD ? [] : peopleDots;
+  }
+}
+
+/** n records from `at`: big-endian u16 x and y in hundredths of a tile, u16 heading, u8 speed. Empty slots left out. */
+function records(v: DataView, at: number, n: number, ox: number, oy: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < n; i++, at += RECORD) {
+    const x = v.getUint16(at, false);
+    const y = v.getUint16(at + 2, false);
+    if (x === HIDDEN && y === HIDDEN) continue; // nobody out in this slot now
+    out.push(ox + x / 100, oy + y / 100);
+  }
+  return out;
+}
+
+// --- Drawing ---------------------------------------------------------------------------------
+
+function drawMap(canvas: HTMLCanvasElement, county: County): void {
+  const dpr = devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext('2d')!;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h);
+
+  // Fit the towns into the window: county tiles → pixels.
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const t of county.towns) {
+    x0 = Math.min(x0, t.x0);
+    y0 = Math.min(y0, t.y0);
+    x1 = Math.max(x1, t.x0 + t.width);
+    y1 = Math.max(y1, t.y0 + t.height);
+  }
+  const pad = 20;
+  const scale = Math.min((w - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0));
+  const sx = (x: number) => pad + (x - x0) * scale;
+  const sy = (y: number) => pad + (y - y0) * scale;
+
+  // Highways, between the towns.
+  ctx.strokeStyle = '#bbbbbb';
+  ctx.lineWidth = 2;
+  for (const hw of county.highways) polyline(ctx, hw, 0, sx, sy, 0, 0);
+
+  for (const t of county.towns) {
+    ctx.strokeStyle = '#dddddd';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(sx(t.x0), sy(t.y0), t.width * scale, t.height * scale);
+    ctx.fillStyle = '#333333';
+    ctx.font = '12px sans-serif';
+    ctx.fillText(t.name, sx(t.x0), sy(t.y0) - 4);
+    // Streets: their points are in the town's own tiles, from its corner.
+    for (const r of t.roads ?? []) {
+      ctx.strokeStyle = r[0] === 0 ? '#888888' : r[0] === 1 ? '#aaaaaa' : '#dddddd';
+      ctx.lineWidth = Math.max(0.5, r[1] * scale);
+      polyline(ctx, r, 2, sx, sy, t.x0, t.y0);
+    }
+  }
+
+  const dot = (list: number[], color: string, radius: number) => {
+    ctx.fillStyle = color;
+    for (let i = 0; i < list.length; i += 2) {
+      ctx.beginPath();
+      ctx.arc(sx(list[i]), sy(list[i + 1]), radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+  for (const d of dots.values()) {
+    dot(d.people, '#2060d0', 1.5);
+    dot(d.cars, '#d03030', 2);
+    dot(d.players, '#000000', 4);
+  }
+}
+
+/** A flat [x0, y0, x1, y1, ...] list from `from`, offset by (ox, oy), drawn as one line. */
+function polyline(
+  ctx: CanvasRenderingContext2D,
+  pts: number[],
+  from: number,
+  sx: (x: number) => number,
+  sy: (y: number) => number,
+  ox: number,
+  oy: number,
+): void {
+  ctx.beginPath();
+  for (let k = from; k + 1 < pts.length; k += 2) {
+    const x = sx(ox + pts[k]);
+    const y = sy(oy + pts[k + 1]);
+    if (k === from) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+}
+
+void main();
+```
+
+## What it's doing
+
+**Signing in.** `/auth/me` answers 401 without a session. The page then goes to `/auth/login` with a `returnTo`.
+That only works if `returnTo` is a path on `APP_URL`. In this dev setup, sign in on `:5173` first. See
+[Signing in](/docs/signing-in).
+
+**The map.** `GET /mp/traffic/county` gives every town's box in the county's frame (`x0`, `y0`, `width`, `height`)
+and its streets in its own frame, so each street point is offset by the town's corner. Highways are already in the
+county's frame. [The county route](/docs/api/county) has the rest: buildings, parks, roundabouts, railways.
+
+**The feed.** `GET /mp/traffic/feed` never ends. It's a stream of frames, about ten a second, read chunk by chunk.
+A frame can span chunks and a chunk can hold several frames, so the `FrameReader` keeps what's left over.
+
+- A **rooms frame** (type 1, JSON) lists each room: its `id` in this stream, the town's `key` and `name`, its origin
+  `ox`, `oy` on the county map, and its players. It comes first, and again whenever the rooms or the players in them
+  change.
+- A **positions frame** (type 2, binary) gives each room's players, cars and people, in the order of the last rooms
+  frame. Cars and people are in the room's own frame, so each is offset by the room's `ox`, `oy`.
+
+Three details matter, and each would draw something wrong if missed:
+
+1. **Two byte orders.** The frame's lengths, counts and player fields are little-endian. The 7-byte car and person
+   records are **big-endian**, because they're the game's own `WorldSync` records passed through as they are.
+2. **Ages.** A room's `age` of `0xFFFE` (`KEPT`) means its traffic isn't in this frame (no counts follow), so keep what
+   you had. `0xFFFF` (`NO_WORLD`) means it has no traffic. Any other value is how old the traffic is, in ms.
+3. **Empty slots.** A record whose x and y are both `0xFFFF` is a slot nobody's using right now. Don't draw it at
+   (655.35, 655.35). See [Slots](/docs/concepts/slots).
+
+Since this page never says which towns it's looking at, the server sends every town's traffic every tick. A UI that
+shows one town should tell the server so with [focus](/docs/feed/focus), and get the rest once a second.
+
+## Where to go next
+
+- Make the dots glide instead of jump: [Smoothing](/docs/rendering/smoothing).
+- Draw buildings, parks and street names: [Drawing the map](/docs/rendering/drawing-the-map).
+- Click a dot to see who it is: [Hit testing](/docs/rendering/hit-testing) and
+  [Following someone](/docs/recipes/follow-someone).
+- Reconnect properly, with backoff and status: [Reconnecting](/docs/feed/reconnecting).

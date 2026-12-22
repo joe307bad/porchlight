@@ -1,0 +1,151 @@
+---
+title: Running locally
+description: Start the server, sign-in and the sim worker with dev.sh, sign in as dev, and serve your own UI on the same origin as the server.
+order: 1
+---
+
+## Start everything
+
+From the repository's root:
+
+```sh
+./dev.sh             # Keycloak + Postgres (Docker), the server, the sim worker, Manage, the game
+./dev.sh --no-game   # the same without serving the web game (no Unity build needed)
+./dev.sh --build     # rebuild the WebGL game first, even if it looks up to date
+```
+
+`dev.sh` builds what's out of date: the sim worker (when `dotnet` is installed and `sim/` or the shared C# is newer than
+the last build), Manage, and the game. Then it starts:
+
+| Port | What | Notes |
+| --- | --- | --- |
+| `5173` | The site: the game, Manage at `/manage/`, and `/auth` and `/mp` passed on to the server | `unity/Tools~/serve.mjs`. This is `APP_URL`, the origin the server trusts. |
+| `3017` | The game and auth server (`server/`) | Colyseus and plain HTTP on one port. Restarts itself when its sources change (`node --watch`). |
+| `8080` | Keycloak | Admin console: `admin` / `admin`. |
+| `5434` | Postgres | Database `city`, user `game`, password `devpassword`. |
+| `5174` | Manage's own dev server | Only when you run `npm --prefix manage run dev` yourself. |
+
+Open http://localhost:5173/ and sign in as **dev** / **dev**. The dev user is in `ADMIN_EMAILS`
+(`server/.env.development`), so `/auth/me` says `admin: true` for it.
+
+Check that everything is up by opening http://localhost:5173/manage/. If you see cars and townsfolk moving on the
+county map, the server, the sim worker and your session are all working.
+
+## The sim worker
+
+The server starts the sim worker itself, as a child process. In development it runs
+`sim/bin/Release/net8.0/porchlight-sim.dll` with `dotnet`. To build it by hand:
+
+```sh
+dotnet build sim/Porchlight.Sim.csproj -c Release
+```
+
+The server's settings for it:
+
+| Variable | Effect |
+| --- | --- |
+| `SIM=off` | No sim worker at all. See below. |
+| `SIM_COMMAND` | A worker command of your own, instead of the built one. |
+| `SIM_WORKERS` | How many workers share the towns (default 1). |
+| `SIM_CLOCK_SHIFT_MS` | Read by the worker: its towns' clock runs this far ahead of the real one. Useful at night, when the roads are empty. See [Time](/docs/concepts/time). |
+
+The worker's log lines print in the `./dev.sh` terminal, prefixed `[sim 0]`. Once a minute it logs how many towns it
+runs and what a tick costs.
+
+### Without the sim worker
+
+With `SIM=off`, or with no .NET SDK, the server runs no simulation. `dev.sh` warns about this when it starts. For a UI
+this means:
+
+- `GET /mp/traffic/county` answers `sim: false`.
+- The feed has traffic only in towns where a player is playing, because then that player's game runs the town's
+  traffic and sends it to the server. An empty town has no cars or people in the feed.
+- Every `/mp/sim/*` route answers 404 ("The simulation isn't running that town.").
+- A town that doesn't come with the game (an account's own) has no streets or buildings in the county map. The server
+  only knows those once the sim has made the town.
+
+[When the sim isn't running](/docs/concepts/fallback) explains how a UI should cope.
+
+## Serving your own UI
+
+Every `/mp` route a UI uses needs two things:
+
+1. **The session cookie** (`pl_session`). The browser sends it only to the host that set it, so your UI's requests must
+   go to `localhost` (cookies don't care about the port).
+2. **No foreign `Origin` header.** The server turns away any request whose `Origin` header is present and isn't exactly
+   `APP_URL` (`foreignOrigin` in `server/src/multiplayer/accounts.ts`), with 403 "Wrong origin." Browsers send `Origin`
+   on every cross-origin request, and on same-origin requests that aren't `GET` or `HEAD`, such as
+   `POST /mp/traffic/focus`.
+
+So serve your UI from a dev server that passes `/auth` and `/mp` through to the server on `:3017`, and sets `Origin` to
+`APP_URL` on the way. With Vite:
+
+```ts
+// vite.config.ts
+import { defineConfig, type ProxyOptions } from 'vite';
+
+const APP_URL = 'http://localhost:5173'; // the server's APP_URL (server/.env.development)
+
+const toServer: ProxyOptions = {
+  target: `http://127.0.0.1:${process.env.SERVER_PORT ?? 3017}`,
+  configure: (proxy) => {
+    // The server only takes requests from its own origin: say we're it.
+    proxy.on('proxyReq', (req) => {
+      if (req.getHeader('origin')) req.setHeader('origin', APP_URL);
+    });
+  },
+};
+
+export default defineConfig({
+  server: {
+    port: 5175,
+    proxy: { '/auth': toServer, '/mp': toServer },
+  },
+});
+```
+
+Then:
+
+1. Sign in once at http://localhost:5173/ (as `dev` / `dev`). The cookie is set for `localhost`.
+2. Open your UI at http://localhost:5175/. Its `fetch('/mp/traffic/county')` goes through the proxy with the cookie.
+
+Sign in on `:5173` rather than through your own dev server. The sign-in callback is registered at
+`APP_URL/auth/callback`, so it always ends on `:5173` anyway.
+
+<Note>
+  Manage's own dev server (`manage/vite.config.ts`, port 5174) proxies `/auth` and `/mp` the same way but doesn't
+  rewrite `Origin`. Its `GET`s work, but its `POST /mp/traffic/focus` is refused with 403, so in that setup every town
+  comes at full rate. Rewriting `Origin` as above avoids that.
+</Note>
+
+### Other ways to be same-origin
+
+- **Serve your built UI with `serve.mjs`.** `node unity/Tools~/serve.mjs <your-dist>` serves a folder of static files
+  at `:5173` and passes `/auth`, `/mp` (WebSockets too) and Keycloak's paths through with their headers unchanged. A
+  UI served that way is on `APP_URL` already, as long as it's on port 5173. That port is `./dev.sh`'s own `serve.mjs`, so
+  this means serving your UI in place of the game. The Vite proxy above is usually easier.
+- **In production**, Caddy serves the site and passes `/auth` and `/mp` to the server
+  (`infra/docker/Caddyfile`). A UI deployed beside the game on the same host needs nothing more.
+- **In the desktop app**, Manage is served by the game itself on `127.0.0.1`, which passes a fixed list of routes on
+  with the game's own session. See [Signing in](/docs/signing-in#the-desktop-app).
+
+## Other machines
+
+To reach the server from another machine on your network or tailnet, start it under that machine's name:
+
+```sh
+./dev.sh --host devbox --no-game   # everything at http://devbox:5173/
+```
+
+`APP_URL` becomes `http://devbox:5173`, so set your proxy's `Origin` to that too.
+
+## When something's wrong
+
+- **401 on every route:** you aren't signed in on this host. Sign in at `:5173` again.
+- **403 "Wrong origin.":** your proxy isn't rewriting `Origin`, or it's rewriting it to something other than `APP_URL`.
+- **503 "The game is starting up.":** the database isn't ready yet. Wait a few seconds.
+- **No cars anywhere:** check the `./dev.sh` log for the sim worker, and whether it's night (see
+  [Time](/docs/concepts/time)).
+
+[Errors](/docs/signing-in/errors) lists every status and what to do about it, and
+[Troubleshooting](/docs/reference/troubleshooting) goes further.

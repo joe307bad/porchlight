@@ -1,0 +1,144 @@
+---
+title: Player rooms
+description: The Colyseus city room each player's game joins, its state and messages, and the world delta, and why a UI should read the feed instead.
+order: 4
+---
+
+The game itself doesn't read the feed. Each player's game joins a **room** for the town they're in, over a WebSocket,
+and gets that town's traffic there. This page describes that room, because it's the other way to get at the
+simulation, and because things you see in the feed (hosts, `KEPT`, the `follows` fallback) come from it.
+
+<Note kind="warning">
+  A UI should almost never join a room. Joining puts one of your **characters** into the town: other players see it,
+  it takes over that character from any other device playing it, and the room expects 30 moves a second and answers
+  to pings. The feed gives a UI every town at once, read-only, without any of that. Read [the feed](/docs/feed).
+</Note>
+
+## The room
+
+The server runs [Colyseus](https://colyseus.io) 0.17 on the same HTTP server and port as everything else
+(`server/src/multiplayer/index.ts`):
+
+- The room's name is `city` (`CITY_ROOM`), filtered by `town`: every player in a town (its key) is matched into the
+  same room, and a busy town can have more than one.
+- Matchmaking is under `/mp/matchmake/...` (a `POST`, then a WebSocket to `/mp/<process>/<room>`), so the session
+  cookie goes along.
+- Joining needs the session cookie, the app's own `Origin`, and a `character` of yours in the join options. A
+  private town only takes its owner. The errors are the same as the HTTP routes' (401, 403, 404, 503).
+- Units are the town's: 1 unit = 1 tile. `x` runs east and `z` south (the map's `y`); `y` is height off the ground.
+
+### Join options
+
+| Option | What it is |
+| --- | --- |
+| `town` | The town's key (required: a room only takes its own town) |
+| `width`, `height` | The town's size |
+| `character` | One of your characters' ids |
+| `arrive` | `{ x, y, z, yaw }`: driving or flying in from the next room's ground, where they are now |
+| `tab` | Which tab or device this is (made up by the game, kept for the tab's life) |
+| `joinAt` | When the game set out on this join (ms), to tell a newer join from one given up on |
+| `follows` | `1` if the game can follow the server's town by deltas |
+| `client` | What it's played on, for telemetry |
+
+### State
+
+The room's synced state (`server/src/multiplayer/schema.ts`), sent as patches about 30 times a second:
+
+| Field | What it is |
+| --- | --- |
+| `players` | By session id: each player's character `id`, `name`, `x`, `y`, `z`, `rotY` (0–65535), `anim`, `car`, `ride`, `appearance`, `away`, `t`, `company`, `act`. A player only sees the players its interest area includes (`interest.ts`). |
+| `cars` | Each player's parked car, by session id: `model`, `x`, `z`, `yaw` |
+| `host` | Who runs the town's traffic: `"server"` while the sim worker runs it, else a player's session id |
+| `night` | Night in this town, for everyone |
+| `taken` | The town's cars someone has taken: `"p3,t12"` |
+| `picnics` | Picnics laid out, by id |
+
+## Messages
+
+From `server/src/multiplayer/protocol.ts`. The game keeps its own copy in
+`unity/Assets/Porchlight/Runtime/Shared/Net/Protocol.cs`.
+
+### Game to room
+
+| Message | Body | What it does |
+| --- | --- | --- |
+| `move` | `{ seq, t, epoch, x, y, z, yaw, anim, car, ride }` | Where the player is, about 30 a second while moving (`SEND_MS` 33) |
+| `teleport` | `{ x, z }` | A jump from the minimap; answered with `correct` |
+| `look` | `{ model }` | A new look |
+| `night` | `{ on }` | Night or day, for everyone in the town |
+| `take` | `{ car }` | Got into a parked (`"p3"`) or traffic (`"t12"`) car |
+| `car` | `{ model, x, z, yaw }` | Where their own car is parked (model 0: gone) |
+| `world` | `{ cars, people, looks }` | The host's traffic, about 10 a second (only when a player hosts) |
+| `unlock` | `{ what }` | Something earned |
+| `mission_done` | `{ id }` | A mission played to its end |
+| `company` | `{ c }` | Townsfolk they've stopped or who follow them |
+| `ask`, `answer` | `{ to, kind }`, `{ from, kind, yes }` | Ask another player for a hug or high five, and answer |
+| `act` | `{ kind, record }` | A hug or high five with a townsperson in their company |
+| `picnic`, `sit`, `stand` | | Lay a picnic, sit at one, get up |
+| `pong` | `{ t }` | The answer to `ping` |
+| `world_want` | `{}` | Send me the whole town again |
+
+### Room to game
+
+| Message | Body | What it means |
+| --- | --- | --- |
+| `spawn` | `{ at, look, unlocks }` | Once after joining: where they were last time here |
+| `correct` | `{ x, y, z, epoch }` | Snap here; older moves are ignored |
+| `dots` | `[sessionId, x, z, name, characterId][]` | Once a second: everyone in the room, for the minimap |
+| `world` | `{ cars, people, looks }` | The whole town: on arrival, when townsfolk are added, or passed on from a host |
+| `world_delta` | `{ d }` | What changed since the last tick, 10 a second (below) |
+| `town-rebuilding` | `{ name, by, seconds, key }` | An editor committed new streets; in `seconds` everyone's moved to `key` |
+| `notice` | `{ text }` | Something that happened while they were away |
+| `goto` | `{ town, x, y, how, label }` | Manage's right-click: directions to a spot, or taken there |
+| `ping` | `{ t }` | Every 10 s: answer with `pong` |
+| `unlocks`, `asked`, `answered`, `perf` | | Unlocks earned elsewhere, asks from others, their outcomes, telemetry |
+
+### Close codes
+
+| Code | Meaning |
+| --- | --- |
+| 4000 | A leave the game asked for |
+| 4100 | Signed in elsewhere |
+| 4101 | Kicked |
+| 4102 | The character is being played on another device |
+| 4103 | The town was rebuilt from an editor's commit; the reason is `rev=N` |
+| 4104 | Joined, but never acknowledged the join (a hidden tab) |
+| 4105 | A join older than the session it would take over, from the same tab |
+
+## Who runs the traffic
+
+Where the sim worker runs a town, the room's `host` is `"server"`. Each player arriving gets the whole town (about
+1 KB), then a `world_delta` every tick. The game doesn't run the town's life itself while it follows; it draws what
+the server says.
+
+Where there's no worker (`SIM=off`, no build of it, the worker down), or someone in the town is on a game too old to
+follow (`follows` not set), the room falls back: one player **hosts**, runs the town's traffic in their own game, and
+sends `world` about 10 times a second (at most 12, at most 16 KB each), which the room passes to everyone else. If
+the host goes quiet for 3 seconds (`HOST_SILENT_MS`), someone else takes over. In the feed, that town's `host` is the
+hosting player's index, and its traffic is theirs. See [fallback](/docs/concepts/fallback).
+
+## The world delta
+
+`world_delta`'s `d` is bytes, made by `sim/src/Delta.cs`. Every client carries each car and person on along their
+heading at their speed between messages, so a car still where that puts it needn't be sent again. Each tick only
+those a client would now have wrong are sent: more than 0.2 tiles off, turned more than 0.02 radians, speed off by
+more than 0.12 tiles a second, or not sent for 2 seconds. It's about a fifth of the whole town (`sim/README.md`).
+
+Big-endian, as the records are:
+
+```
+u16 cars, u16 people                          how many the town has (a client with other counts waits for the next whole town)
+u16 n, n × (u16 index, 7-byte record)         the cars that changed
+u16 n, n × (u16 index, 7-byte record)         the people that changed
+u8  n, n × (u8 green stage, u16 ms till it ends)   every traffic light
+u8  n, n × (u8 s, u8 s)                       each light's two greens, whole seconds (an older client stops reading before this)
+```
+
+What's predicted is worked out from the records as sent, to their hundredths of a tile, exactly as a client has them,
+so the server and every client agree on what each client is showing.
+
+## If you really need a room
+
+A tool that has to act as a player (a bot, a load test) can join. `server/scripts/bots.ts` and
+`server/scripts/hop.ts` do, and are the place to start. For anything that only shows the simulation, the feed and the
+sim API are the supported path.

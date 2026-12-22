@@ -1,0 +1,66 @@
+---
+title: When the sim isn't running
+description: What a UI sees when a town is run by a player's game instead of the server's simulation, or by nothing at all, and how to degrade gracefully.
+order: 6
+---
+
+Normally the server's sim worker runs every town, and the room's `host` is `"server"`. But a town can be without the
+sim, for the whole server or for a while, and a UI has to cope.
+
+## When it happens
+
+| Cause | For how long | What runs the town's traffic |
+| --- | --- | --- |
+| The server was started with `SIM=off`, or there's no worker build (no .NET SDK) | As long as the server runs | The game of one player in the town (its **host**), or nothing |
+| The worker stopped (a crash, out of memory) | Until it restarts and makes the town again: a second up to about half a minute, longer if it keeps stopping | The same |
+| Someone in the town is on a game too old to follow the server | While they're there | That town's players, one of them hosting |
+| The sim couldn't make the town from its key | Until it can | The same |
+
+The server counts a town as **running** only when the sim has made it and its last tick is under 1.5 seconds old
+(`SIM_STALE_MS` in `server/src/sim/link.ts`). Everything below follows from that test.
+
+### Player hosts
+
+When the sim doesn't run a town, the players in it run it, as the game did before the server had a sim. One player's
+game is the room's host. It runs the town's life itself and sends the room its cars and townsfolk, ten times a second,
+in the same 7-byte records. If the host goes quiet for three seconds, another player takes over. A town with no
+players in it then has no traffic at all.
+
+## What a UI sees
+
+**`GET /mp/traffic/county`** says `sim: false` only when the server runs no sim at all. While a worker restarts it
+still says `sim: true`. A town that doesn't come with the game has `roads`, `buildings` and the rest only once the sim
+has made it at least once since the server started. Before that they're `null`. Draw its box and name without them.
+
+**The feed** keeps working:
+
+- A town run by a player host shows **that host's traffic**, since that's what the players there see. The records
+  are the same format. The counts are the host game's, and may differ from the sim's, so resize on any change.
+- A room's `host` in the rooms frame is the index of the hosting player in its `players`, or −1 when no player hosts
+  (the sim runs it, or nobody does).
+- A town with neither the sim nor a host isn't in the feed at all, or has `age` `0xFFFF` (`NO_WORLD`): draw no cars
+  or people for it.
+- While a worker restarts, its towns' ages climb, and then the towns drop out until they're made again. Their cars
+  stand still rather than vanish, if you stop carrying them on past a stale age (see [Time](/docs/concepts/time#stale-traffic)).
+
+**The `/mp/sim/*` routes** about a town that isn't running answer **404** with `{ "error": "The simulation isn't
+running that town." }`. That's `life`, `building`, `focus`, `signals` and `congestion`. The exception is
+**`/mp/sim/where`**, which reads whatever the players see, the sim's or the host's, so it still answers where a car or
+person is. Its `about` (who they are) is `null` without the sim.
+
+**`kinds`** comes with a town's life, so it's missing too. You can still draw the dots, just not by kind.
+
+## How to degrade
+
+- **Check `sim` once.** With `sim: false`, hide everything that needs the sim: lights, stop signs, people indoors,
+  congestion, the focus panel. Say why, once ("This server doesn't run the town simulation"), rather than showing
+  empty panels. Manage does this.
+- **Treat a 404 from `/mp/sim/*` as "not now", not as an error.** Keep showing the last answer, marked as old, and ask
+  again on the usual schedule. A restarting worker comes back by itself.
+- **Don't assume every town has a map.** Draw a town's box and name, and its streets when they come. Fetch the county
+  map again now and then. The feed itself looks each viewer's county up again every 15 seconds, so a new town shows up
+  in the rooms frame within that.
+- **Expect counts to change.** A town can switch between the sim and a player host, with different slot counts, at
+  any moment.
+- **Don't treat a quiet map as broken.** At night most townsfolk are indoors and most slots are empty, with the sim
+  working perfectly. Check `life.summary.out` before blaming the sim.

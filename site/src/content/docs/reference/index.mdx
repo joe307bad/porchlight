@@ -1,0 +1,21 @@
+---
+title: Reference
+description: The types, the constants, the sim worker's own wire, the game's rooms, and what to do when something doesn't work.
+order: 8
+---
+
+The pages in this section are for looking things up, not reading through.
+
+- **[Types](/docs/reference/types):** every TypeScript type a UI needs, in copyable blocks: the feed's frames, the
+  county map, a town's life, a building, a focus, the lights and congestion.
+- **[Constants](/docs/reference/constants):** every number that matters, with its value, where it's set and what it
+  means.
+- **[The sim worker](/docs/reference/sim-worker):** how the game server talks to the .NET worker. A UI never does,
+  but it explains where the data comes from.
+- **[Player rooms](/docs/reference/player-rooms):** the Colyseus `city` room the game joins, its messages, and the
+  world delta. Also not for UIs, with the reasons why.
+- **[Troubleshooting](/docs/reference/troubleshooting):** symptoms, causes and fixes.
+
+The types and constants are taken from Manage (`manage/src/protocol.ts`, `api.ts`, `life.ts`, `world.ts`) and the
+server (`server/src/multiplayer/feed.ts`, `protocol.ts`, `server/src/sim/`). If they ever disagree with this page,
+the code is right.

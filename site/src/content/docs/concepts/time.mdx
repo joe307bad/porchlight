@@ -1,0 +1,85 @@
+---
+title: Time
+description: The town clock is the real clock, shown in US Eastern time, the same in every town, so a UI never has to simulate time of its own.
+order: 5
+---
+
+## The town clock is real time
+
+There's no game speed and no pause. The town clock is the real clock, in milliseconds since 1970 (UTC), and it's
+the same in every town and for every player (`TownClock` in `unity/Assets/Porchlight/Runtime/Shared/Life/Clock.cs`).
+Rush hour is when it's rush hour on the US East Coast.
+
+It's **shown in US Eastern time** on a 12-hour clock ("8:05 AM"). The offset from UTC is worked out from the date
+alone:
+
+- **−4 hours** in daylight saving time, from 2 AM on the second Sunday of March to 2 AM on the first Sunday of
+  November (the US rule since 2007);
+- **−5 hours** the rest of the year.
+
+It doesn't depend on the server's time zone or yours. To show a town time in a browser, format the clock in
+`America/New_York`:
+
+```ts
+const townTime = (clock: number) =>
+  new Date(clock).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+```
+
+### Night
+
+It's **night from 8 PM to 6:30 AM** Eastern, everywhere at once (`TownClock.IsNight`). At night most people are home,
+so the roads are nearly empty: a quiet map at 3 AM is the simulation working, not broken.
+
+## The clocks a UI sees
+
+| Where | Field | What it is |
+| --- | --- | --- |
+| Positions frame | `f64` at byte 0 | The server's clock (`Date.now()`) when it packed the frame. |
+| Positions frame | Each room's `age` | How old that room's traffic is, in ms: the time since the sim's tick it came from. `0xFFFF`: none, or older than 65.5 s. `0xFFFE`: not in this frame. |
+| `GET /mp/sim/life` | `clock`, `time` | The town clock as the sim last had it (unix ms), and as "8:05 AM". New once a second. |
+| `GET /mp/sim/focus` | `clock`, `time` | The town clock when the question was answered. A queued step's `at` is on the same clock. |
+| `GET /mp/sim/signals` | `now` | The town clock when asked. Each light's `ends` is on the same clock. |
+| `GET /mp/sim/congestion` | Each hour's `from`, `time` | When that hour started. |
+
+The server's clock and the town clock are the same clock on the same machine (unless a test shifts it, below). Your browser's clock is a different machine's. To show "now" in town time, take the server's time from the
+latest positions frame and add how long ago that frame arrived:
+
+```ts
+let serverTime = 0;     // from the latest positions frame
+let receivedAt = 0;     // performance.now() when it came
+
+const nowOnServer = () => serverTime + (performance.now() - receivedAt);
+```
+
+Manage keeps the latest frame's time as `World.serverTime`. For anything timed by the town clock, the simplest
+reliable way is the one Manage uses for traffic lights: when an answer carries the town clock, keep its skew from your
+own clock, and add that to `Date.now()` while drawing.
+
+```ts
+const skew = signals.now - Date.now(); // when the answer comes
+const townNow = () => Date.now() + skew; // every frame
+```
+
+That stays right with a clock shift (below), and corrects for your machine's clock being off. See
+[Traffic lights](/docs/rendering/traffic-lights).
+
+## Stale traffic
+
+A room's `age` tells you whether its traffic is moving. Manage treats a room as stopped once its last word is older
+than 2.5 seconds (`STALE_MS` in `manage/src/world.ts`). It stops carrying cars on along their headings, so they stand
+where they were instead of driving off into the fields. A town not looked at closely comes once a second, which is
+comfortably inside that.
+
+## Testing at a different time
+
+Night makes testing hard, because there's hardly a car on the road. The sim worker reads `SIM_CLOCK_SHIFT_MS`: its
+towns' clock runs that far ahead of the real one (`ClockNow` in `sim/src/Program.cs`). The server's end-to-end tests
+set it so their towns are at 10:30 AM county time whenever CI runs them.
+
+```sh
+SIM_CLOCK_SHIFT_MS=$((8 * 60 * 60 * 1000)) ./dev.sh   # the towns eight hours ahead
+```
+
+With a shift set, the town clock (`life.clock`, `focus.clock`, `signals.now`) is ahead of the server's own clock in
+the positions frame. That's why a UI should take town time from the sim's answers (as with the skew above), never
+from the positions frame.

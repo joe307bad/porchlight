@@ -1,0 +1,137 @@
+---
+title: Embedding
+description: How Manage runs inside the web game's frame and from the desktop app, and how a new UI could ship inside the game the same way.
+order: 4
+---
+
+Manage isn't only a web page. Players open it from the game's sidebar, and it has to work in both places the game
+runs: in a browser and as a desktop app. This page explains how, so that a UI of your own can do the same, or can at
+least behave well if someone opens it there.
+
+## Where Manage's files come from
+
+Manage is built straight into the game. `manage/vite.config.ts` builds it with `base: '/manage/'` into
+`unity/Assets/StreamingAssets/manage`, so every build of the game, web or desktop, carries a copy:
+
+```ts
+export default defineConfig({
+  base: '/manage/',
+  plugins: [react()],
+  build: {
+    outDir: fileURLToPath(new URL('../unity/Assets/StreamingAssets/manage', import.meta.url)),
+    emptyOutDir: true,
+    target: 'es2022',
+  },
+  server: {
+    port: 5174,
+    proxy: { '/auth': server, '/mp': server },   // the game server on :3017
+  },
+});
+```
+
+From there:
+
+- **On the web**, Caddy serves `/manage/*` from the game's build (`infra/docker/Caddyfile`), with any path under
+  `/manage/` that isn't a file falling back to `/manage/index.html`. In development, `unity/Tools~/serve.mjs` does the
+  same at `http://localhost:5173/manage/`, and `dev.sh` rebuilds Manage when its sources are newer than the build.
+- **In the desktop app**, the game serves the files itself (below).
+
+The page is on the game's own origin either way, so its `fetch('/mp/...')` calls carry the session cookie, and the
+server's [origin rule](/docs/signing-in) is satisfied.
+
+## In the web game: a frame over the game
+
+On the web, the game's Manage link doesn't open a new tab. `ManageLink.Open()` (in
+`unity/Assets/Porchlight/Runtime/Game/Net/ManageLink.cs`) calls `PL_ShowManage` in
+`unity/Assets/Porchlight/Plugins/WebGL/Porchlight.jslib`, which lays a full-window `<iframe>` of `/manage/` over the
+game. The game carries on underneath.
+
+The frame closes when the page inside it asks:
+
+```js
+// Porchlight.jslib, in the game's page
+function close(e) {
+  if (e.source !== iframe.contentWindow || e.origin !== location.origin) return;
+  if (!e.data || e.data.porchlight !== 'manage-close') return;
+  window.removeEventListener('message', close);
+  frame.remove();
+  var canvas = document.querySelector('canvas');
+  if (canvas) canvas.focus();        // the keys go back to the game
+}
+window.addEventListener('message', close);
+```
+
+And the page, in `manage/src/embed.ts`, knows it's in a frame and offers the way back:
+
+```ts
+/** In the game's frame, rather than a page of its own. */
+export const embedded = (() => {
+  try { return window.parent !== window; } catch { return true; }
+})();
+
+/** Back to the game: the game's page closes the frame. */
+export function backToGame(): void {
+  window.parent.postMessage({ porchlight: 'manage-close' }, location.origin);
+}
+
+if (embedded) {
+  document.documentElement.classList.add('embedded');      // CSS can show a "Back to the game" button
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !e.defaultPrevented) backToGame();
+  });
+}
+```
+
+Two things make this safe. The game only accepts the message from its own frame (`e.source`) on its own origin
+(`e.origin`), and the page only posts it to its own origin. Escape closes the frame unless something in the page
+already handled the key (`defaultPrevented`), so a dialog inside the page can use Escape for itself.
+
+## In the desktop app: served by the game
+
+The desktop app has no browser cookies to share with a browser. So when it's signed in, `ManageLink.Open()` starts a
+small HTTP server inside the game, `ManageHost`, and opens the system browser at it:
+
+- It listens on `127.0.0.1`, on a port the system picks, and serves Manage at `http://127.0.0.1:<port>/manage/`
+  from the game's `StreamingAssets/manage`.
+- It passes the page's server requests on to the real server, with the game's own session cookie added. Only a
+  fixed list of GETs is passed (`PASSED`): `/auth/me`, `/mp/traffic/county`, `/mp/traffic/feed`, `/mp/sim/life`,
+  `/mp/sim/building`, `/mp/sim/focus`, `/mp/sim/signals`, `/mp/sim/congestion`, `/mp/sim/where` and `/mp/goto`.
+  A test (`server/test/manage-link.test.ts`) checks that every GET in `manage/src/api.ts` is on that list.
+- It accepts a few POSTs, only from the page itself (an `Origin` of `http://127.0.0.1:<port>`): `/mp/traffic/focus`
+  and `/mp/goto` (passed on), and `/app/front`, which brings the game's window to the front. The street editor's
+  `/mp/edit/` routes are passed on too, their writes from the page only.
+- It refuses any request whose `Host` isn't `127.0.0.1:<port>`, so a page elsewhere that rebinds its own name to
+  `127.0.0.1` gets nowhere.
+
+If the game isn't signed in, or the host can't start, it opens the web version's `/manage/` in a browser tab
+instead.
+
+The page tells the two apart by its address, and offers "Back to Porchlight" in the app:
+
+```ts
+export const inDesktopApp = (): boolean => location.hostname === '127.0.0.1';
+
+export async function backToApp(): Promise<boolean> {
+  try { return (await fetch('/app/front', { method: 'POST' })).ok; } catch { return false; }
+}
+```
+
+## Shipping a new UI the same way
+
+A UI of your own can ship inside the game as Manage does. What it takes, from the above:
+
+1. **Build it into StreamingAssets** under its own path, with Vite's `base` set to match (say `base: '/town-board/'`,
+   `outDir: '../unity/Assets/StreamingAssets/town-board'`).
+2. **Serve that path on the web:** a `handle` block in `infra/docker/Caddyfile` like Manage's, and the same in
+   `unity/Tools~/serve.mjs` for development. In `vite dev`, proxy `/auth` and `/mp` to the server as Manage does.
+3. **Open it from the game.** On the web, `PL_ShowManage` takes a URL, so a frame over the game works for any page on
+   the game's origin. Have the page post `{ porchlight: 'manage-close' }` to close it.
+4. **For the desktop app**, `ManageHost` only serves `/manage/` and only passes the routes on its lists. A new UI
+   would need its own path served there, and any route it uses that Manage doesn't added to `PASSED`. That's a change
+   to the game, and it ships with the next desktop release.
+
+<Note kind="warning">
+  Keep the server's rules in mind when you choose where a UI lives. Every `/mp` route checks the session cookie, and
+  turns away a request whose `Origin` isn't the app's own (see [signing in](/docs/signing-in)). A UI served from
+  another origin can't call them from the browser, embedded or not.
+</Note>

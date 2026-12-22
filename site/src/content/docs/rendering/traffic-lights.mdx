@@ -1,0 +1,129 @@
+---
+title: Traffic lights
+description: Showing every traffic light's lamps green, amber or red at sixty frames a second from one request a second, and drawing the stop signs.
+order: 3
+---
+
+Towns have signalized junctions, stop signs and all-way stops (`docs/town-life.md` §2). The lights' timing isn't
+fixed: each signal's greens are retimed by the traffic it measures (Webster's method, every quarter hour), and a
+light can change early for a car waiting the other way. So you can't work the lamps out from the clock alone. Ask
+the server, then run the light on your own clock until you ask again.
+
+## Asking
+
+[`GET /mp/sim/signals?town=<key>`](/docs/api/signals) answers for one town:
+
+```ts
+interface Signals {
+  town: string;
+  now: number;          // the town's clock when it answered (unix ms)
+  stageMs: number;      // a stage's green before retiming (an older server's every stage)
+  lights: {
+    node: number;                          // the junction
+    stage: 0 | 1;                          // the stage showing green now
+    ends: number;                          // when that green ends (town clock, ms)
+    greens?: [number, number];             // each stage's green (ms, amber included)
+    lamps: [number, number, number][];     // a lamp by each stop line: x, y (town frame), and the stage it goes green on
+  }[];
+  stops?: [number, number, number][];      // with &stops=1: x, y (town frame), 1 if an all-way stop
+}
+```
+
+Each signal has two stages. Every lamp belongs to one of them. A lamp shows green (amber in its last seconds) while
+its stage is showing, and red otherwise.
+
+## Running the light between answers
+
+`lampColor` in `manage/src/life.ts` gives a lamp's color at any moment from one answer:
+
+```ts
+export const AMBER_MS = 3_000;
+
+export function lampColor(
+  light: { stage: number; ends: number; greens?: [number, number] },
+  lampStage: number,
+  now: number,          // the town's clock now (ms)
+  stageMs: number,
+): 'green' | 'amber' | 'red' {
+  const [g0, g1] = light.greens ?? [stageMs, stageMs];
+  const period = Math.max(1, g0 + g1);
+  // Where the cycle stands: stage 0 runs from 0 to g0, stage 1 from g0 to period.
+  const anchor = light.stage === 0 ? g0 : period;
+  const into = (((anchor - (light.ends - now)) % period) + period) % period;
+  const showing = into < g0 ? 0 : 1;
+  const left = (showing === 0 ? g0 : period) - into;
+  if (lampStage !== showing) return 'red';
+  return left <= AMBER_MS ? 'amber' : 'green';
+}
+```
+
+It places the answer in a cycle of `g0 + g1` milliseconds: stage 0 green for `g0`, then stage 1 green for `g1`. The
+answer says which stage is green and when it ends. From that it can say which stage is green at any other moment,
+before or after, assuming the stages keep taking turns on their own greens. That holds until the server changes a
+light early, and the next answer corrects it. The last `AMBER_MS` (3 seconds) of each green show amber.
+
+An older server sends no `greens`. Then every stage lasts `stageMs`.
+
+### Clocks
+
+`ends` and `now` are on the **town's clock**, which is the server's real time (see [time](/docs/concepts/time)).
+Your browser's clock can be off by seconds. Keep the skew from each answer and use it every frame:
+
+```ts
+const heard = new Map<string, { s: Signals; skew: number }>();
+
+function onSignals(key: string, s: Signals) {
+  heard.set(key, { s, skew: s.now - Date.now() });
+}
+
+// Each frame:
+for (const [key, { s, skew }] of heard) {
+  const now = Date.now() + skew;
+  for (const light of s.lights)
+    for (const [x, y, stage] of light.lamps) {
+      const color = lampColor(light, stage, now, s.stageMs);
+      // draw a lamp at (room.ox + x, room.oy + y) in that color
+    }
+}
+```
+
+## How often
+
+Manage asks once a second (`SIGNALS_MS = 1000`), only for the towns in view, and only when it's zoomed in far enough
+to draw lamps (2 pixels a tile or more). A green lasts about half a minute, so once a second catches an early change
+within a second, and costs one small request per town in view.
+
+Ask for the stop signs (`&stops=1`) only the first time for each town. They don't change while a town runs.
+
+```ts
+setInterval(() => {
+  if (scale < 2) return;
+  for (const key of townsInView())
+    void fetch(`/mp/sim/signals?town=${encodeURIComponent(key)}${haveStops(key) ? '' : '&stops=1'}`, { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s) => s && onSignals(key, s));
+}, 1000);
+```
+
+A `404` means the simulation isn't running that town (see [fallback](/docs/concepts/fallback)). Forget its lights
+then, rather than running stale ones forever.
+
+## Drawing
+
+The lamps' positions are in the town's frame: add the room's `ox` and `oy` from the feed (or the town's `x0` and
+`y0` from the county map) to put them on the county map.
+
+Manage draws each lamp as a small dark square housing with a round lamp inside, `max(0.45, 4 × px)` tiles across,
+so it stays visible far out and true to size close in. Batch by color: one path for all the housings, then one each
+for the green, amber and red lamps.
+
+| What | Color in Manage |
+| --- | --- |
+| Green lamp | `#3ddc84` |
+| Amber lamp | `#ffb020` |
+| Red lamp | `#ff4d4d` |
+| Stop sign | `#e5484d` |
+| All-way stop | `#ff8fa3` |
+
+Manage draws stop signs as small octagons. All-way stops get the lighter color, so you can tell a stop for a bigger
+road from a junction where everyone stops.

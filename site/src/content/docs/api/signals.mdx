@@ -1,0 +1,83 @@
+---
+title: GET /mp/sim/signals
+description: A town's traffic lights now, with each signal's green stage and when it ends, its timing, a lamp at each stop line, and optionally its stop signs.
+order: 5
+---
+
+```
+GET /mp/sim/signals?town=<key>
+GET /mp/sim/signals?town=<key>&stops=1
+```
+
+Every signaled junction in the town, with enough to draw its lamps red, amber or green and keep them changing on
+your own between asks. With `stops=1`, the town's stop signs come too (they never change, so ask for them once).
+
+## The answer
+
+```ts
+interface Signals {
+  town: string;
+  now: number;        // the town clock when asked, ms
+  stageMs: number;    // a stage's green before the signals were retimed
+  lights: {
+    node: number;                          // the junction
+    stage: number;                         // the stage showing green now: 0 or 1
+    ends: number;                          // when that green ends, town ms
+    greens?: [number, number];             // each stage's green, ms, amber included
+    lamps: [number, number, number][];     // [x, y, stage] each, town frame
+  }[];
+  stops?: [number, number, number][];      // [x, y, 1 if all-way] each, town frame
+}
+```
+
+| Field | What it is |
+| --- | --- |
+| `now` | The town clock when the sim answered. Work out everything from this, not your own clock. |
+| `stageMs` | The default green. An older server times every stage with it. |
+| `lights[].node` | The junction's index in the town's road network. |
+| `lights[].stage` | Which of the junction's two stages is green now. |
+| `lights[].ends` | When that green ends (town clock, ms). It can move earlier: a light changes early for a car waiting the other way. |
+| `lights[].greens` | Each stage's green, amber included, in ms. The sim retimes them every quarter hour from the traffic it measured (Webster's method). |
+| `lights[].lamps` | A lamp on the kerb by the stop line of each lane into the junction: where (town frame, to a hundredth of a tile) and which stage it goes green on. They stand where the game's models stand. |
+| `stops` | With `stops=1`: a sign by each lane that stops, and 1 if the junction is an all-way stop, 0 if only the minor road stops. |
+
+## A lamp's color
+
+A lamp is green when its stage is showing, amber in that green's last 3 seconds, and red otherwise. Between asks,
+the stages take turns on the light's own greens, so you can carry the lights on yourself:
+
+```ts
+const AMBER_MS = 3_000;
+
+function lampColor(light: Signals['lights'][number], lampStage: number, now: number, stageMs: number): 'green' | 'amber' | 'red' {
+  const [g0, g1] = light.greens ?? [stageMs, stageMs];
+  const period = Math.max(1, g0 + g1);
+  // Where in the cycle `now` is: stage 0 runs [0, g0), stage 1 [g0, period). `ends` is the end of the stage asked in.
+  const anchor = light.stage === 0 ? g0 : period;
+  const into = (((anchor - (light.ends - now)) % period) + period) % period;
+  const showing = into < g0 ? 0 : 1;
+  const left = (showing === 0 ? g0 : period) - into;
+  if (lampStage !== showing) return 'red';
+  return left <= AMBER_MS ? 'amber' : 'green';
+}
+```
+
+`now` here is the town clock now. Take your offset from the answer: `townNow = Date.now() + (answer.now - receivedAt)`,
+where `receivedAt` is `Date.now()` when the answer arrived. (The town clock is real time, so the offset is small, but
+it isn't zero.)
+
+## How often to ask
+
+Lights change early when a car waits, so your carried-on lights drift from the server's. Manage asks once a second
+for each town on screen (when zoomed in far enough to draw lights), with `stops=1` the first time for each town, and
+carries them on in between. Players see the server's lights in their deltas
+([Player rooms](/docs/reference/player-rooms)). The feed doesn't carry them.
+
+See [Traffic lights](/docs/rendering/traffic-lights) for drawing them.
+
+## Errors
+
+| Status | Body |
+| --- | --- |
+| 403 | That town is someone else's. |
+| 404 | The simulation isn't running that town. (Also when there's no answer in 2 s.) |

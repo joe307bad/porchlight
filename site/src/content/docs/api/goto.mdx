@@ -1,0 +1,73 @@
+---
+title: /mp/goto
+description: List your characters playing right now, and send one of them directions to a spot on the map, or take them straight there.
+order: 8
+---
+
+The one route that reaches into the game. Manage uses it for its right-click menu: "Directions here for Ada", or
+"Take Ada here". It only works for the signed-in account's own characters, while they're being played.
+
+## GET: who's playing
+
+```
+GET /mp/goto
+```
+
+```json
+{ "playing": [{ "id": "6f0c…", "name": "Ada", "town": "seed=porchlight&width=256&height=256" }] }
+```
+
+Each of your characters that's in a town right now, with the town's key. Empty if none are.
+
+## POST: send one
+
+```
+POST /mp/goto
+Content-Type: application/json
+
+{ "character": "6f0c…", "town": "seed=…", "x": 120.5, "y": 64.2, "how": "directions", "label": "near Elm Street" }
+```
+
+| Field | What it is |
+| --- | --- |
+| `character` | One of your characters' ids (from `GET`). |
+| `town` | The town's key. |
+| `x`, `y` | The spot, in **the town's frame** (tiles): subtract the town's `x0`, `y0` from a county point. Each must be a finite number from 0 up to (not including) 1024. Manage rounds them to a tenth. |
+| `how` | `"directions"`: show the way there in their game. `"transport"`: take them straight there. |
+| `label` | What's there, for the directions' last line ("near Elm Street"). Up to 80 characters are kept; control characters are removed. |
+
+The body must be `application/json` (anything else is `415` "Send JSON."), which also means a cross-site form can't
+send it.
+
+The server passes it on to the game playing that character as a `goto` message, and answers `200` `{ "ok": true }`.
+It doesn't wait for the game to act on it.
+
+## Errors
+
+| Status | Body | Why |
+| --- | --- | --- |
+| 400 | Who, where and how? | A field is missing or out of range. |
+| 403 | That town is someone else's. | |
+| 404 | No such character. | Not one of yours. |
+| 409 | Not playing right now. | Nobody's playing them, so there's no game to tell. |
+| 415 | Send JSON. | |
+
+```ts
+async function sendTo(character: string, town: Town, countyX: number, countyY: number, how: 'directions' | 'transport', label: string) {
+  const res = await fetch('/mp/goto', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      character,
+      town: town.key,
+      x: Math.round((countyX - town.x0) * 10) / 10,
+      y: Math.round((countyY - town.y0) * 10) / 10,
+      how,
+      label,
+    }),
+  });
+  if (res.ok) return null;
+  return ((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `Couldn't (${res.status}).`;
+}
+```

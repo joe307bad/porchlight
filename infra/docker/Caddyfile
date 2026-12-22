@@ -89,6 +89,22 @@ Disallow: /
 		file_server
 	}
 
+	# The sim docs and blog (site/: a static site, every page prerendered as its
+	# own index.html), built and copied here by .github/workflows/site.yml, not
+	# the game's deploy. Its files are laid out as their paths are
+	# (/srv/docs/docs/feed/index.html is /docs/feed). Assets have their hash in
+	# their names, so they're kept for good; pages and their OG images are
+	# revalidated. Anything else under /docs is its Not found page (handle_errors).
+	@docsAssets path /docs/assets/*
+	header @docsAssets Cache-Control "public, max-age=31536000, immutable"
+	handle /docs* {
+		root * /srv/docs
+		@docsPages not path /docs/assets/*
+		header @docsPages Cache-Control "no-cache"
+		try_files {path}/index.html {path}
+		file_server
+	}
+
 	# The game: the Unity WebGL build (unity/Builds/WebGL), copied here by the
 	# deploy. Its big files are gzipped by Unity and named .unityweb: say so,
 	# so the browser unzips them (and compiles the wasm as it streams). Their
@@ -118,6 +134,16 @@ Disallow: /
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
 		-Server
+	}
+
+	# The docs' own Not found page for a miss under /docs (the game's misses stay plain 404s).
+	handle_errors 404 {
+		@docs path /docs /docs/*
+		handle @docs {
+			root * /srv/docs
+			rewrite * /docs/404.html
+			file_server
+		}
 	}
 
 	log {

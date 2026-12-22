@@ -1,0 +1,64 @@
+---
+title: GET /mp/sim/where
+description: One car or townsperson record as it is right now, decoded, along with what the sim knows of whoever is in it.
+order: 7
+---
+
+```
+GET /mp/sim/where?town=<key>&kind=car|person&i=<n>
+```
+
+The same 7-byte record the feed sends for slot `i`, decoded to JSON, at the moment you ask. Plus, when the server's
+sim runs the town, what it knows about whoever is in that slot. It's handy for debugging and for scripts that don't
+want to read the binary feed.
+
+Unlike the other `/mp/sim/*` routes, this one also works when [players run the town](/docs/concepts/fallback): it
+reads whatever the players see, the sim's records or the host player's.
+
+## The answer
+
+```json
+{
+  "town": "…",
+  "kind": "car",
+  "i": 12,
+  "hidden": false,
+  "x": 40.21,
+  "y": 118.5,
+  "heading": 1.5707963267948966,
+  "speed": 2.5,
+  "at": 1766400000123,
+  "about": {
+    "state": "Driving",
+    "bus": false,
+    "blockedBy": [7],
+    "route": 14,
+    "nextEvent": "8:15 AM",
+    "person": { "id": 812, "kind": "Worker", "where": "OnTrip", "home": "…", "trip": { "from": "…", "to": "…", "mode": "Drive", "purpose": "Work", "legs": ["Walk", "Drive", "Walk"], "leg": 1, "since": "8:02 AM" } }
+  }
+}
+```
+
+| Field | What it is |
+| --- | --- |
+| `hidden` | The slot is empty (nobody out in it now). Then `x` and `y` are `null`. |
+| `x`, `y` | Its position, town frame, tiles. |
+| `heading` | Radians. A car faces `(cos, sin)`, a person `(sin, cos)`. |
+| `speed` | Tiles a second. |
+| `at` | When those records were made (unix ms). |
+| `about` | The sim's account, or `null` (no sim for this town, or no answer in 2 s). |
+
+For a car, `about` has its `state`, whether it's a `bus`, the car slots it's waiting behind (`blockedBy`), how many
+steps of its route are left, when its next event is due, and its driver as `person`. For a person, `about` has their
+`id`, `kind`, `where` (Inside, OnTrip, OffMap), `home`, and their `trip` if they're on one: from, to, mode, purpose,
+its legs, which leg, and since when. An empty person slot's `about` is `{ "empty": true }`. These come from the
+shared C#'s `TownLife.AboutCar` and `AboutPerson` (`Life/Analytics.cs`). They're debug output, and their exact fields
+may change: prefer [focus](/docs/api/focus) for a UI.
+
+## Errors
+
+| Status | Body |
+| --- | --- |
+| 403 | That town is someone else's. |
+| 404 | Nobody's running that town. |
+| 404 | No such car or townsperson. (`i` isn't a whole number in range, or `kind` isn't `car` or `person`.) |

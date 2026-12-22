@@ -35,6 +35,8 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - /opt/porchlight/site:/srv/site:ro
+      # The sim docs (site/), copied by .github/workflows/site.yml: served at /docs.
+      - /opt/porchlight/docs:/srv/docs:ro
       - /data/caddy/data:/data
       - /data/caddy/config:/config
     # Not gated on Keycloak's health: Caddy resolves upstreams per request, and a

@@ -1,0 +1,122 @@
+---
+title: Reconnecting
+description: Keep a feed open through dropped connections, server restarts and sign-outs, the way Manage does.
+order: 5
+---
+
+The feed is one long response, so anything can end it: a proxy's timeout, a laptop going to sleep, a deploy
+restarting the server, a network change. A UI should treat the end of the stream as normal and open it again.
+
+## States
+
+Manage's `Feed` class (`manage/src/feed.ts`) reports one of five states, and the UI shows each:
+
+| State | When | What to show |
+| --- | --- | --- |
+| `connecting` | A request is on its way | "Connecting…" |
+| `live` | The first chunk has arrived | Nothing, or a quiet "Live" |
+| `retrying` (`why`, `inMs`) | The stream failed or ended. It tries again after `inMs`. | "Reconnecting in 2 s: The connection dropped." |
+| `signedOut` | `401` | A sign-in link (`/auth/login?returnTo=…`). It doesn't retry. |
+| `refused` (`why`) | `403` or `429` | The server's `error`. It doesn't retry: retrying won't help until something changes. |
+
+```ts
+export type FeedStatus =
+  | { state: 'connecting' }
+  | { state: 'live' }
+  | { state: 'retrying'; why: string; inMs: number }
+  | { state: 'signedOut' }
+  | { state: 'refused'; why: string };
+```
+
+## Backoff
+
+After a failure the wait is `500 ms × 2^n`, capped at 10 seconds: 0.5, 1, 2, 4, 8, 10, 10, … `n` goes back to 0 as
+soon as a stream delivers its first chunk. A server that's down for a deploy gets one request every 10 seconds per
+viewer, not a flood.
+
+`503` (the server is starting up) and `5xx` in general count as failures to retry. Only `401`, `403` and `429` stop.
+
+## The loop
+
+```ts
+export class Feed {
+  private ctl: AbortController | null = null;
+  private stopped = false;
+  private retry = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(private onFrame: (f: RawFrame) => void, private onStatus: (s: FeedStatus) => void) {}
+
+  start() {
+    this.stopped = false;
+    void this.run();
+  }
+
+  stop() {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.ctl?.abort();
+  }
+
+  private async run() {
+    this.onStatus({ state: 'connecting' });
+    const ctl = (this.ctl = new AbortController());
+    let why = 'The connection dropped.';
+    try {
+      const res = await fetch('/mp/traffic/feed', { signal: ctl.signal, cache: 'no-store', credentials: 'same-origin' });
+      if (res.status === 401) return this.onStatus({ state: 'signedOut' });
+      if (res.status === 429 || res.status === 403) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        return this.onStatus({ state: 'refused', why: body?.error ?? `The server said ${res.status}.` });
+      }
+      if (!res.ok || !res.body) throw new Error(`The server said ${res.status}.`);
+      const reader = res.body.getReader();
+      const frames = new FrameReader();
+      let live = false;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        for (const f of frames.push(value)) this.onFrame(f);
+        if (!live) {
+          live = true;
+          this.retry = 0;
+          this.onStatus({ state: 'live' });
+        }
+      }
+    } catch (err) {
+      if (this.stopped) return;
+      why = (err as Error).message || why;
+    }
+    if (this.stopped) return;
+    const inMs = Math.min(10_000, 500 * 2 ** this.retry++);
+    this.onStatus({ state: 'retrying', why, inMs });
+    this.timer = setTimeout(() => void this.run(), inMs);
+  }
+}
+```
+
+## In React
+
+Start it in an effect and stop it in the cleanup. Under `StrictMode`, React runs effects twice in development, so
+`stop()` must really abort the request, or you'll hold two of your four streams.
+
+```tsx
+useEffect(() => {
+  const feed = new Feed((f) => world.apply(f), setStatus);
+  feed.start();
+  return () => feed.stop();
+}, [world]);
+```
+
+## Things to get right
+
+- **`cache: 'no-store'`.** A cached or buffered response would never stream.
+- **`credentials: 'same-origin'`.** The session cookie has to go with it ([Signing in](/docs/signing-in)).
+- **Keep the world across reconnects.** Don't clear what's drawn when the stream drops. The first rooms frame of the
+  new stream replaces the rooms, and positions follow within 100 ms. Clearing makes the map flash.
+- **Say your focus again.** The new stream has a new `feed` name ([Close-up towns](/docs/feed/focus)).
+- **Hidden tabs.** Browsers throttle timers in background tabs, but the stream keeps arriving. Either keep reading
+  (cheap: just apply frames, don't draw), or stop the feed on `visibilitychange` and start it when the tab shows
+  again.
+- **Don't retry `429` in a loop.** It means four feeds are already open for the account (other tabs, perhaps).
+  Tell the user to close one.

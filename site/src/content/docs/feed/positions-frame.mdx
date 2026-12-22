@@ -1,0 +1,211 @@
+---
+title: The positions frame
+description: The feed's binary frame, byte by byte, with every player's position and every car's and townsperson's 7-byte record, plus a worked example.
+order: 3
+---
+
+A positions frame (type `2`) comes every tick, about every 100 ms. It has every room from the last
+[rooms frame](/docs/feed/rooms-frame), with each room's players, cars and townsfolk.
+
+<Note kind="warning">
+  Byte order is mixed. Everything is little-endian **except** the cars' and people's 7-byte records, which are
+  big-endian, exactly as the game packs them (`WorldSync.cs`). The server copies those records from the sim without
+  touching them.
+</Note>
+
+## Layout
+
+Offsets are from the start of the body (after the 5-byte frame head).
+
+### Header
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | f64 LE | `time`: the server's clock when it packed the frame (unix ms) |
+| 8 | u16 LE | `rooms`: how many rooms follow |
+
+### Each room
+
+The rooms come one after another, starting at offset 10, in the order of the last rooms frame. (The server sends a
+new rooms frame before any positions frame whose set of rooms differs, so the two always agree. Still, look rooms up
+by `id` rather than by position: it costs nothing and survives a bug.)
+
+| Size | Type | Field |
+| --- | --- | --- |
+| 4 | u32 LE | `id`: the room's id, as in the rooms frame |
+| 2 | u16 LE | `age`: how old its traffic is, in ms (see [Age](#age)) |
+| 2 | u16 LE | `players`: how many player records follow |
+| 18 × players | | the [player records](#player-record) |
+| 2 | u16 LE | `cars` *(absent when age is `0xFFFE`)* |
+| 7 × cars | | the [car records](#car-and-person-records) |
+| 2 | u16 LE | `people` *(absent when age is `0xFFFE`)* |
+| 7 × people | | the [person records](#car-and-person-records) |
+
+When you've read every room, you should be exactly at the end of the body. If not, something's out of step: Manage
+throws, which ends the stream and reconnects.
+
+### Age
+
+| `age` | Meaning |
+| --- | --- |
+| `0`–`65533` | Its traffic is this many ms old (the time since the sim, or the host player, last moved it). The cars and people counts and records follow. |
+| `0xFFFF` (65535) `NO_WORLD` | Nobody's running its traffic now (or its traffic is older than that). Counts follow, both 0. Clear its cars and people. |
+| `0xFFFE` (65534) `KEPT` | Its traffic as last sent: **no counts or records follow**. A town you aren't [looking at closely](/docs/feed/focus), between its once-a-second updates. Keep drawing what you had. |
+
+A fresh town's age is usually well under 100 ms. If the age plus the time since the frame arrived passes a couple of
+seconds, the town's traffic has stopped: Manage stands everything still after 2.5 s
+([Smoothing](/docs/rendering/smoothing)).
+
+### Player record
+
+18 bytes, little-endian, in the order of the room's `players` in the rooms frame.
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | f32 LE | `x`: east, tiles, the town's frame |
+| 4 | f32 LE | `z`: south, tiles, the town's frame (the map's y) |
+| 8 | f32 LE | `y`: height off the ground (a jump, a plane) |
+| 12 | u16 LE | heading, 0–65535 for a full turn: `radians = v / 65536 × 2π`, 0 facing +z (south) |
+| 14 | u8 | `anim`: 0 idle, 1 walk, 2 run, 3 jump, 4 drive, 5 ride (a passenger) |
+| 15 | u8 | `car`: the car model + 1 if at the wheel, 0 on foot |
+| 16 | i16 LE | `ride`: a passenger's driver, as an index into this room's players; −1 if not riding |
+
+Players are sent at full precision every tick for every town, close-up or not. Note that a player's ground position is
+`(x, z)`, and `y` is height. On the county map, put them at `(ox + x, oy + z)`.
+
+### Car and person records
+
+7 bytes, **big-endian**. Cars first, then people, each a fixed set of [slots](/docs/concepts/slots).
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | u16 BE | x in hundredths of a tile, the town's frame |
+| 2 | u16 BE | y in hundredths of a tile, the town's frame |
+| 4 | u16 BE | heading, 0–65535 for a full turn |
+| 6 | u8 | speed in fortieths of a tile a second |
+
+So `x = v / 100`, `heading = v / 65536 × 2π`, `speed = v / 40` (up to 6.375 tiles a second). Positions have 1 cm
+steps at 4 m a tile; a town can be up to 655.34 tiles across in this encoding.
+
+- **An empty slot** has x and y both `0xFFFF` (`HIDDEN`): nobody's out in it now. Don't draw it. A real position is
+  clamped short of it.
+- **Headings differ for cars and people.** A car faces `(cos h, sin h)`; a person faces `(sin h, cos h)`. Get this
+  wrong and the townsfolk walk sideways.
+- **Slot `i` is the same thing from tick to tick** while it stays shown, so you can smooth it. When a slot empties and
+  later fills again, it's someone new: put them straight where they are rather than easing them across town.
+
+What each slot is (a resident's car, a bus, a student on foot) isn't in the feed. It's in `kinds` from
+[`GET /mp/sim/life`](/docs/api/life), once a second, a letter per slot.
+
+## Decoding
+
+```ts
+export const RECORD = 7;
+export const PLAYER_BYTES = 18;
+export const HIDDEN = 0xffff;
+export const NO_WORLD = 0xffff;
+export const KEPT = 0xfffe;
+
+export interface RoomPositions {
+  id: number; age: number;
+  players: number; playersAt: number;
+  cars: number; carsAt: number;
+  people: number; peopleAt: number;
+}
+
+/** Where each room's parts are in the body: nothing decoded until it's used. */
+export function decodePositions(body: Uint8Array) {
+  const v = new DataView(body.buffer, body.byteOffset, body.byteLength);
+  const time = v.getFloat64(0, true);
+  const n = v.getUint16(8, true);
+  let o = 10;
+  const rooms: RoomPositions[] = [];
+  for (let i = 0; i < n; i++) {
+    const id = v.getUint32(o, true);
+    const age = v.getUint16(o + 4, true);
+    const players = v.getUint16(o + 6, true);
+    o += 8;
+    const playersAt = o;
+    o += players * PLAYER_BYTES;
+    if (age === KEPT) {
+      rooms.push({ id, age, players, playersAt, cars: 0, carsAt: o, people: 0, peopleAt: o });
+      continue;
+    }
+    const cars = v.getUint16(o, true);
+    o += 2;
+    const carsAt = o;
+    o += cars * RECORD;
+    const people = v.getUint16(o, true);
+    o += 2;
+    const peopleAt = o;
+    o += people * RECORD;
+    rooms.push({ id, age, players, playersAt, cars, carsAt, people, peopleAt });
+  }
+  if (o !== body.byteLength) throw new Error(`a positions frame of ${body.byteLength} bytes said ${o}`);
+  return { time, rooms, view: v };
+}
+
+export function readRecord(v: DataView, at: number) {
+  const rx = v.getUint16(at, false), ry = v.getUint16(at + 2, false);
+  if (rx === HIDDEN && ry === HIDDEN) return null; // an empty slot
+  return { x: rx / 100, y: ry / 100, heading: (v.getUint16(at + 4, false) / 65536) * 2 * Math.PI, speed: v.getUint8(at + 6) / 40 };
+}
+
+export function readPlayer(v: DataView, at: number) {
+  return {
+    x: v.getFloat32(at, true),
+    z: v.getFloat32(at + 4, true),
+    y: v.getFloat32(at + 8, true),
+    yaw: (v.getUint16(at + 12, true) / 65536) * 2 * Math.PI,
+    anim: v.getUint8(at + 14),
+    car: v.getUint8(at + 15),
+    ride: v.getInt16(at + 16, true),
+  };
+}
+```
+
+For a whole county, don't build an object per record per frame. Read straight into typed arrays, as
+[Performance](/docs/rendering/performance) shows.
+
+## A worked example
+
+One room (id 3), its traffic 40 ms old, one player walking, one car, no townsfolk. The whole frame, head included, is
+52 bytes:
+
+```
+30 00 00 00 02 00 00 00 50 5a b4 79 42 01 00 03
+00 00 00 28 00 01 00 00 00 22 42 00 00 71 42 00
+00 00 00 00 40 01 00 ff ff 01 00 04 d2 16 2e 40
+00 64 00 00
+```
+
+| Bytes | Value | Meaning |
+| --- | --- | --- |
+| `30 00 00 00` | 48 | length: the type byte and a 47-byte body |
+| `02` | 2 | a positions frame |
+| `00 00 00 50 5a b4 79 42` | 1766400000000 | `time` (f64 LE), unix ms |
+| `01 00` | 1 | one room |
+| `03 00 00 00` | 3 | room id 3 |
+| `28 00` | 40 | age: 40 ms |
+| `01 00` | 1 | one player |
+| `00 00 22 42` | 40.5 | player x (f32 LE) |
+| `00 00 71 42` | 60.25 | player z |
+| `00 00 00 00` | 0 | player y: on the ground |
+| `00 40` | 16384 | heading: a quarter turn, π/2 |
+| `01` | 1 | anim: walking |
+| `00` | 0 | car: on foot |
+| `ff ff` | −1 | ride: not a passenger |
+| `01 00` | 1 | one car |
+| `04 d2` | 1234 | car x (u16 **BE**): 12.34 tiles |
+| `16 2e` | 5678 | car y: 56.78 tiles |
+| `40 00` | 16384 | heading: π/2, so the car faces `(cos, sin)` = (0, 1), south |
+| `64` | 100 | speed: 2.5 tiles a second |
+| `00 00` | 0 | no townsfolk |
+
+If the room's `ox`, `oy` were (256, 0), that car would be at (268.34, 56.78) on the county map.
+
+## Size
+
+A record is 7 bytes, so a town with 300 car slots and 600 person slots is about 6.3 KB a tick close up, or 63 KB a
+second. Towns that aren't close up cost only their players (18 bytes each) nine ticks in ten. That's why
+[focus](/docs/feed/focus) matters for a county-wide view.

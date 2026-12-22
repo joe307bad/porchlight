@@ -1,0 +1,74 @@
+---
+title: Introduction
+description: What the Porchlight town simulation is, what a UI built on it can show, and how these docs are laid out.
+order: 0
+---
+
+Every Porchlight town is alive on the server. Each townsperson has a home, and often a job or a school, and goes
+about their day by the county clock: to work in the morning rush, out for lunch, to the shops, home in the evening.
+They walk, drive or take the bus. Their cars queue at junctions, wait at stop signs and signals, park at the kerb and
+hunt for a spot when the street is full. Vans do their rounds, bin lorries their weekly collections, and an ambulance
+or a fire engine goes out on a call now and then.
+
+All of that runs in one place, the **sim worker**: a .NET process the game server starts, running the game's own C#
+(`unity/Assets/Porchlight/Runtime/Shared`) ten times a second for every town in every county. The game server keeps
+each town's latest state and serves it over HTTP. **Manage** (`manage/`, at `/manage/`) is the first UI built on it.
+It's a live county map with every car, townsperson and player on it. These docs explain everything Manage uses, so
+you can build your own UI on the same data.
+
+## What a UI can show
+
+From the server, with nothing but `fetch`:
+
+- **The county map:** every town's streets (with their names), buildings (with what each is for), parks,
+  roundabouts, the highways between towns, and the County Loop railway with its timetable.
+  See [`GET /mp/traffic/county`](/docs/api/county).
+- **Everything that moves, live:** every car, townsperson and player in every town, about ten times a second, as a
+  compact binary stream. See [the feed](/docs/feed).
+- **A town's life:** its clock, who's indoors in each building, who's off the map at each gate, trips by hour and
+  mode, parking, the busiest roads and the worst junctions. See [`GET /mp/sim/life`](/docs/api/life).
+- **One building:** what it is (a shop's name, trade and sign), its hours today, who lives and works there, and who's
+  inside now. See [`GET /mp/sim/building`](/docs/api/building).
+- **One car or person:** who they are, what they're doing and why (a decision tree), what's next, their whole day,
+  and their way ahead. See [`GET /mp/sim/focus`](/docs/api/focus).
+- **Traffic lights and stop signs**, and **congestion** over the last 24 hours. See
+  [signals](/docs/api/signals) and [congestion](/docs/api/congestion).
+- **Your own characters:** send one directions to a spot, or take them there. See [`/mp/goto`](/docs/api/goto).
+
+## How it fits together
+
+```
+ ┌───────────────┐  stdin/stdout   ┌──────────────────────┐   HTTP (same origin)   ┌──────────────┐
+ │  sim worker   │ ──────────────▶ │     game server      │ ─────────────────────▶ │   your UI    │
+ │  (.NET, sim/) │  ticks, 10/s    │ (Node, server/)      │  /mp/traffic/feed      │ (browser)    │
+ │  every town   │  life, 1/s      │ keeps each town's    │  /mp/traffic/county    │              │
+ │               │ ◀────────────── │ latest, packs it     │  /mp/sim/*             │              │
+ └───────────────┘  asks, players  │ once for everyone    │ ◀───────────────────── │              │
+                                   └──────────────────────┘   /auth (cookie)       └──────────────┘
+```
+
+The server packs each town once a tick and sends the same bytes to every viewer. Your UI never talks to the sim
+worker. It reads what the server already keeps, and asks it for more about one thing (a building, a person) when
+someone clicks. [Architecture](/docs/concepts/architecture) has the whole picture.
+
+## How these docs are laid out
+
+- **[Getting started](/docs/getting-started):** run everything locally, then build a first UI that draws a live map
+  in about a hundred lines.
+- **[Concepts](/docs/concepts):** the architecture, coordinates and units, towns and rooms, slots, and the town
+  clock. Read these before building anything big.
+- **[Signing in](/docs/signing-in):** the session cookie, the origin rule, and what each error means.
+- **[The feed](/docs/feed):** the live binary stream, frame by frame, byte by byte.
+- **[The sim API](/docs/api):** every JSON route, with its query, its answer and its errors.
+- **[Rendering](/docs/rendering):** drawing the map, smoothing 10 updates a second into 60 frames, lights, hit
+  testing, and keeping it fast.
+- **[Recipes](/docs/recipes):** whole features, start to finish: a town dashboard, following someone, a congestion
+  map, embedding in the game.
+- **[Reference](/docs/reference):** the types, the constants, the sim worker's own wire, the game's rooms, and
+  troubleshooting.
+
+<Note>
+  These docs describe the server as it is in this repository. The source of truth is the code. Where a page names a
+  file, such as `server/src/multiplayer/feed.ts` or `manage/src/world.ts`, read it when you need more detail than the
+  page gives.
+</Note>

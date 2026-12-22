@@ -1,0 +1,102 @@
+---
+title: The feed
+description: One long HTTP response that streams every car, townsperson and player in your county, about ten times a second.
+order: 4
+---
+
+The feed is how a UI sees everything move. It's a single `GET` that never finishes: the server keeps the response
+open and writes a binary frame into it about every 100 ms, for as long as you keep reading. Manage's map is drawn
+entirely from it.
+
+```
+GET /mp/traffic/feed
+Cookie: pl_session=…
+```
+
+The answer is `200` with `content-type: application/octet-stream` and `cache-control: no-store, no-transform`. It
+also sets `x-accel-buffering: no`, so proxies don't hold it back. The server turns off Nagle's algorithm on the
+socket and flushes the headers at once, so the first frame arrives right away.
+
+## What comes down it
+
+Two kinds of frame, each one length-prefixed ([framing](/docs/feed/framing)):
+
+| Type | Name | Encoding | When |
+| --- | --- | --- | --- |
+| 1 | [rooms](/docs/feed/rooms-frame) | UTF-8 JSON | First, and again whenever the towns, or who's in them, change |
+| 2 | [positions](/docs/feed/positions-frame) | Binary | Every tick (every 100 ms) |
+
+A rooms frame lists the towns (rooms) in your view and the players in each. Every positions frame after it has each
+of those rooms, in the same order, with each player's position and every car and townsperson's 7-byte record.
+Positions only make sense against the last rooms frame: a room's players are matched to it by index, and the room's
+`ox`, `oy` place its records on the county map.
+
+A typical stream looks like this:
+
+```
+rooms      { feed: "q3…", rooms: [Porchlight, Lanternport, …] }
+positions  t=…000  [Porchlight: 2 players, 184 cars, 412 people] [Lanternport: 0 players, 96 cars, 220 people] …
+positions  t=…100  …
+positions  t=…200  …
+rooms      (a player joined Lanternport)
+positions  t=…300  …
+```
+
+## Which towns you get
+
+A viewer gets **its own county's rooms**: the towns that come with the game (Porchlight and its neighbors), the
+account's own towns in their places, and the account's north room (the countryside). The server works out your
+county when the stream opens and looks it up again every 15 seconds, so a town you make or delete shows up (or goes)
+within that time. A town someone else made is private, and is only ever sent to them.
+
+A room is in a positions frame only if there's something to send for it this tick: the sim is running it, or a room
+for it is open on the server. A town that's in your county but has neither isn't listed. See
+[Towns and rooms](/docs/concepts/towns-and-rooms).
+
+## Close-up and quiet towns
+
+By default, every town comes with all its traffic every tick. That's a lot of bytes for a county of busy towns, most
+of which are off screen. So a viewer can say which towns it's [looking at closely](/docs/feed/focus):
+
+- **Close-up towns** get their cars and townsfolk every tick (10 a second).
+- **Every other town** gets them once a second (every 10th tick). In between, it's sent with its players only, marked
+  as "kept" (`age` = `0xFFFE`): draw its traffic as you last had it, carried on at its speed.
+
+Players are sent every tick for every town either way.
+
+## Limits
+
+| Limit | Value | What happens |
+| --- | --- | --- |
+| Feeds per account | 4 | The 5th gets `429` `{ "error": "Too many traffic views open. Close one and try again." }` |
+| Feeds on the server | 200 | The same `429` |
+| A slow connection | | When the socket hasn't taken the last frame (`writableNeedDrain`), that viewer skips this tick. Nothing queues. |
+| A stuck connection | 30 s | A viewer that has taken nothing for 30 seconds is dropped (a closed tab whose proxy never said so) |
+
+So a viewer that falls behind loses frames, not latency: it always gets the latest. Your UI must cope with gaps in
+time between frames. Use the frame's server time, not the count of frames, for anything time-based.
+
+<Note>
+  Close the stream when you're done with it: abort the `fetch` (an `AbortController`) when your component unmounts or
+  the tab hides. Each open stream counts against the account's four.
+</Note>
+
+## Before you open it
+
+The feed needs what every `/mp` route needs ([Signing in](/docs/signing-in)):
+
+- a signed-in session (the `pl_session` cookie), or `401`;
+- the app's own origin (an `Origin` header that isn't the server's `APP_URL` gets `403` "Wrong origin.");
+- a server that's finished starting (`503` until its database is ready);
+- an account that isn't banned (`403`).
+
+## On this section
+
+- [Framing](/docs/feed/framing): splitting the stream into frames.
+- [The rooms frame](/docs/feed/rooms-frame): the towns and players, as JSON.
+- [The positions frame](/docs/feed/positions-frame): every byte.
+- [Close-up towns](/docs/feed/focus): `POST /mp/traffic/focus`.
+- [Reconnecting](/docs/feed/reconnecting): keeping a feed open through drops, sign-outs and restarts.
+
+The server side is `TrafficFeed` in `server/src/multiplayer/feed.ts`. Manage's reader is `manage/src/protocol.ts`
+and `manage/src/feed.ts`.

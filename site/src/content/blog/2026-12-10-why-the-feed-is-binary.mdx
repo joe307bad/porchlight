@@ -1,0 +1,69 @@
+---
+title: Why the feed is binary
+description: Seven bytes a car, a town packed once for every viewer, and deltas a fifth of the whole, and why JSON wouldn't do.
+date: 2026-12-10
+author: The Porchlight team
+---
+
+Almost everything a UI asks Porchlight's server answers in JSON: a town's life, a building, one person's day. The
+exception is the one thing that never stops: where every car and townsperson is, about ten times a second. That comes
+as a binary stream, [`GET /mp/traffic/feed`](/docs/feed). This post explains why.
+
+## Seven bytes a car
+
+Each car and each townsperson is one record of 7 bytes, the same records the game itself has always used
+(`WorldSync.cs`):
+
+| Bytes | What |
+| --- | --- |
+| 2 | `x`, in hundredths of a tile |
+| 2 | `y`, in hundredths of a tile |
+| 2 | heading, a full turn in 65,536 steps |
+| 1 | speed, in fortieths of a tile a second |
+
+A tile is about 4 m, so a hundredth of a tile is 4 cm: finer than anyone can see on a map.
+
+The speed is there for a reason: with it, anyone drawing the car can carry it on between updates, and the server
+knows they will. More on that below.
+
+The same car in JSON, `{"x":123.45,"y":67.89,"h":1.234,"s":2.5}`, is around 40 bytes before it has even said which car
+it is, and has to be parsed into an object. Seven bytes in a `DataView` are read with four calls and allocate nothing.
+
+## A town in about a kilobyte
+
+A town's cars and people are drawn through a fixed set of **slots**, so the records are just a list, in slot order,
+with no ids. An empty slot has `x` and `y` both `0xFFFF`. The whole town, when a player arrives, is about 1 KB
+(`sim/README.md`).
+
+## Packed once, for everyone
+
+The server runs one timer for every viewer of the feed. Each tick it packs each town once, its players and its cars
+and townsfolk, exactly as the game packs them, and sends each viewer the towns of their own county by writing those
+same packed bytes to each viewer's response. Nothing is copied per viewer, and nothing is turned into JSON at all
+(`server/src/multiplayer/feed.ts`).
+
+Two more things keep it cheap:
+
+- **Towns you aren't looking at come once a second.** A viewer says which towns it's looking at closely
+  ([`POST /mp/traffic/focus`](/docs/feed/focus)). Those come every tick. The rest come with only their players in
+  between, and their traffic once in every ten ticks.
+- **A viewer that can't keep up skips ticks rather than queueing them.** A slow connection gets fewer, fresher frames,
+  never a growing backlog of stale ones.
+
+## Deltas: a fifth of the whole
+
+Players in a town get even less. After the whole town on arrival, each tick sends only the cars and people their game
+would now have wrong if it carried each one on along its heading at its speed (`sim/src/Delta.cs`): more than a fifth
+of a tile off, turned, sped up or slowed, or not sent for two seconds. That's about a fifth of the whole town.
+
+The server works out the prediction from the records exactly as sent, to their hundredths of a tile, so it knows what
+every client is showing without asking.
+
+## What it costs a UI
+
+A little decoding. The feed's frames are a `u32` length, a `u8` type and a body; a rooms frame is JSON, and a
+positions frame is a short header, then each room's players and records. [The feed's pages](/docs/feed) walk
+through it byte by byte, and Manage's decoder (`manage/src/protocol.ts`) is about 180 lines you can copy.
+
+In return, a browser tab can watch every car and townsperson in a county, ten times a second, on an ordinary
+connection, and draw it all at sixty frames a second without the garbage collector ever noticing.

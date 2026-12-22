@@ -1,0 +1,81 @@
+---
+title: The sim API
+description: The JSON routes a UI uses alongside the feed, and the rules they all share for sign-in, origin, town keys and errors.
+order: 5
+---
+
+The [feed](/docs/feed) says where everything is. These routes say what everything is: the map under it, a town's day,
+one building, one person. They're plain JSON over `GET` (with one `POST`), served by the game server under `/mp`.
+
+| Route | Gives | Needs the sim |
+| --- | --- | --- |
+| [`GET /mp/traffic/county`](/docs/api/county) | The county map: towns, streets, buildings, parks, highways, rail | No |
+| [`GET /mp/sim/life`](/docs/api/life) | A town's clock, who's indoors where, the day's figures, what each slot is | Yes |
+| [`GET /mp/sim/building`](/docs/api/building) | One building: what it is, its hours, who lives, works and is inside | Yes |
+| [`GET /mp/sim/focus`](/docs/api/focus) | One car or person: who, what, why, what's next, their day | Yes |
+| [`GET /mp/sim/signals`](/docs/api/signals) | A town's traffic lights now, and its stop signs | Yes |
+| [`GET /mp/sim/congestion`](/docs/api/congestion) | The last 24 hours of hold-ups, and the worst streets | Yes |
+| [`GET /mp/sim/where`](/docs/api/where) | One slot's record now, and what the sim knows of it | No |
+| [`GET`/`POST /mp/goto`](/docs/api/goto) | Your characters playing now; send one directions | No |
+| [Account routes](/docs/api/account-routes) | Characters, towns, homes, progress, records | No |
+
+## Conventions
+
+**Same origin, with the cookie.** Every route reads the `pl_session` cookie, and turns away a request whose `Origin`
+header isn't the server's own `APP_URL` (`403` "Wrong origin."). Serve your UI from the game's origin (or proxy to it)
+and use `credentials: 'same-origin'`. See [Signing in](/docs/signing-in).
+
+**A town is named by its key.** Every `/mp/sim/*` route takes `town=<key>`: the `key` from the
+[county map](/docs/api/county) or the feed's [rooms frame](/docs/feed/rooms-frame), URL-encoded. Keys look like
+query strings (`seed=…&width=…`), so always `encodeURIComponent` them. You can only ask about towns you may enter:
+a private town of someone else's is `403` "That town is someone else's."
+
+**Nothing is cached.** Every answer has `cache-control: no-store`. Send `cache: 'no-store'` too, so the browser never
+serves you a stale town.
+
+**Errors are JSON.** Any status other than `2xx` comes with `{ "error": "…" }`, a sentence fit to show to a person.
+
+| Status | Means |
+| --- | --- |
+| 400 | The query is wrong (a missing or bad `kind`, `i` or `ago`). |
+| 401 | Not signed in. |
+| 403 | Wrong origin, a banned account, or a town that's someone else's. |
+| 404 | Nothing there: no such car, person or building, or the sim isn't running that town. |
+| 405 | The wrong method. |
+| 503 | The server's still starting up (its database isn't ready). Try again shortly. |
+
+## The sim-only routes
+
+`life`, `building`, `focus`, `signals` and `congestion` come from the sim worker. They answer `404` "The simulation
+isn't running that town." when:
+
+- the server runs without a sim (`SIM=off`, or no worker built; the county map's `sim` is `false`);
+- the sim hasn't made that town yet, or its worker has restarted and is making it again;
+- the town's last tick is more than 1.5 s old (`SIM_STALE_MS`): its worker is down or stuck.
+
+All but `life` are **asks**: the server sends the question to the worker and waits for the answer. An ask that isn't
+answered within 2 seconds counts as no answer, which also becomes a `404`. So treat a `404` from these as "not now",
+not "never", and ask again later.
+
+`life` is different: the worker sends every town's life once a second unasked, and the server answers from the
+latest. It's cheap to poll.
+
+## A small client
+
+```ts
+async function get<T>(path: string, query: Record<string, string | number> = {}): Promise<T | null> {
+  const q = new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)]));
+  const res = await fetch(`${path}${q.size ? `?${q}` : ''}`, { cache: 'no-store', credentials: 'same-origin' });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? `The server said ${res.status}.`);
+  }
+  return (await res.json()) as T;
+}
+
+const life = await get<TownLife>('/mp/sim/life', { town: key });
+```
+
+`URLSearchParams` encodes the key for you. The types are on each route's page, and all together in
+[Types](/docs/reference/types).

@@ -1,0 +1,97 @@
+---
+title: Performance
+description: Keeping a map of every car and townsperson in a county at sixty frames a second, and keeping the server's load low.
+order: 5
+---
+
+A county is busy. Each town draws its traffic through a fixed set of slots: `clamp(ceil(people × 0.05), 12, 900)`
+car slots plus one per van, then the buses and service vehicles, and `clamp(ceil(people × 0.06), 16, 1200)` person
+slots (`docs/town-life.md` §10). With several towns, that's thousands of things, each moving every frame. Manage
+draws all of it on a 2D canvas, and its browser test (`manage/test-browser/stress.mjs`) holds it to a budget with a
+county four times as busy as real towns can be: 25 ms a frame (95th percentile) for the whole county, 15 ms close
+in on a town, and 10 ms to take in a feed frame of 8 towns and 20,000 things, on a CI runner drawing in software.
+
+These are the habits that keep it there.
+
+## Allocate nothing per frame
+
+At 60 frames a second, an object per car per frame is hundreds of thousands of objects a second, and the garbage
+collector's pauses show as stutter.
+
+- **Keep positions in typed arrays,** one `Float32Array` per field (`tx`, `ty`, `x`, `y`, `h`, ...) per layer, not an
+  array of objects. See [smoothing](/docs/rendering/smoothing).
+- **Reuse them while the count doesn't change.** A town's slot count only changes when townsfolk are added (drivers
+  put out of taken cars). Reallocate then, and only then.
+- **Don't build strings in the loop.** Choose colors from a fixed table by index (Manage's speed bands), not by
+  formatting a color per car.
+- **Reuse paths.** Build one `Path2D` per color per frame, or better, reuse a single path with `beginPath()`.
+
+## Decode lazily, straight from the bytes
+
+The feed's positions frame is a `DataView` over bytes you already have. Don't turn it into objects. Read each record
+with `getUint16` and `getUint8` straight into your typed arrays, once, when the frame comes. `decodePositions` in
+`manage/src/protocol.ts` only records where each room's players, cars and people start in the frame; nothing is read
+until a `Layer` reads it.
+
+A `KEPT` room (a town not looked at closely, between its once-a-second updates) carries no traffic at all, so there's
+nothing to read: keep carrying on what you have.
+
+## Split the work: per feed frame, per animation frame
+
+| Work | When | Why |
+| --- | --- | --- |
+| Decode records into targets | Each feed frame (~10/s) | Only changes when the feed does |
+| Who's near whom, totals, counts for panels | Each feed frame | Same; and it's O(players × things) |
+| Carry on and ease positions | Each animation frame (~60/s) | Has to look smooth |
+| Draw | Each animation frame | |
+| Build streets, buildings, parks into paths | Once, when the county map comes | They don't move |
+| Redraw the still layer | When the camera, size or a toggle changes | |
+
+Manage works out who's within `REACH` (12 tiles) of each player once per feed frame, not per drawn frame. Panels that
+show totals read them when the feed has moved on (`World.version` is bumped each feed frame), not every animation
+frame.
+
+## Draw only what's in view
+
+Work out the view's rectangle in county tiles once per frame, and skip anything outside it before doing any other
+work for it. When the whole county is on screen, everything is in view, but each thing is then a pixel or two, which
+leads to the next habit.
+
+## Draw cheaply when far out
+
+- **Batch by color.** One path for every car in a speed band, then one `fill()`. A canvas call per car is the
+  slowest way to draw thousands of them.
+- **Dots far out, shapes close in.** Manage draws cars as their true, turned shape only from 4 pixels a tile. Further
+  out it plots each car and person as a few pixels straight into an `ImageData` (through a `Uint32Array` view of its
+  bytes), and draws that image once: no path at all.
+- **Cache the still layer.** Streets, buildings, parks, highways and the railway go into an offscreen canvas, redrawn
+  only when the view changes. Each frame copies it with one `drawImage`.
+- **Skip what can't be seen.** Lamps, stop signs and street names are only drawn from a zoom where they'd be more than
+  a speck.
+
+## Canvas or WebGL
+
+A 2D canvas, used as above, is enough for a county. Manage uses nothing else.
+
+WebGL (or WebGPU) is worth it when you want many more things on screen at once, or 3D: the positions are already in
+typed arrays, so you can upload them as instance buffers each frame and draw every car in one instanced call. The
+data and the smoothing stay the same; only the drawing changes.
+
+## Keep the server's load low too
+
+The feed is shared: the server packs each town once a tick and sends the same bytes to every viewer. Your requests
+are not shared, and every `/mp/sim/*` request is a question the sim worker answers between ticks.
+
+- **Say what you're looking at.** Post the towns in view to [`/mp/traffic/focus`](/docs/feed/focus). Towns not
+  focused come once a second instead of ten times. Manage says so every half second when it changes, and when it's
+  zoomed out far enough that each town is a few pixels (under 1.5 pixels a tile), it focuses on none.
+- **Ask only for what's on screen.** Traffic lights for towns in view, only when they'd be drawn; a town's life only
+  while its panel or its indoor discs are showing.
+- **Poll at the rate things change.** A town's life is recomputed once a second; the lights change about every half
+  minute; congestion is by the hour. Manage polls the life every 5 seconds, lights every second, a focus every second,
+  congestion every 10 seconds.
+- **Don't open more feeds than you need.** An account may have 4 feeds open at once, and the server 200 in all. One
+  feed per page is enough: it carries every town in the county.
+- **Read the feed as fast as it comes.** A viewer whose connection can't keep up skips ticks rather than queueing
+  them, and one that takes nothing for 30 seconds is dropped. A page that stalls its main thread for long stretches
+  will see gaps.

@@ -1,0 +1,20 @@
+---
+title: Concepts
+description: The ideas every UI on the simulation leans on, from where the data comes from to how positions and time are measured.
+order: 2
+---
+
+Read these before building more than the [first UI](/docs/getting-started/first-ui). Each is short, and the rest of
+the docs assume them.
+
+- **[Architecture](/docs/concepts/architecture):** the sim worker, the game server and your UI, and what flows
+  between them, how often.
+- **[Coordinates and units](/docs/concepts/coordinates):** tiles, the county's frame and each town's, which way is
+  up, which way a heading points, and how precisely positions are sent.
+- **[Towns and rooms](/docs/concepts/towns-and-rooms):** town keys, the towns that come with the game and an
+  account's own, the countryside, and how the feed names rooms.
+- **[Slots](/docs/concepts/slots):** why the feed sends a fixed list of cars and people rather than every agent, and
+  what an empty slot is.
+- **[Time](/docs/concepts/time):** the town clock is the real clock, in US Eastern time. So is the server's.
+- **[When the sim isn't running](/docs/concepts/fallback):** what changes when a town is run by a player's game
+  instead, or by nothing, and how a UI should degrade.

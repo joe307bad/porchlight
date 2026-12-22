@@ -1,0 +1,149 @@
+---
+title: GET /mp/sim/life
+description: A town's life as the sim has it, refreshed once a second, with its clock, who's indoors where, the day's figures, the calendar, the market, and what each slot is.
+order: 2
+---
+
+```
+GET /mp/sim/life?town=<key>
+```
+
+The sim worker sends every town's life to the server once a second, unasked. This route answers with the latest, so
+it's cheap. Manage asks for every town's life every 5 seconds: who's indoors changes slowly. Poll once a second at most: it won't change faster.
+
+## The answer
+
+```ts
+interface TownLife {
+  town: string;
+  clock: number;                   // the town clock, unix ms
+  time: string;                    // the same as "8:05 AM", county time
+  inside: [number, number][];      // [building, people inside]
+  offMap: number[];                // people off the map at each gate
+  gates: [number, number][];       // each gate's place
+  stops: [number, number][];       // each bus stop's place
+  summary: LifeSummary;            // the day's figures
+  kinds?: { cars: string; people: string };
+  calendar?: CalendarDay[];
+  market?: MarketNow | null;
+}
+```
+
+| Field | What it is |
+| --- | --- |
+| `town` | The key you asked about. |
+| `clock`, `time` | The town clock: real time, the same in every town, shown in US Eastern time on a 12-hour clock. See [Time](/docs/concepts/time). |
+| `inside` | For each building with anyone in it: `[building, n]`, where `building` is its index in the county map's `buildings`. Sorted by building. Buildings with nobody inside are left out. |
+| `offMap`, `gates` | Each gate is where a road leaves the map, at `gates[i]` (town frame, tiles). `offMap[i]` people are off the map beyond it (commuters out of town for work, say). |
+| `stops` | Each bus stop's place, town frame. |
+| `summary` | The day's figures so far ([below](#summary)). |
+| `kinds` | What each of the latest tick's records is: a letter per slot ([below](#kinds)). |
+| `calendar` | Today and the next seven days ([below](#calendar)). |
+| `market` | The market in the plaza, or `null` if the town has none ([below](#market)). |
+
+Everyone in the town is in exactly one place: inside a building (`inside`), at the market (`market.people`), off the
+map (`offMap`), or out and about (a car or person record in the feed).
+
+## Summary
+
+`TownLife.Summary()` in the shared C#: the day's figures since midnight.
+
+| Field | What it is |
+| --- | --- |
+| `clock` | The time it was counted, as text. |
+| `people` | Everyone who lives in or comes to the town today. |
+| `out` | Out now: walking, driving or on the bus. |
+| `cars` | Cars on the road now. |
+| `trips` | `{ started, finished, failed }` today. |
+| `byHour` | 24 rows, one an hour: trips started then, `[walk, drive, bus]`. |
+| `meanTrip` | The mean trip today in seconds, `[walk, drive, bus]` (0 before any). |
+| `parking` | `[taken, total]` kerb and car-park spots. |
+| `busiestRoads` | The roads most driven today: `[road, cars]`, `road` an index into the town's `roads`. |
+| `waits` | Junctions where cars waited long: `{ x, y, mean, longest }`, seconds, town frame. |
+| `problems` | Waits of over 30 s for a car, or 15 s for a walker. |
+| `gridlockBroken` | Cars stuck 10 minutes that gave up and were put where they were going. |
+| `mainCrossings` | Walkers who crossed a main road. |
+| `hunts` | Drivers who had to hunt for a parking spot. |
+| `population` | The population table (below). Older servers: none. |
+
+### The population table
+
+Each row is a kind of person, then where they are now:
+
+```
+[kind, people, home, work or school, elsewhere, walking, driving, on the bus, off the map, own a car]
+```
+
+| `kind` | Means |
+| --- | --- |
+| `Worker` | Works, lives in town |
+| `Student` | Goes to school |
+| `AtHome` | At home in the day (retired, at home with children, working from home) |
+| `CommuterIn` | Lives out of town, works here |
+| `Through` | Passing through |
+
+## Kinds
+
+`kinds.cars` has a letter for each car record in the feed, `kinds.people` one for each person record, in the same
+order. `-` is an empty slot. They're from the tick the life was sent with, so they're up to a second old. A slot
+keeps its kind while it's out, so that's rarely a problem.
+
+| Record | Letter | What it is |
+| --- | --- | --- |
+| car | `r` | A resident's car |
+| car | `c` | A commuter's car |
+| car | `t` | Through traffic |
+| car | `v` | A van (or taxi) on its rounds |
+| car | `b` | A bus |
+| car | `g` | A bin lorry |
+| car | `e` | An ambulance or a fire engine |
+| car | `s` | A boat |
+| car | `p` | A parked car |
+| person | `w` | A worker |
+| person | `s` | A student |
+| person | `h` | Someone at home in the day, out on errands |
+| person | `c` | A commuter on foot |
+| person | `m` | At the market (shopping, or at their stall) |
+| person | `x` | A wanderer |
+
+```ts
+// Color each car by what it is.
+const kind = life.kinds?.cars[slot] ?? '-';
+const color = { r: '#4a9ee0', c: '#e8833a', t: '#999', b: '#d9b44a', e: '#e2525c' }[kind] ?? '#fff';
+```
+
+## Calendar
+
+Today first, then the seven days after it.
+
+| Field | What it is |
+| --- | --- |
+| `day` | Days since 1 January 1970, county time. |
+| `name` | "Saturday 28 November". |
+| `weekend` | A Saturday or Sunday. |
+| `holiday` | The holiday's name, or `null`. |
+| `school` | A school day. |
+| `market` | A market day. |
+| `events` | What's on, as lines: the holiday, market day, school hours, "Bins: 42 stops". |
+
+## Market
+
+`null` if the town has no market. Otherwise:
+
+| Field | What it is |
+| --- | --- |
+| `stalls` | Its pitches. |
+| `up` | How many are taken today. |
+| `open` | Open now. |
+| `hours` | Today's hours ("9 AM to 12 PM"), or `null` if it isn't market day. |
+| `people` | Shoppers and stallholders there now. They aren't counted in `inside`. |
+| `at` | Its middle, town frame. |
+
+## Errors
+
+| Status | Body |
+| --- | --- |
+| 403 | That town is someone else's. |
+| 404 | The simulation isn't running that town. (It also hasn't sent this town's life yet.) |
+
+See [the conventions](/docs/api) for the rest.
