@@ -16,7 +16,7 @@
 #                                     app built on a Mac, set to that server), without the web game
 #   ./dev.sh --build                  build the web game first, even if it looks up to date
 #
-# One address carries it all: the game, the server (/auth, /mp), Manage (/manage/)
+# One address carries it all: the game, the server (/auth, /mp), Manage (/manage/), the Three.js map (/three/)
 # and Keycloak's sign-in pages (/realms/...), so that's all another machine needs.
 set -euo pipefail
 
@@ -97,6 +97,17 @@ fi
 if [ ! -f "$MANAGE" ] || [ -n "$(find "$ROOT/manage/src" "$ROOT/manage/index.html" "$ROOT/manage/package.json" -newer "$MANAGE" -print -quit)" ]; then
   echo "Building Manage Porchlight..."
   npm --prefix "$ROOT/manage" run build
+fi
+
+# Porchlight in Three.js (three/, at /three/): built into three/dist when it's missing or out of date.
+THREE_BUILT="$ROOT/three/dist/index.html"
+if [ ! -d "$ROOT/three/node_modules" ]; then
+  echo "Installing the Three.js map's dependencies..."
+  npm --prefix "$ROOT/three" ci
+fi
+if [ ! -f "$THREE_BUILT" ] || [ -n "$(find "$ROOT/three/src" "$ROOT/three/index.html" "$ROOT/three/package.json" -newer "$THREE_BUILT" -print -quit)" ]; then
+  echo "Building the Three.js map..."
+  npm --prefix "$ROOT/three" run build
 fi
 
 if [ "$BUILD_GAME" = no ]; then

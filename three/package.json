@@ -1,0 +1,29 @@
+{
+  "name": "porchlight-three",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Porchlight's county, live, in Three.js (/three): Manage's traffic view rebuilt from the sim docs (site/), drawn in WebGL and held to 60 frames a second.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "test:perf": "node test/perf.mjs"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/three": "^0.180.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "playwright-core": "^1.65.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.0"
+  }
+}

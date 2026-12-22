@@ -1,0 +1,1322 @@
+/* Shared look with Manage (manage/src/styles.css: its panel, lists, key and menus), less the street editor's; then this page's own, at the end. */
+:root {
+  --bg: #0b0f14;
+  --panel: #10161d;
+  --panel-2: #151d26;
+  --line: #223040;
+  --text: #e6edf3;
+  --muted: #8b9aab;
+  --accent: #f6b73c;
+  --good: #3ddc84;
+  --bad: #ff6b6b;
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+h1 {
+  font-size: 16px;
+  margin: 0;
+  letter-spacing: 0.01em;
+}
+
+h2 {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin: 18px 0 8px;
+}
+
+p {
+  margin: 0 0 12px;
+  line-height: 1.45;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.btn {
+  display: inline-block;
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 14px;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.btn:hover {
+  border-color: #3a4d61;
+}
+
+.btn:focus-visible,
+.row:focus-visible,
+.check input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1b1405;
+  font-weight: 600;
+}
+
+.btn-small {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.card-page {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.card {
+  max-width: 380px;
+  width: 100%;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 24px;
+}
+
+.card h1 {
+  margin-bottom: 12px;
+}
+
+.app {
+  display: flex;
+  height: 100%;
+}
+
+.map-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.map {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+
+.map:active {
+  cursor: grabbing;
+}
+
+.map-buttons {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.map-note {
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: 12px;
+}
+
+.tip {
+  position: absolute;
+  pointer-events: none;
+  background: rgba(10, 14, 19, 0.92);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.panel {
+  width: 340px;
+  flex: none;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.panel-head h1 {
+  margin: 0;
+  font-size: 16px;
+}
+.panel-head .status {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}
+
+.panel-body {
+  overflow-y: auto;
+  padding: 0 16px 16px;
+  flex: 1;
+  min-height: 0;
+}
+
+.panel-toggle {
+  display: none;
+}
+
+.status {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.status.live {
+  color: var(--good);
+}
+
+.status.live i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--good);
+  margin-right: 4px;
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+.status.bad {
+  color: var(--bad);
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.stat {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.stat .v {
+  font-size: 18px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat .l {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.stat .h {
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--panel-2);
+}
+
+.sel .row {
+  border-color: #3a4d61;
+  background: var(--panel-2);
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sub {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.swatch {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 1.5px solid #05080b;
+}
+
+.badge {
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  padding: 0 6px;
+  margin-left: 6px;
+  color: var(--muted);
+  vertical-align: 1px;
+}
+
+.follow {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.layers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  margin-right: 3px;
+  vertical-align: -1px;
+}
+
+.legend i.ring {
+  border-radius: 50%;
+  background: #8ab4ff;
+  box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 2.5px #ffffff;
+}
+
+.foot {
+  margin-top: 18px;
+  font-size: 11px;
+}
+
+/* Narrow screens: the map on top, the panel under it, folding away. */
+@media (max-width: 720px) {
+  .app {
+    flex-direction: column;
+  }
+
+  .panel {
+    width: 100%;
+    max-height: 55%;
+    border-left: none;
+    border-top: 1px solid var(--line);
+  }
+
+  .panel-closed {
+    max-height: none;
+  }
+
+  .panel-toggle {
+    display: inline-block;
+  }
+
+  .stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.mode {
+  margin: 2px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+/* Land use: a town's buildings by what they're for. */
+.small {
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+
+.zone-bar {
+  display: flex;
+  height: 6px;
+  margin: 4px 0;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--panel-2);
+}
+
+.zone-bar i {
+  flex-basis: 0;
+  min-width: 2px;
+}
+
+.sub.good {
+  color: var(--good);
+}
+
+.sub.bad {
+  color: var(--bad);
+}
+
+/* Who's in the building clicked (Town life). */
+.building {
+  margin-top: 8px;
+  padding: 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.building .name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.building ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
+/* Focus: one car or townsperson, why they do what they do and what's next. */
+.focus {
+  margin: 4px 0 8px;
+  padding: 10px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: rgba(246, 183, 60, 0.05);
+}
+.focus h2 {
+  margin-top: 0;
+  color: var(--accent);
+}
+.focus h3 {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin: 12px 0 6px;
+}
+.focus .doing {
+  font-weight: 600;
+  margin: 4px 0 8px;
+}
+.focus-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tree,
+.tree .tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}
+.tree .tree {
+  margin: 4px 0 2px 6px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.tree li {
+  display: grid;
+  grid-template-columns: 1.1em minmax(0, 1fr);
+  margin: 4px 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.tree .mark {
+  font-weight: 700;
+}
+.tree .mark.good {
+  color: var(--good);
+}
+.tree .mark.bad {
+  color: var(--bad);
+}
+.tree .q {
+  color: var(--muted);
+}
+.tree .note {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  opacity: 0.85;
+}
+.queue {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.queue li {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+.queue li.now {
+  color: var(--accent);
+  font-weight: 600;
+}
+.queue .when {
+  flex: none;
+  width: 5.5em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.queue li.now .when {
+  color: var(--accent);
+}
+.recent li {
+  margin: 2px 0;
+}
+/* A person's day under their next steps: what's been muted, a player's stopping them marked, what's under way lit. */
+.day li.day-group {
+  display: block;
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+}
+
+.day-head {
+  margin: 10px 0 2px;
+}
+.queue.day .mark {
+  flex: none;
+  width: 1em;
+  text-align: center;
+}
+.queue.day li.done,
+.queue.day li.failed {
+  color: var(--muted);
+}
+.queue.day li.met .mark,
+.queue.day li.met .what {
+  color: var(--accent);
+}
+.queue.day li.now {
+  font-weight: 600;
+}
+.queue.day .note {
+  color: var(--muted);
+  font-weight: normal;
+}
+.bad {
+  color: var(--bad);
+}
+.link {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.link:hover,
+.link:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+/* Their day: where they are in it. */
+.focus .decides {
+  font-size: 12px;
+  margin: 0 0 6px;
+}
+.day {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  font-size: 12px;
+}
+.day li {
+  display: grid;
+  grid-template-columns: 1.1em 4.6em minmax(0, 1fr);
+  gap: 4px;
+  padding: 2px 0;
+}
+.day li.done,
+.day li.failed {
+  color: var(--muted);
+}
+.day li.done .mark {
+  color: var(--good);
+}
+.day li.failed .mark {
+  color: var(--bad);
+}
+.day li.now {
+  color: var(--accent);
+  font-weight: 600;
+}
+.day .when {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.day .note {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.focus .rule {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 0 0 4px;
+}
+
+.name .time {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.legend i.dot {
+  border-radius: 50%;
+}
+
+.legend i.stop {
+  border-radius: 0;
+  clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%);
+}
+
+/* The simulation's missing: said plainly at the top. */
+.warn {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid #e5484d88;
+  background: #e5484d18;
+  border-radius: 10px;
+}
+.warn h2 {
+  margin: 0 0 4px;
+}
+.warn code {
+  font-size: 12px;
+}
+
+/* Everything in the panel keeps to one line: what doesn't fit is cut short (its whole in a tooltip). */
+.line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.row.line {
+  display: flex;
+  gap: 8px;
+  padding: 4px 8px;
+}
+.row .name {
+  flex: 1;
+  min-width: 0;
+}
+.figs {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.time {
+  flex: none;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.panel h2 {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin: 14px 0 6px;
+}
+
+/* A small square button: the key, close, follow. */
+.icon-btn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.icon-btn:hover,
+.icon-btn:focus-visible {
+  color: var(--text);
+  border-color: #3a4d61;
+}
+.icon-btn.on {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* The kinds of car and person: a box to show or hide, a name to list them, a count. */
+.kinds .row {
+  cursor: default;
+}
+.kinds input {
+  flex: none;
+  margin: 0;
+}
+.kinds .link {
+  text-align: left;
+  font-weight: 500;
+}
+.kinds .link.muted {
+  color: var(--muted);
+}
+
+/* What else the map shows: two checkboxes a row. */
+.layer-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+}
+.layer-grid .check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* What's open at the top: one line of header, its title and buttons. */
+.focus-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.town-pick {
+  max-width: 45%;
+  font: inherit;
+  font-size: 12px;
+  background: var(--panel, inherit);
+  color: inherit;
+  border: 1px solid var(--line, #8884);
+  border-radius: 4px;
+  padding: 1px 2px;
+}
+.focus-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.focus-head > .sub {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.focus .list {
+  margin-top: 6px;
+}
+.queue li.line {
+  display: flex;
+  gap: 8px;
+}
+.queue .what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A town's tables. */
+.table-wrap {
+  overflow-x: auto;
+  margin-top: 8px;
+}
+.table {
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  width: 100%;
+}
+.table + .table {
+  margin-top: 8px;
+}
+.table th,
+.table td {
+  padding: 3px 6px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+.table th {
+  font-weight: 500;
+  color: var(--muted);
+}
+.table tbody th {
+  text-align: left;
+  color: var(--text);
+}
+.table tr.total th,
+.table tr.total td {
+  font-weight: 700;
+  border-bottom: none;
+}
+
+/* The simulation's missing: a line at the top, the rest in the key. */
+.warn.line {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+
+/* The key: what the panel leaves out. */
+.modal-back {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(0, 0, 0, 0.55);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.modal {
+  width: min(520px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 18px 18px;
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.modal-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.modal h3 {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin: 16px 0 6px;
+}
+.modal .sub {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.key-row .legend {
+  font-size: 12px;
+}
+.key-list {
+  margin: 0;
+  padding-left: 18px;
+}
+.key-list li {
+  margin: 3px 0;
+}
+
+/* A town's congestion: a bar an hour over the last day, a slider under them, the hour's worst streets. */
+.congestion {
+  margin-top: 8px;
+}
+.congestion .bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: 30px;
+}
+.congestion .bar {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 1px 1px 0 0;
+  background: var(--muted);
+  opacity: 0.5;
+  cursor: pointer;
+}
+.congestion .bar.on {
+  background: #ff4d4d;
+  opacity: 1;
+}
+.hour-slider {
+  width: 100%;
+  margin: 2px 0 0;
+  accent-color: #ff4d4d;
+}
+.congestion ol.list {
+  padding: 0;
+  margin: 4px 0 0;
+  list-style: none;
+}
+
+/* The map's right-click menu (SpotMenu.tsx). */
+.spot-menu {
+  position: fixed;
+  z-index: 30;
+  min-width: 220px;
+  max-width: 260px;
+  padding: 6px;
+  background: #151c24;
+  border: 1px solid #2c3a48;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  font-size: 13px;
+}
+.spot-title {
+  padding: 4px 8px 6px;
+  color: #c9d4df;
+  font-weight: 600;
+  border-bottom: 1px solid #22303d;
+  margin-bottom: 4px;
+}
+.spot-none,
+.spot-said {
+  padding: 6px 8px;
+  color: #8193a6;
+}
+.spot-who + .spot-who {
+  border-top: 1px solid #1d2733;
+  margin-top: 2px;
+  padding-top: 2px;
+}
+.spot-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  text-align: left;
+  color: #dbe4ec;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+  font: inherit;
+}
+.spot-menu button:hover,
+.spot-menu button:focus-visible {
+  background: #22303d;
+  outline: none;
+}
+
+/* The sidebar's breadcrumbs (crumbs.ts): County › Lanternport › Car 12. */
+.crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  list-style: none;
+  margin: 10px 0 8px;
+  padding: 0;
+  font-size: 13px;
+}
+.crumbs li + li::before {
+  content: '›';
+  margin-right: 6px;
+  color: var(--muted);
+}
+.crumbs [aria-current] {
+  font-weight: 600;
+}
+.crumbs .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.crumbs .link:hover {
+  text-decoration: underline;
+}
+
+.more {
+  margin-top: 6px;
+  width: 100%;
+}
+.entity .focus-head {
+  margin-bottom: 4px;
+}
+
+/* A congested street's whole name, over two lines if need be. */
+.name.wrap {
+  white-space: normal;
+  flex: 1;
+}
+/* A congested street's second line: the streets at the ends of the stretch. */
+.name .between {
+  display: block;
+  font-size: 0.8em;
+  opacity: 0.7;
+  margin-top: 1px;
+}
+
+/* A town's sections, as the game's sidebar has them (Sidebar.cs, Porchlight.uss .sb-section): a heading each,
+   one open at a time. The sidebar itself doesn't scroll then: the open section scrolls between the headings,
+   which stay where they are above and below it. */
+.panel-body.fill {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+.panel-body.fill > * {
+  flex: none;
+}
+.panel-body.fill > .sections {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sb-section {
+  flex: none;
+  border-bottom: 1px solid #383530;
+}
+.sb-section.open {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sb-section-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 14px 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.sb-head-label {
+  flex: 1;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.9px;
+  color: #a99f88;
+}
+.sb-head-figs {
+  font-size: 11px;
+  color: #a99f88;
+}
+.sb-section-arrow {
+  font-size: 16px;
+  line-height: 1;
+  color: #a99f88;
+  transition: rotate 0.15s;
+}
+.sb-section.open > .sb-section-head > .sb-section-arrow {
+  rotate: 90deg;
+}
+.sb-section-head:hover > .sb-head-label,
+.sb-section-head:hover > .sb-head-figs,
+.sb-section-head:hover > .sb-section-arrow {
+  color: #efe6cf;
+}
+.sb-section-head:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.sb-section-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 16px;
+}
+
+/* The town's calendar (Panel.tsx CalendarView): a day a line, the weekend and holidays marked. */
+.calendar-days li {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 0;
+}
+.calendar-days li.weekend .calendar-name,
+.calendar-days li.holiday .calendar-name {
+  color: var(--accent, inherit);
+}
+.calendar-name {
+  font-weight: 600;
+}
+
+/* A player's dot in the county's list of players: their colour on the map. */
+.swatch.player-dot {
+  border-radius: 50%;
+}
+
+.btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.btn kbd {
+  font: inherit;
+  font-size: 10px;
+  color: var(--muted);
+  margin-left: 2px;
+}
+.edit-entry {
+  margin: 10px 0 4px;
+}
+
+/* A building: its sign as a little board in its own colours, today's hours, the places in a day to click. */
+.building .tag {
+  font-size: 11px;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+.sign-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+.sign-board {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 8px;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  border-radius: 2px;
+}
+.sign-board.shape-rounded { border-radius: 6px; }
+.sign-board.shape-pill,
+.sign-board.shape-oval { border-radius: 999px; }
+.sign-board.shape-arch { border-radius: 12px 12px 2px 2px; }
+.sign-board.shape-shield { border-radius: 2px 2px 12px 12px; }
+.sign-board.shape-notched { clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px); }
+.sign-board.shape-banner { clip-path: polygon(0 0, 100% 0, calc(100% - 6px) 50%, 100% 100%, 0 100%, 6px 50%); padding: 2px 12px; }
+.building .open { color: var(--good); }
+.building .shut { color: var(--muted); }
+.queue.day .link.place {
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline dotted;
+}
+.day-head .link.small {
+  margin-left: 8px;
+  font-size: 11px;
+}
+
+/* A day under way in the street editor: a bar a run, what it's doing under it. */
+.day-loader {
+  margin: 6px 0 10px;
+}
+.day-run {
+  margin-top: 6px;
+}
+.day-run-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+}
+.day-bar {
+  height: 6px;
+  margin: 3px 0 2px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.day-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.4s ease-out;
+}
+.edit-row .btn + .btn {
+  margin-left: 6px;
+}
+
+/* The street editor's tools, and the junction, road and building panels. */
+.edit-tool-group {
+  display: inline-flex;
+  gap: 2px;
+  margin-right: 6px;
+}
+.edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 6px 0;
+  font-size: 12px;
+}
+.edit-field select,
+.edit-field input {
+  font: inherit;
+  padding: 3px 6px;
+}
+.edit-pick-help {
+  margin: 6px 0 10px;
+}
+
+/* --- Porchlight in Three.js ------------------------------------------------------------------------------------- */
+
+/* The WebGL map and the two 2D canvases over it (names; players and the focus). Only the map takes the pointer. */
+.map-wrap > canvas.map {
+  position: absolute;
+  inset: 0;
+}
+
+.map-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.map-buttons,
+.tip,
+.spot-menu,
+.perf {
+  z-index: 2;
+}
+
+/* Frames a second, bottom left: green when it's keeping up. */
+.perf {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: rgba(10, 14, 19, 0.8);
+  color: var(--muted);
+  font: 600 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  cursor: pointer;
+}
+
+.perf.good {
+  color: #3ddc84;
+}
+
+.perf.bad {
+  color: #ffb020;
+}
+
+.perf-more {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+a.btn {
+  text-decoration: none;
+}

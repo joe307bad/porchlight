@@ -1,0 +1,106 @@
+# Porchlight in Three.js
+
+A second frontend for Porchlight's county, built from the docs (`site/`, "building a UI on top of the town
+simulation") on Three.js, at feature parity with Manage's live view (`manage/`), and held to **60 frames a second in
+the browser** above everything else.
+
+It talks to the server exactly as Manage does, through the routes the docs describe, and needs nothing new from it:
+the traffic feed (`/mp/traffic/feed`, `/mp/traffic/focus`), the county map (`/mp/traffic/county`), the simulation's
+answers (`/mp/sim/*`), directions (`/mp/goto`) and the game's sign-in (`/auth/*`).
+
+```sh
+npm --prefix three install
+npm --prefix three run dev           # http://127.0.0.1:5175/three/, /auth and /mp proxied to the server on :3017
+open 'http://127.0.0.1:5175/three/?mock=1&busy=2'   # no server: a made-up county, ~25,000 things moving
+npm --prefix three test              # the feed, the smoothing, the breadcrumbs
+npm --prefix three run test:perf     # the frame budget, in headless Chromium (see "Measuring" below)
+npm --prefix three run build         # dist/, served at /three/ by ./dev.sh (unity/Tools~/serve.mjs)
+```
+
+The dev server rewrites the `Origin` of what it proxies to `APP_URL` (default `http://localhost:5173`), as the docs'
+"Serving your own UI" asks, so sign in there first (the session cookie is the server's and shared by port), or run
+`./dev.sh` and open `/three/` on its address.
+
+## What keeps it at 60
+
+A frame has 16.7 ms. The page spends about 3 ms of it on the main thread with 25,000 cars and people moving (see
+"Measuring"), and leaves the rest to the GPU, which draws the whole county in about 20 draw calls.
+
+| Where the time would go | What this does instead |
+| --- | --- |
+| Reading the feed (tens of kB, 10 times a second) | A Web Worker reads the stream and puts frames back together; only the positions frame's bytes are handed over (transferred, not copied). The main thread reads each record straight into the World's typed arrays: no objects, no strings per car. |
+| Moving 25,000 things smoothly between frames | `World.step` eases every car and person toward where the feed says, carrying them on at their speed between frames, in flat `Float32Array`s (no allocation in the frame). |
+| Drawing them | One instanced draw for all the cars, one for all the people, one for trains; each frame the instance buffer (x, y, heading, colour word) is filled by index for only what's in view, and only that much is uploaded. The vertex shader turns and places each, colours it by speed from a palette uniform, fades it when it's out of a player's reach, and never lets it shrink under 2–3 pixels. |
+| Drawing the county itself | Built once (`gl/still.ts`): the ground, the streets (ribbons whose width the shader holds to a minimum in pixels, so a lane stays visible far out), the buildings (one merged mesh of boxes), parks, trees (instanced), rail, stations, a handful of meshes in all. The camera moving costs nothing but a uniform. |
+| Lamps, stop signs, people indoors | Instanced discs, a colour a layer; refilled from the simulation's answers, indoors only when the towns' life changes (every 5 s). |
+| Text | Two 2D canvases over the map: town and street names, park words and congestion numbers are drawn only when the view changes; players' names and rings, the followed one's way ahead and the trains' names each frame, and only while there are any. |
+| React | Never in the frame. The panel reads the World four times a second; hover text is throttled to 20 a second. |
+| A slow GPU | A governor watches the frame time: held over 18.5 ms for half a second, it draws at a lower resolution (0.6× the screen's pixels at the least); held well under for three seconds, it steps back up. The fps badge (bottom left; click it for more) shows how it's doing. |
+| Hidden tab | Nothing drawn (requestAnimationFrame stops); the feed keeps coming, so the map is current the moment it's back. |
+
+The camera is orthographic: a tile is `scale` pixels across, close in or far out, as on Manage's canvas, and
+everything Manage measures in pixels (the click radius, the minimum dot size, when street names and lights appear)
+means the same here. It looks straight down until tilted: **3D**, shift-drag or the middle button turns and tilts it,
+and the buildings stand up.
+
+## Parity with Manage
+
+| Manage | Here |
+| --- | --- |
+| Signed out: "Sign in with the same account you play with…"; in the desktop app, "Sign in in the game first…" | Same |
+| The county map: ground, private land, town edges, highways, rail and stations, parks (holes, trees, the word "Park"), buildings by land use, streets by kind, roundabouts, town and street names | Same, in WebGL, buildings with height |
+| Cars by speed (stopped, crawling, moving, fast), townsfolk, trains with names, all eased between frames | Same |
+| Players: dot, heading, host ring, selected ring, names, reach circles, lines between near players, ride ties; everything out of reach faded | Same (players are pillars of their colour, boxes while driving) |
+| Traffic lights (amber for the last 3 s) and stop signs from 2 px a tile, for the towns in view | Same |
+| Trails | Same (an accumulated texture, faded each frame, cleared when the view moves) |
+| Hover: player, car (km/h), townsperson, the simulation's brief line, building (inside), park (m²), town | Same |
+| Click: player selects, car/person follows (fresh crumbs), building opens | Same |
+| Right-click: "Directions here for X" / "Take X here" for each character playing | Same |
+| Panel: status, ⓘ key with layers and kinds (remembered), "No town simulation" warning, breadcrumbs | Same |
+| County: towns with population, players (click to follow) | Same |
+| Town: Calendar, Congestion (24 hours, slider, most congested streets on the map, click to fit), a section a sort with counts, the simulation's line on each, 40 at a time | Same |
+| Someone followed: who, ◎ follow, their car / its driver, household, doing, what's next, their day with places to open; their way ahead and destination on the map | Same |
+| A building: name, sign, facts, hours, window, who works and lives there, who's inside | Same |
+| Whole county, Back to the game (embedded; Esc), Back to Porchlight (desktop app) | Same |
+| Edit (admins): the street editor | Links to Manage's street editor (`/manage/#edit=…&at=x,y`), where the map's looking. The editor is a tool of its own (~3,700 lines) and isn't covered by the docs; it isn't rebuilt here. |
+
+## Files
+
+```
+src/
+  protocol.ts     the feed's frames (docs: feed/), and a writer for tests and the mock
+  feed/worker.ts  the stream, read off the main thread; reconnects as the docs say
+  feed/feed.ts    the worker's frames into the World; the towns in view said every 500 ms
+  world.ts        every car, person and player, in typed arrays, eased between frames
+  api.ts          the server's routes (docs: api/), and ?mock=1
+  life.ts         the simulation's answers and how they read
+  crumbs.ts       the panel's breadcrumbs
+  geo.ts          the county map: what's where, street labels, rail
+  mock.ts         a made-up county and its traffic, for working without a server and for the perf test
+  gl/still.ts     the county, built once into a few meshes
+  gl/materials.ts the shaders: ribbons, instanced things, discs
+  gl/layers.ts    instance buffers filled by index; ribbon builder
+  gl/view.ts      the map: camera, input, each frame, hit testing, the governor
+  ui/             React: the app, the panel, the right-click menu, the fps badge
+test/
+  feed.test.ts    the feed and the smoothing
+  crumbs.test.ts  Manage's breadcrumb tests, run on this page's crumbs
+  perf.mjs        the frame budget, in a real Chromium
+```
+
+## Measuring
+
+`npm run test:perf` opens `?mock=1&busy=2` (seven towns at twice the simulation's most slots: about 25,000 things
+moving) in Playwright's Chromium and times the page's work in each frame in four views. It holds the main thread to
+8 ms a frame at the 95th percentile, half the frame, which leaves the other half to the GPU:
+
+```
+ok   county  JS a frame avg 3.30 ms, p95 4.50 ms   23,841 drawn, 17 draw calls
+ok   town    JS a frame avg 3.03 ms, p95 5.10 ms    1,139 drawn, 20 draw calls
+ok   tilted  JS a frame avg 2.69 ms, p95 3.80 ms    3,179 drawn, 21 draw calls
+     trails  JS a frame avg 3.95 ms, p95 ~8 ms     21,524 drawn, 21 draw calls
+```
+
+That's on a machine with no GPU, where Chromium draws WebGL in software, so its frames a second there (1–8) are the
+software renderer's, not the page's. For the frames a second that count, run it in a real browser on a real GPU,
+`HEADED=1 CHROME_PATH=/path/to/chrome npm run test:perf`, or open `?mock=1&busy=2` and read the badge.
