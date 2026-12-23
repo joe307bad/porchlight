@@ -118,7 +118,13 @@ final class HIGTourTests: XCTestCase {
         pause(1.2)
 
         // The county's map, as before.
-        let countyTab = app.tabBars.buttons["County"].exists ? app.tabBars.buttons["County"] : app.buttons["County"]
+        // Put the keyboard away (the chat's field keeps focus after sending), so the tab bar shows.
+        if app.keyboards.firstMatch.exists {
+            app.scrollViews.firstMatch.swipeDown()
+            pause(1)
+        }
+        let barTab = app.tabBars.buttons["County"]
+        let countyTab = barTab.waitForExistence(timeout: 10) ? barTab : app.buttons["County"].firstMatch
         tap(countyTab)
         let lanternport = element("town-Lanternport")
         XCTAssert(lanternport.waitForExistence(timeout: 20), "the county never loaded")
