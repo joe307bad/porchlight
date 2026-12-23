@@ -143,8 +143,8 @@ export function carModel(far = false): THREE.BufferGeometry {
 }
 
 /**
- * A person 0.45 tiles tall: shirt (paint), trousers (1), skin (2), hair (3), shoes (4). aLimb: ±1 the legs, ±2 the
- * arms (each swinging against the leg on its side).
+ * A person 0.45 tiles tall: shirt (paint), trousers (1), skin (2), hair (3), shoes (4), eyes (5). aLimb: ±1 the legs,
+ * ±2 the arms (each swinging against the leg on its side). Nose to +x.
  */
 export function personModel(far = false): THREE.BufferGeometry {
   const b = new ModelBuilder();
@@ -158,19 +158,27 @@ export function personModel(far = false): THREE.BufferGeometry {
   }
   b.shadow(0.1, 0.1);
   for (const side of [1, -1]) {
-    const z = side * 0.03;
-    b.box(-0.024, 0.024, 0.02, 0.215, z - 0.024, z + 0.024, 1, side);
-    b.box(-0.026, 0.045, 0.0, 0.026, z - 0.022, z + 0.022, 4, side);
-    const az = side * 0.083;
-    b.box(-0.017, 0.017, 0.215, 0.355, az - 0.015, az + 0.015, 0, -2 * side);
-    b.box(-0.015, 0.015, 0.19, 0.215, az - 0.013, az + 0.013, 2, -2 * side);
+    const z = side * 0.031;
+    // Thigh to ankle, narrowing; a shoe longer than it's wide.
+    b.hull([-0.026, 0.026, z - 0.026, z + 0.026], [-0.02, 0.02, z - 0.019, z + 0.019], 0.025, 0.215, 1, 1, side);
+    b.hull([-0.026, 0.05, z - 0.021, z + 0.021], [-0.024, 0.03, z - 0.019, z + 0.019], 0.0, 0.028, 4, 4, side);
+    // Upper arm into the sleeve, the forearm and a hand.
+    const az = side * 0.084;
+    b.hull([-0.016, 0.016, az - 0.015, az + 0.015], [-0.019, 0.019, az - 0.018, az + 0.018], 0.27, 0.352, 0, 0, -2 * side);
+    b.hull([-0.013, 0.013, az - 0.012, az + 0.012], [-0.016, 0.016, az - 0.015, az + 0.015], 0.215, 0.27, 2, 2, -2 * side);
+    b.box(-0.014, 0.016, 0.188, 0.215, az - 0.011, az + 0.011, 2, -2 * side);
   }
-  b.hull([-0.036, 0.036, -0.065, 0.065], [-0.034, 0.034, -0.07, 0.07], 0.2, 0.36, 0, 0);
-  b.box(-0.014, 0.014, 0.355, 0.38, -0.014, 0.014, 2);
-  const head = new THREE.IcosahedronGeometry(0.046, 1);
-  b.add(head, M().makeScale(0.95, 1.1, 0.9).setPosition(0.002, 0.415, 0), 2, 0, new THREE.Vector3(0.002, 0.415, 0));
-  // Hair: a cap over the back and top of the head.
-  b.add(new THREE.IcosahedronGeometry(0.049, 1), M().makeScale(0.92, 0.8, 0.95).setPosition(-0.008, 0.432, 0), 3, 0, new THREE.Vector3(-0.008, 0.432, 0));
+  // Hips, then a torso broader at the shoulders than the waist.
+  b.hull([-0.034, 0.034, -0.058, 0.058], [-0.036, 0.036, -0.06, 0.06], 0.195, 0.24, 1, 1);
+  b.hull([-0.035, 0.035, -0.058, 0.058], [-0.036, 0.04, -0.072, 0.072], 0.24, 0.35, 0, 0);
+  b.hull([-0.036, 0.04, -0.072, 0.072], [-0.026, 0.028, -0.05, 0.05], 0.35, 0.365, 0, 0);
+  b.box(-0.013, 0.015, 0.36, 0.385, -0.014, 0.014, 2);
+  const c = new THREE.Vector3(0.004, 0.415, 0);
+  b.add(new THREE.IcosahedronGeometry(0.044, 2), M().makeScale(0.95, 1.12, 0.88).setPosition(c.x, c.y, c.z), 2, 0, c);
+  // Hair over the back and crown; the eyes, so you can tell which way they face.
+  const hc = new THREE.Vector3(-0.006, 0.43, 0);
+  b.add(new THREE.IcosahedronGeometry(0.047, 1), M().makeScale(0.92, 0.78, 0.96).setPosition(hc.x, hc.y, hc.z), 3, 0, hc);
+  for (const z of [-0.016, 0.016]) b.box(0.041, 0.046, 0.418, 0.426, z - 0.005, z + 0.005, 5);
   return b.build();
 }
 
@@ -282,7 +290,7 @@ export const SHIRTS = ['#3b5b8a', '#c94f3d', '#e8e4d8', '#2f2f35', '#6f8f4e', '#
 export const TROUSERS = ['#2b3a55', '#3a3a3c', '#6b5a45', '#1e2833'];
 export const SKINS = ['#f1c7a5', '#d9a17c', '#a86f4c', '#6e4630'];
 export const HAIRS = ['#2a1d15', '#5a3a22', '#b08850', '#1a1a1a'];
-export const LEAVES = ['#3f6b2f', '#4d7a35', '#56782c', '#36602f', '#4a6f3a', '#5f8a3a', '#3a5a2a', '#6b7f2f', '#476b30', '#527a3d', '#7a7a2c', '#44663a'];
+export const LEAVES = ['#4d7d36', '#5a8a3c', '#668a33', '#457237', '#588044', '#6e9a44', '#4a6c34', '#7a8f36', '#557d38', '#609046', '#8a8a34', '#517642'];
 export const FIRS = ['#2c4a2e', '#30503a', '#2a4430', '#355236', '#2e4b35', '#26402c', '#33553c', '#2b4630', '#30503a', '#2c4a2e', '#344e33', '#2a4432'];
 
 export type Paint = 'palette' | 'hash' | 'rgb';
@@ -504,7 +512,7 @@ export function streetMaterial(o: StreetOpts): THREE.ShaderMaterial {
           #ifdef TREE
             if (part == 0) {
               float leaf = vnoise(vW.xz * 9.0 + vW.y * 7.0) * 0.6 + vnoise(vW.xz * 23.0 - vW.y * 19.0) * 0.4;
-              col *= 0.6 + 0.75 * leaf;
+              col *= 0.7 + 0.65 * leaf;
               // Light through the leaves at the edge, against the sun.
               col += vAlb * uSunCol * 0.18 * pow(max(dot(-v, uSunDir), 0.0), 4.0);
             }

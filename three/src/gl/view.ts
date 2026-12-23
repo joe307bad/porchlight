@@ -279,7 +279,7 @@ export class MapView {
     this.trains = new InstancedLayer(carriage, instancedMaterial(['#c8553d', '#3d5ac8', '#3d8f5a', '#c89a3d'], { minPx: 5, size: 1, y: H.sleepers }), 64);
     this.cars.mesh.layers.enable(1);
     const person3 = personModel(), car3 = carModel();
-    const peopleOpts = { paint: 'rgb' as const, walk: true, vary: [TROUSERS, SKINS, HAIRS] as [string[], string[], string[]], parts: ['#333', '#ccc', '#222', '#2a2420', '#555', '#fff'] };
+    const peopleOpts = { paint: 'rgb' as const, walk: true, vary: [TROUSERS, SKINS, HAIRS] as [string[], string[], string[]], parts: ['#333', '#ccc', '#222', '#2a2420', '#1a1512', '#fff'] };
     const carParts = ['#1c2733', '#161618', '#f4efe0', '#b0201c', '#a9adb2', '#e8e6dc'];
     this.me = new InstancedLayer(person3, streetMaterial(peopleOpts), 1);
     this.myCars = new InstancedLayer(car3, streetMaterial({ paint: 'rgb', shiny: true, parts: carParts }), 2);
@@ -558,7 +558,7 @@ export class MapView {
         {
           layer: this.people,
           geo: personModel(),
-          mat: streetMaterial({ paint: 'hash', paints: SHIRTS, walk: true, vary: [TROUSERS, SKINS, HAIRS], parts: ['#333', '#ccc', '#222', '#2a2420', '#555', '#fff'] }),
+          mat: streetMaterial({ paint: 'hash', paints: SHIRTS, walk: true, vary: [TROUSERS, SKINS, HAIRS], parts: ['#333', '#ccc', '#222', '#2a2420', '#1a1512', '#fff'] }),
         },
         { layer: this.trains, geo: carriageModel(TRAIN_HALF / 3 + 0.1), mat: streetMaterial({ paint: 'palette', palette: ['#b84a36', '#3654b0', '#3a8556', '#c0923a'], parts: trainParts, y: H.sleepers }) },
         ...this.lamps.map((layer, k) => ({ layer, geo: signalModel(k), mat: signal([LAMPS.green, LAMPS.amber, LAMPS.red][k]) })),

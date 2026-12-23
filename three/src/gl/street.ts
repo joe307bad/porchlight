@@ -244,6 +244,10 @@ function surfaceMaterial(grain = 1): THREE.ShaderMaterial {
         }
         gSun = cloudSun(p);
         vec3 col = lit(a, vec3(0.0, 1.0, 0.0), 1.0);
+        // A sheen of the sky at a low angle (a road toward the horizon lightens), and the sun's glare off it.
+        vec3 v = normalize(cameraPosition - vW);
+        float fres = pow(1.0 - max(v.y, 0.0), 5.0);
+        col += skyIn(reflect(-v, vec3(0.0, 1.0, 0.0))) * fres * 0.18 + uSunCol * glint(vec3(0.0, 1.0, 0.0), v, 18.0) * 0.05 * gSun;
         gl_FragColor = vec4(col, 1.0);
         ${GLSL_OUT}
       }
