@@ -98,6 +98,20 @@ struct TouchDot: View {
     }
 }
 
+/// Says which appearance the app is in, for the tour to wait on after it asks for Dark Mode (the switch is the
+/// simulator's, and can take a few seconds). Invisible; only there in the presentation mode.
+struct AppearanceProbe: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .accessibilityElement()
+            .accessibilityIdentifier("appearance")
+            .accessibilityValue(scheme == .dark ? "dark" : "light")
+    }
+}
+
 /// Never takes a touch: the overlay only shows.
 final class PassthroughWindow: UIWindow {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }

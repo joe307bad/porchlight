@@ -70,7 +70,11 @@ final class HIGTourTests: XCTestCase {
 
         caption("Dark Mode", "Adapts to appearance changes: the map and the glass follow the system.")
         log(["kind": "appearance", "value": "dark"])
-        pause(3.5)
+        // The script switches the simulator; wait until the app is dark before going on.
+        let appearance = element("appearance")
+        let dark = expectation(for: NSPredicate(format: "value == 'dark'"), evaluatedWith: appearance)
+        wait(for: [dark], timeout: 30)
+        pause(2.5)
 
         caption("Navigation", "Swipe from the edge to go back, as everywhere else in iOS.")
         drag(app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)),

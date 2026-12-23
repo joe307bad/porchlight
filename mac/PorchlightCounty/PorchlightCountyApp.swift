@@ -8,6 +8,11 @@ struct PorchlightCountyApp: App {
         WindowGroup {
             CountyView()
                 .environment(store)
+                #if os(iOS)
+                .overlay(alignment: .topLeading) {
+                    if DemoMode.log != nil { AppearanceProbe() }
+                }
+                #endif
                 .task {
                     #if os(iOS)
                     DemoMode.start()
