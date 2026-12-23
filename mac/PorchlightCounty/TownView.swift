@@ -8,33 +8,34 @@ struct TownView: View {
     @State private var showingFigures = false
 
     var body: some View {
-        TownMap(town: town, highlight: highlight)
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.background.secondary)
-            .ignoresSafeArea(edges: .bottom)
-            .accessibilityElement()
-            .accessibilityLabel("Map of \(town.name)")
-            .accessibilityValue(highlight.map { "\(town.count(of: $0)) \($0.label.lowercased()) buildings highlighted" } ?? "")
-            .overlay(alignment: .bottom) {
-                ZoneFilter(town: town, selection: $highlight)
-                    .padding(.horizontal)
-                    .padding(.bottom, 8)
+        // The map runs under the bars and the home indicator; the filter keeps to the safe area, over the map.
+        ZStack(alignment: .bottom) {
+            TownMap(town: town, highlight: highlight)
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.background.secondary)
+                .ignoresSafeArea()
+                .accessibilityElement()
+                .accessibilityLabel("Map of \(town.name)")
+                .accessibilityValue(highlight.map { "\(town.count(of: $0)) \($0.label.lowercased()) buildings highlighted" } ?? "")
+            ZoneFilter(town: town, selection: $highlight)
+                .padding(.horizontal)
+                .padding(.bottom, 8)
+        }
+        .navigationTitle(town.name)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem {
+                Button("Figures", systemImage: "info.circle") { showingFigures = true }
+                    .accessibilityIdentifier("town-figures")
             }
-            .navigationTitle(town.name)
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem {
-                    Button("Figures", systemImage: "info.circle") { showingFigures = true }
-                        .accessibilityIdentifier("town-figures")
-                }
-            }
-            .sheet(isPresented: $showingFigures) {
-                FiguresSheet(town: town)
-            }
-            .onChange(of: town) { highlight = nil }
+        }
+        .sheet(isPresented: $showingFigures) {
+            FiguresSheet(town: town)
+        }
+        .onChange(of: town) { highlight = nil }
     }
 }
 
@@ -71,7 +72,8 @@ struct TownMap: View {
 }
 
 /// A chip for each zone the town has, on one strip of Liquid Glass. Choosing one highlights its buildings; the chosen
-/// chip's tint flows between chips as the choice changes.
+/// chip's tint flows between chips as the choice changes. Where every name doesn't fit (an iPhone held upright), the
+/// chips are just their symbols, and the chosen one opens out to show its name.
 struct ZoneFilter: View {
     let town: Town
     @Binding var selection: Zone?
@@ -80,33 +82,57 @@ struct ZoneFilter: View {
     private var zones: [Zone] { Zone.allCases.filter { town.count(of: $0) > 0 } }
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            chips(compact: false)
+            chips(compact: true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func chips(compact: Bool) -> some View {
         GlassEffectContainer(spacing: 8) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(zones) { zone in
-                        let on = selection == zone
-                        Button {
-                            withAnimation(.bouncy) { selection = on ? nil : zone }
-                        } label: {
-                            Label(zone.label, systemImage: zone.symbol)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(on ? .white : .primary)
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(on ? .regular.tint(zone.color).interactive() : .regular.interactive(), in: .capsule)
-                        .glassEffectID(zone.id, in: glass)
-                        .accessibilityIdentifier("zone-\(zone.label)")
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                        .accessibilityHint("Highlights the town's \(zone.label.lowercased()) buildings")
+            HStack(spacing: 8) {
+                ForEach(zones) { zone in
+                    ZoneChip(zone: zone, on: selection == zone, compact: compact, glass: glass) {
+                        withAnimation(.bouncy) { selection = selection == zone ? nil : zone }
                     }
                 }
-                .padding(.horizontal, 4)
             }
-            .scrollIndicators(.hidden)
         }
-        .frame(maxWidth: 640)
+        .fixedSize()
+    }
+}
+
+struct ZoneChip: View {
+    let zone: Zone
+    let on: Bool
+    let compact: Bool
+    let glass: Namespace.ID
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if compact && !on {
+                    Image(systemName: zone.symbol)
+                        .frame(width: 44, height: 44)
+                } else {
+                    Label(zone.label, systemImage: zone.symbol)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(on ? .white : .primary)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(on ? .regular.tint(zone.color).interactive() : .regular.interactive(), in: .capsule)
+        .glassEffectID(zone.id, in: glass)
+        .accessibilityLabel(zone.label)
+        .accessibilityIdentifier("zone-\(zone.label)")
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityHint("Highlights the town's \(zone.label.lowercased()) buildings")
     }
 }
 

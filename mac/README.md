@@ -4,7 +4,7 @@ A deliberately tiny SwiftUI app for iPhone, iPad and the Mac: one target, one HT
 (`GET /mp/traffic/county`, [docs](https://porchlight.joebad.com/docs/api/county)), and a Liquid Glass interface
 over the county's towns. It's a demo of building to Apple's
 [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/designing-for-ios), written
-up in the blog post [A native county, in one request](../site/src/content/blog/2026-12-22-a-native-county.mdx).
+up in the blog post [A native county, in one request](../site/src/content/blog/2026-12-23-a-native-county.mdx).
 
 **Needs:** Xcode 26 (iOS 26 and macOS 26 SDKs, for Liquid Glass). No packages, no generated project.
 
@@ -16,7 +16,8 @@ up in the blog post [A native county, in one request](../site/src/content/blog/2
 | `PorchlightCounty/SampleCounty.json` | The towns that come with the game, as the dev server answered for them. |
 | `PorchlightCountyUITests/HIGTourTests.swift` | The tour the demo video records; each step names the guideline it shows. |
 | `scripts/record-demo.sh` | Runs the tour on a simulator and records an mp4 with touch indicators and captions. |
-| `scripts/overlay.py` | Draws those indicators and captions over the raw recording (ffmpeg). |
+| `scripts/overlay.py` | Lines the logged touches up with the recording and lays the overlays over it (ffmpeg). |
+| `scripts/render-overlays.swift` | Draws the touch dot and the captions as PNGs, in the system font (AppKit). |
 
 ## Running it
 

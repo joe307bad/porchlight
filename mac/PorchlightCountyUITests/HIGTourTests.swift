@@ -47,12 +47,12 @@ final class HIGTourTests: XCTestCase {
 
         caption("Liquid Glass", "Used sparingly: one strip of glass for the zone filter, over the map, not in it.")
         for zone in ["Retail", "Office", "Homes"] {
-            let chip = element("zone-\(zone)")
+            let chip = app.buttons["zone-\(zone)"]
             XCTAssert(chip.waitForExistence(timeout: 5))
             tap(chip)
             pause(1.6)
         }
-        tap(element("zone-Homes"))
+        tap(app.buttons["zone-Homes"])
         pause(1.2)
 
         caption("Harmony", "The figures are a system sheet and form: its glass, detents and Dynamic Type come free.")

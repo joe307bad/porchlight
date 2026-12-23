@@ -1,0 +1,180 @@
+---
+title: A native county, in one request
+description: A small SwiftUI app for iPhone, iPad and the Mac that reads the county with one HTTP GET, puts a Liquid Glass control over it, and follows Apple's Human Interface Guidelines step by step.
+date: 2026-12-23
+author: The Porchlight team
+---
+
+Everything in these docs so far has been about the web: Manage, the feed's bytes, a canvas at sixty frames a second.
+But nothing about the simulation's API is tied to a browser. To show it, we built the smallest native app we
+could: **Porchlight County**, one SwiftUI target that runs on iPhone, iPad and the Mac. It makes one request, shows
+the county's towns, and draws each one's streets and buildings. It lives in `mac/` in the repository.
+
+It's small on purpose. The point is how much the platform gives you when you build the way Apple's
+[Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/designing-for-ios)
+describe, and how little code that takes.
+
+<video
+  src="/docs/media/porchlight-county-hig.mp4"
+  controls
+  muted
+  playsInline
+  loop
+  preload="metadata"
+  className="mx-auto my-6 max-h-[80vh] rounded-2xl border border-gray-300"
+/>
+
+The video above is recorded, not staged. A UI test drives the app on an iOS simulator, a script records it, and every
+dot is a real touch. The caption under the screen names the guideline each step shows. More on that
+[at the end](#recording-the-tour).
+
+## One request
+
+The whole app reads one route: [`GET /mp/traffic/county`](/docs/api/county), the static part of the map. It answers
+with every town in the county: its box, its streets, its buildings and their zones, and its figures. A native client
+needs nothing special for it. Here is the request, nearly line for line from `mac/PorchlightCounty/County.swift`:
+
+```swift
+var request = URLRequest(url: origin.appending(path: "mp/traffic/county"))
+request.setValue(cookie, forHTTPHeaderField: "Cookie")      // pl_session=…
+request.setValue("application/json", forHTTPHeaderField: "Accept")
+let (data, response) = try await URLSession.shared.data(for: request)
+guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw … }
+let county = try JSONDecoder().decode(CountyMap.self, from: data)
+```
+
+[Signing in](/docs/signing-in#the-two-rules-for-mp) sets two rules for every `/mp` route: a session cookie, and no
+`Origin` header from anywhere else. `URLSession` sends no `Origin` of its own, so the one cookie is all it takes.
+
+The types decode only what the app shows. `Codable` ignores the rest of the answer: the highways, the rail, the
+parks. Roads and buildings stay the flat arrays they are on the wire:
+
+```swift
+struct Town: Decodable, Identifiable, Hashable {
+    var key: String
+    var name: String
+    var width: Double
+    var height: Double
+    var roads: [[Double]]?      // [kind, width, x0, y0, x1, y1, …]
+    var zoning: Zoning?         // homes, residents, workers, jobs
+    var buildings: [[Double]]?  // [zone, x0, y0, x1, y1, homes, jobs, kind]
+}
+```
+
+A town's streets and buildings are `null` until the sim has made it, so they're optionals, and the app says "Not
+made yet" for a town without them.
+
+For a prototype, the cookie comes from the scheme's environment (`PORCHLIGHT_ORIGIN` and `PORCHLIGHT_COOKIE`, the
+same pair the Unity editor reads). Without them, the app shows a copy of the county saved from the dev server. A
+shipping app would sign in with `ASWebAuthenticationSession`, which needs the server to accept a callback to the app.
+
+## Drawing a town
+
+A town is a SwiftUI `Canvas`. Positions are in tiles, in [the town's frame](/docs/concepts/coordinates), with y
+growing south: the same as a canvas, so there's nothing to flip. Scale to fit, stroke the roads, fill the buildings
+in their zones' colors (Manage's, so the two agree):
+
+```swift
+for road in town.roads ?? [] {
+    var path = Path()
+    path.move(to: at(road[2], road[3]))
+    for k in stride(from: 4, to: road.count - 1, by: 2) { path.addLine(to: at(road[k], road[k + 1])) }
+    context.stroke(path, with: .color(.secondary), lineWidth: road[1] * scale)
+}
+for b in town.buildings ?? [] {
+    let zone = Zone(rawValue: Int(b[0]))!
+    context.fill(Path(CGRect(x: …, y: …, width: (b[3] - b[1]) * scale, height: (b[4] - b[2]) * scale)),
+                 with: .color(highlight == nil || highlight == zone ? zone.color : .gray.opacity(0.25)))
+}
+```
+
+The same view, 44 points square, is each row's thumbnail in the list.
+
+## One strip of glass
+
+Liquid Glass is the new material in iOS 26 and macOS 26, and the easiest thing to get wrong is using too much of
+it. The guidelines on [materials](https://developer.apple.com/design/human-interface-guidelines/materials) are
+plain: it "forms a distinct functional layer for controls and navigation elements … that floats above the content
+layer", and "Don't use Liquid Glass in the content layer."
+
+So the app has exactly one piece of custom glass: the zone filter, a strip of chips floating over the bottom of the
+map. The map itself, the list and the figures are content, and get none.
+
+```swift
+GlassEffectContainer(spacing: 8) {
+    HStack(spacing: 8) {
+        ForEach(zones) { zone in
+            Button { selection = selection == zone ? nil : zone } label: {
+                Label(zone.label, systemImage: zone.symbol).frame(minHeight: 44)
+            }
+            .glassEffect(selection == zone ? .regular.tint(zone.color).interactive() : .regular.interactive(),
+                         in: .capsule)
+            .glassEffectID(zone.id, in: glass)
+        }
+    }
+}
+```
+
+`GlassEffectContainer` lets the chips share one sampling of what's beneath them, so they read as one surface.
+`.interactive()` makes each one react to touch. The chosen chip is tinted in its zone's color, and choosing another
+lets the tint flow between them. Everything else glassy on screen comes from the system: the navigation bar, the
+search field, the toolbar buttons and the sheet. "Standard components from system frameworks pick up the appearance
+and behavior of this material automatically", so we didn't build any of it.
+
+## The guidelines, one by one
+
+The [Designing for iOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-ios) page is
+short, and most of it is about what not to do. Here is how each piece of the app answers it.
+
+**"Help people concentrate on primary tasks and content by limiting the number of onscreen controls."** A town's
+screen is its map, edge to edge, and one row of chips. The figures (residents, workers, homes, jobs, buildings by
+zone) are behind one info button, in a sheet, rather than crowding the map.
+
+**Hierarchy: content first, controls above it.** The map runs under the bars. The controls float over it in glass,
+and that difference in material is what separates them from the content, more than any border could.
+
+**"Adapt seamlessly to appearance changes — like device orientation, Dark Mode, and Dynamic Type."** Every color
+is semantic (`.secondary`, `.background.secondary`) or a zone's color that reads on both. Every font is a text style
+(`.headline`, `.subheadline`), so it grows with Dynamic Type. The video switches to Dark Mode partway through, and
+nothing in the code had to know.
+
+**"Let people swipe to navigate back."** The app is one `NavigationSplitView`. On an iPhone it collapses into a
+stack with the system's back button and edge swipe. On an iPad and the Mac it's a sidebar and a detail. None of that
+is our code.
+
+**System features, "in familiar, consistent ways."** Search is `.searchable`, so it sits where iOS 26 puts search.
+Refresh is `.refreshable`, the pull people already know, with a toolbar button for the Mac (and ⌘R). Empty states are
+`ContentUnavailableView`: a failed load says what went wrong (a `401` reads "Not signed in") and offers Try Again.
+Icons are SF Symbols, so they match the text beside them in weight and size.
+
+**Ergonomics: hit targets and one hand.** Every chip is at least 44 points tall, the minimum the guidelines give for
+touch. The filter sits at the bottom of the screen, within reach of a thumb.
+
+**Accessibility.** The map is one element with a label ("Map of Lanternport") and a value saying what's
+highlighted. Each chip has a hint and reports when it's selected. The UI test finds everything by accessibility
+identifier, so the tour itself checks those are there.
+
+**Consistency across devices.** It's one target and one set of views. The Mac gets a window with a sidebar, a menu
+command and a keyboard shortcut. The iPhone gets a stack and a sheet with detents. Each looks native on its own
+platform, because every control is the platform's own.
+
+## Recording the tour
+
+The video is made by `mac/scripts/record-demo.sh`, and CI makes a fresh one on every change to `mac/`.
+
+1. It boots the newest iPhone simulator, sets the 9:41 status bar, and builds for testing.
+2. It starts `xcrun simctl io recordVideo` and notes the moment the first frame is captured.
+3. It runs `HIGTourTests`, an XCUITest that uses the app as a person would: pull to refresh, search, open a town,
+   try the zones, open the figures, switch to Dark Mode, swipe back. Before every touch it prints a line like
+   `HIGDEMO {"kind":"tap","x":201,"y":812,"t":1798…}`, and before each step the guideline it shows.
+4. The simulator shares the Mac's clock, so `overlay.py` can put each logged touch on the right frame. It builds one
+   ffmpeg filter graph that draws a dot at every tap, slides one along every drag, and writes the guideline under
+   the screen.
+
+Touches are logged by the test rather than drawn by the app, so the app has no demo mode and no debug overlay. What
+you see is the build anyone would run.
+
+## Try it
+
+Open `mac/PorchlightCounty.xcodeproj` in Xcode 26 and run it on a simulator or on **My Mac**. It shows the sample
+county until you give it a server. `mac/README.md` covers pointing it at a real one, and recording the tour yourself.

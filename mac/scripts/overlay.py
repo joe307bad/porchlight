@@ -3,7 +3,10 @@
 
 The UI test logs `HIGDEMO {json}` lines: a `screen` (its size in points), each `tap` and `drag` (in points), each
 `caption`, and the `end`, all stamped with the wall clock. This lines them up with the video, trims it to the tour,
-adds a band under the screen for the captions, and draws a dot at every touch: still for a tap, sliding for a drag.
+adds a band under the screen for the captions, and puts a dot on every touch: still for a tap, sliding for a drag.
+
+The dot and the captions are PNGs drawn by render-overlays.swift (AppKit, in the system font), so ffmpeg needs no
+text or drawing filters of its own: only overlay, pad and scale, which every build has.
 """
 import argparse
 import json
@@ -11,15 +14,8 @@ import os
 import subprocess
 import sys
 import tempfile
-import textwrap
 
-FONTS = [
-    "/System/Library/Fonts/SFNS.ttf",
-    "/System/Library/Fonts/SFNSDisplay.ttf",
-    "/System/Library/Fonts/Helvetica.ttc",
-    "/Library/Fonts/Arial.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-]
+HERE = os.path.dirname(os.path.abspath(__file__))
 TAP_SECONDS = 0.55  # how long a tap's dot stays
 LEAD_IN, LEAD_OUT = 1.0, 1.5  # seconds kept before the first step and after the last
 
@@ -44,17 +40,12 @@ def events(log):
     return found
 
 
-def make_dot(path, size):
-    """A touch indicator: a dark, see-through middle in a white ring with a dark edge, readable on light and dark."""
-    r = size / 2
-    d = f"hypot(X-{r},Y-{r})"
-    ring = f"between({d},{r * 0.74},{r * 0.9})"
-    a = f"if(lt({d},{r * 0.74}),95,if(lt({d},{r * 0.9}),240,if(lt({d},{r}),120,0)))"
-    subprocess.run([
-        "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=black@0:s={size}x{size},format=rgba",
-        "-vf", f"geq=r='if({ring},255,0)':g='if({ring},255,0)':b='if({ring},255,0)':a='{a}'",
-        "-frames:v", "1", path,
-    ], check=True)
+def encoder():
+    """libx264 where ffmpeg has it; otherwise the Mac's own hardware encoder."""
+    have = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+    if "libx264" in have:
+        return ["-c:v", "libx264", "-crf", "24", "-preset", "slow"]
+    return ["-c:v", "h264_videotoolbox", "-b:v", "6M"]
 
 
 def main():
@@ -83,86 +74,64 @@ def main():
     length = min(duration - start, last - start + LEAD_OUT)
     rel = lambda e: e["t"] - zero - start  # an event's time in the trimmed video
 
-    font = next((f for f in FONTS if os.path.exists(f)), None)
-    if not font:
-        sys.exit("overlay: no font found for the captions")
+    captions = [e for e in steps if e["kind"] == "caption"]
+    touches = [e for e in steps if e["kind"] in ("tap", "drag")]
+    dot = int(vw * 0.13) // 2 * 2
+    band = int(vh * 0.16) // 2 * 2
+    half = dot / 2
 
     tmp = tempfile.mkdtemp(prefix="higdemo-")
-    dot_size = int(vw * 0.13) // 2 * 2
-    dot = os.path.join(tmp, "dot.png")
-    make_dot(dot, dot_size)
-    half = dot_size / 2
+    spec = os.path.join(tmp, "spec.json")
+    with open(spec, "w") as f:
+        json.dump({"dir": tmp, "width": vw, "band": band, "dot": dot,
+                   "captions": [{"title": c["title"], "detail": c["detail"]} for c in captions]}, f)
+    renderer = os.environ.get("OVERLAY_RENDERER", "").split() or ["xcrun", "swift", os.path.join(HERE, "render-overlays.swift")]
+    subprocess.run(renderer + [spec], check=True)
 
-    band = int(vh * 0.16) // 2 * 2
-    title_size, detail_size = int(vw * 0.06), int(vw * 0.04)
+    # Inputs: 0 the recording, 1 the dot, then each caption.
+    inputs = ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", args.video,
+              "-loop", "1", "-i", os.path.join(tmp, "dot.png")]
+    for k in range(len(captions)):
+        inputs += ["-loop", "1", "-i", os.path.join(tmp, f"caption{k}.png")]
+
     chain = [f"[0:v]fps=30,pad=w=iw:h=ih+{band}:x=0:y=0:color=0x101114[v0]"]
+    if len(touches) > 1:
+        chain.append("[1:v]split=%d%s" % (len(touches), "".join(f"[d{k}]" for k in range(len(touches)))))
+    elif touches:
+        chain.append("[1:v]null[d0]")
     n = 0
 
-    def link(f):
+    def link(inputs, f):
         nonlocal n
-        chain.append(f"[v{n}]{f}[v{n + 1}]")
+        chain.append(f"[v{n}]{inputs}{f}[v{n + 1}]")
         n += 1
 
-    # Captions, in the band: each stays until the next.
-    captions = [e for e in steps if e["kind"] == "caption"]
+    # Captions, in the band under the screen: each stays until the next.
     for k, c in enumerate(captions):
         a = rel(c)
         b = rel(captions[k + 1]) if k + 1 < len(captions) else length
-        title_file = os.path.join(tmp, f"title{k}.txt")
-        detail_file = os.path.join(tmp, f"detail{k}.txt")
-        with open(title_file, "w") as f:
-            f.write(c["title"])
-        with open(detail_file, "w") as f:
-            f.write("\n".join(textwrap.wrap(c["detail"], 44)))
-        on = f"enable='between(t,{a:.3f},{b:.3f})'"
-        y0 = vh + int(band * 0.16)
-        link(f"drawtext=fontfile='{font}':textfile='{title_file}':fontcolor=white:fontsize={title_size}"
-             f":x=(w-text_w)/2:y={y0}:{on}")
-        link(f"drawtext=fontfile='{font}':textfile='{detail_file}':fontcolor=0xC8C8D0:fontsize={detail_size}"
-             f":line_spacing={int(detail_size * 0.3)}:x=(w-text_w)/2:y={y0 + int(title_size * 1.35)}:{on}")
+        link(f"[{k + 2}:v]", f"overlay=x=0:y={vh}:enable='between(t,{a:.3f},{b:.3f})'")
 
     # Touches: a dot on each tap, and one that slides along each drag.
-    inputs = 0
-    for e in steps:
+    for k, e in enumerate(touches):
+        a = rel(e)
+        x0, y0 = e["x"] * scale - half, e["y"] * scale - half
         if e["kind"] == "tap":
-            a = rel(e)
-            x, y = e["x"] * scale - half, e["y"] * scale - half
-            chain.append(f"[v{n}][1:v]overlay=x={x:.1f}:y={y:.1f}:enable='between(t,{a:.3f},{a + TAP_SECONDS:.3f})'[v{n + 1}]")
-            n += 1
-            inputs += 1
-        elif e["kind"] == "drag":
-            a, d = rel(e), e.get("duration", 0.5)
-            x0, y0 = e["x"] * scale - half, e["y"] * scale - half
+            link(f"[d{k}]", f"overlay=x={x0:.1f}:y={y0:.1f}:enable='between(t,{a:.3f},{a + TAP_SECONDS:.3f})'")
+        else:
+            d = e.get("duration", 0.5)
             x1, y1 = e["x1"] * scale - half, e["y1"] * scale - half
             p = f"clip((t-{a:.3f})/{d},0,1)"
-            chain.append(
-                f"[v{n}][1:v]overlay=x='{x0:.1f}+({x1 - x0:.1f})*{p}':y='{y0:.1f}+({y1 - y0:.1f})*{p}'"
-                f":enable='between(t,{a:.3f},{a + d + 0.35:.3f})'[v{n + 1}]")
-            n += 1
-            inputs += 1
+            link(f"[d{k}]", f"overlay=x='{x0:.1f}+({x1 - x0:.1f})*{p}':y='{y0:.1f}+({y1 - y0:.1f})*{p}'"
+                            f":enable='between(t,{a:.3f},{a + d + 0.35:.3f})'")
 
-    # The dot is one input, shared by every overlay: split it as many times as it's used.
-    if inputs:
-        splits = "".join(f"[d{k}]" for k in range(inputs))
-        chain.insert(0, f"[1:v]split={inputs}{splits}" if inputs > 1 else "[1:v]null[d0]")
-        k = 0
-        for i, f in enumerate(chain):
-            if "[1:v]overlay" in f:
-                chain[i] = f.replace("[1:v]overlay", f"[d{k}]overlay")
-                k += 1
     chain.append(f"[v{n}]scale=-2:'min(1920,ih)':flags=lanczos,format=yuv420p[out]")
 
     graph = os.path.join(tmp, "graph.txt")
     with open(graph, "w") as f:
         f.write(";\n".join(chain))
-    subprocess.run([
-        "ffmpeg", "-v", "error", "-y",
-        "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", args.video,
-        "-loop", "1", "-i", dot,
-        "-/filter_complex", graph, "-map", "[out]",
-        "-t", f"{length:.3f}", "-r", "30", "-c:v", "libx264", "-crf", "24", "-preset", "slow",
-        "-movflags", "+faststart", args.out,
-    ], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-/filter_complex", graph, "-map", "[out]",
+                    "-t", f"{length:.3f}", "-r", "30", *encoder(), "-movflags", "+faststart", args.out], check=True)
 
 
 if __name__ == "__main__":
