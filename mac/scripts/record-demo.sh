@@ -8,9 +8,10 @@
 #
 # Needs Xcode 26 (with an iOS 26 simulator), ffmpeg (brew install ffmpeg) and python3.
 #
-# How it works: the UI test logs each touch and caption as a `HIGDEMO {json}` line stamped with the wall clock. The
-# simulator shares the Mac's clock, so once we know when the recording started, overlay.py can put each indicator
-# on the right frame.
+# How it works: the UI test logs each touch and caption as a line of JSON stamped with the wall clock, appended to
+# build/demo/events.jsonl as it goes. The simulator shares the Mac's clock, so once we know when the recording's
+# first frame was, overlay.py can put each indicator on the right frame. This script also watches that file while
+# the test runs, to switch the simulator to Dark Mode when the tour asks (only simctl can).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,7 +19,8 @@ out="${1:-$here/build/demo/porchlight-county-hig.mp4}"
 work="$here/build/demo"
 derived="$here/build/DerivedData"
 mkdir -p "$work" "$(dirname "$out")"
-rm -f "$work/raw.mp4" "$work/test.log"
+rm -f "$work/raw.mp4" "$work/test.log" "$work/events.jsonl"
+touch "$work/events.jsonl"
 
 for tool in xcrun xcodebuild ffmpeg ffprobe python3; do
   command -v "$tool" >/dev/null || { echo "record-demo: $tool is missing${tool/ffmpeg*/ (brew install ffmpeg)}" >&2; exit 1; }
@@ -58,6 +60,10 @@ xcrun simctl bootstatus "$udid" -b >/dev/null
 xcrun simctl status_bar "$udid" override --time 9:41 --dataNetwork wifi --wifiBars 3 --cellularBars 4 \
   --batteryState charged --batteryLevel 100 || true
 xcrun simctl ui "$udid" appearance light || true
+# No keyboard tips over the tour.
+for key in DidShowContinuousPathIntroduction DidShowGestureKeyboardIntroduction; do
+  xcrun simctl spawn "$udid" defaults write com.apple.keyboard.preferences "$key" -bool true || true
+done
 
 echo "Building ..."
 xcodebuild build-for-testing -quiet \
@@ -67,19 +73,32 @@ xcodebuild build-for-testing -quiet \
 echo "Recording ..."
 xcrun simctl io "$udid" recordVideo --codec=h264 --force "$work/raw.mp4" 2>"$work/record.log" &
 recorder=$!
-# recordVideo says when the first frame is captured; that moment is the video's zero.
-started=""
+# recordVideo says when it's ready, but it only gets a frame when the screen changes, and the home screen sits
+# still. So change it at once: the video's first frame is now, give or take a frame.
+synced=""
 for _ in $(seq 1 100); do
   if grep -q "Recording started" "$work/record.log" 2>/dev/null; then
-    started=$(python3 -c 'import time; print(time.time())')
+    synced=$(python3 -c 'import time; print(time.time())')
+    xcrun simctl ui "$udid" appearance dark
+    sleep 0.6
+    xcrun simctl ui "$udid" appearance light
     break
   fi
   sleep 0.1
 done
-[ -n "$started" ] || echo "record-demo: recordVideo never said it started; timing from when it stops instead" >&2
+[ -n "$synced" ] || echo "record-demo: recordVideo never said it started; timing from when it stops instead" >&2
+
+# Act on the tour's requests as they come.
+tail -n +1 -F "$work/events.jsonl" 2>/dev/null | while read -r line; do
+  case "$line" in
+    *'"kind":"appearance"'*'"value":"dark"'*) xcrun simctl ui "$udid" appearance dark ;;
+    *'"kind":"appearance"'*'"value":"light"'*) xcrun simctl ui "$udid" appearance light ;;
+  esac
+done &
+watcher=$!
 
 set +e
-xcodebuild test-without-building \
+TEST_RUNNER_HIGDEMO_LOG="$work/events.jsonl" xcodebuild test-without-building \
   -project "$here/PorchlightCounty.xcodeproj" -scheme PorchlightCounty \
   -destination "id=$udid" -derivedDataPath "$derived" \
   -only-testing:PorchlightCountyUITests/HIGTourTests/testHIGTour 2>&1 | tee "$work/test.log" | grep -E "HIGDEMO|error|Test Case|\*\*"
@@ -89,6 +108,9 @@ set -e
 stopped=$(python3 -c 'import time; print(time.time())')
 kill -INT "$recorder" 2>/dev/null || true
 wait "$recorder" 2>/dev/null || true
+pkill -P "$watcher" 2>/dev/null || true
+kill "$watcher" 2>/dev/null || true
+xcrun simctl ui "$udid" appearance light || true
 xcrun simctl status_bar "$udid" clear || true
 
 if [ "$status" -ne 0 ]; then
@@ -97,6 +119,9 @@ if [ "$status" -ne 0 ]; then
 fi
 
 echo "Drawing touches and captions ..."
-python3 "$here/scripts/overlay.py" --video "$work/raw.mp4" --log "$work/test.log" \
-  --started "${started:-}" --stopped "$stopped" --out "$out"
+# The live log, or what xcodebuild printed if the test couldn't write it.
+log="$work/events.jsonl"
+[ -s "$log" ] || log="$work/test.log"
+python3 "$here/scripts/overlay.py" --video "$work/raw.mp4" --log "$log" \
+  --started "${synced:-}" --stopped "$stopped" --out "$out"
 echo "Wrote $out"

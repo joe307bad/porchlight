@@ -34,9 +34,15 @@ def events(log):
     found = []
     with open(log, errors="replace") as f:
         for line in f:
+            # events.jsonl's lines are the JSON alone; xcodebuild's output has it after "HIGDEMO ".
             at = line.find("HIGDEMO {")
-            if at >= 0:
-                found.append(json.loads(line[at + len("HIGDEMO "):].strip()))
+            text = line[at + len("HIGDEMO "):] if at >= 0 else line if line.startswith("{") else ""
+            try:
+                event = json.loads(text) if text.strip() else None
+            except json.JSONDecodeError:
+                event = None  # some other line of xcodebuild's that starts with a brace
+            if isinstance(event, dict) and "kind" in event:
+                found.append(event)
     return found
 
 
@@ -67,6 +73,9 @@ def main():
     # The video's zero on the wall clock: when recordVideo said it started, or else its length back from when it
     # was stopped.
     zero = float(args.started) if args.started else args.stopped - duration
+    if args.started:
+        # If these two differ much, the first frame wasn't when we thought.
+        print(f"overlay: recording {duration:.1f} s long, {args.stopped - zero:.1f} s from its start to its stop")
     scale = vw / screen["w"]
     first = min(e["t"] for e in steps) - zero
     last = max(e["t"] for e in steps) - zero

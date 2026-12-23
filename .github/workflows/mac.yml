@@ -58,6 +58,8 @@ jobs:
           path: |
             mac/build/porchlight-county-hig.mp4
             mac/build/demo/test.log
+            mac/build/demo/events.jsonl
+            mac/build/demo/raw.mp4
             mac/build/demo/record.log
           if-no-files-found: warn
           retention-days: 14

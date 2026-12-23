@@ -4,8 +4,11 @@ import XCTest
 /// principle it shows, and every touch is logged, so the script can draw a touch indicator and a caption over the
 /// recording at the right moment.
 ///
-/// Each log line is `HIGDEMO {json}`, stamped with the wall clock; the simulator shares the Mac's clock, so the
-/// script lines it up with the time the recording started.
+/// Each event is a line of JSON stamped with the wall clock; the simulator shares the Mac's clock, so the script
+/// lines it up with the time the recording started. The events are appended to `$HIGDEMO_LOG` (a path on the Mac,
+/// which a simulator can write to) as they happen, so the script can act on them live: it switches the simulator to
+/// Dark Mode when asked, since only `simctl` can. They're also printed as `HIGDEMO {json}`, which xcodebuild shows
+/// once the test is over.
 @MainActor
 final class HIGTourTests: XCTestCase {
     private var app: XCUIApplication!
@@ -14,7 +17,6 @@ final class HIGTourTests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launch()
-        XCUIDevice.shared.appearance = .light
 
         let frame = app.windows.firstMatch.frame
         log(["kind": "screen", "w": Double(frame.width), "h": Double(frame.height)])
@@ -39,11 +41,11 @@ final class HIGTourTests: XCTestCase {
         search.typeText("lantern")
         pause(1.8)
 
-        caption("Hierarchy", "The town's map is the content and fills the screen. Controls float above it.")
         let lanternport = element("town-Lanternport")
         XCTAssert(lanternport.waitForExistence(timeout: 5))
         tap(lanternport)
-        pause(2.5)
+        caption("Hierarchy", "The town's map is the content and fills the screen. Controls float above it.")
+        pause(3)
 
         caption("Liquid Glass", "Used sparingly: one strip of glass for the zone filter, over the map, not in it.")
         for zone in ["Retail", "Office", "Homes"] {
@@ -64,15 +66,14 @@ final class HIGTourTests: XCTestCase {
         pause(1.2)
 
         caption("Dark Mode", "Adapts to appearance changes: the map and the glass follow the system.")
-        XCUIDevice.shared.appearance = .dark
-        pause(2.5)
+        log(["kind": "appearance", "value": "dark"])
+        pause(3.5)
 
         caption("Navigation", "Swipe from the edge to go back, as everywhere else in iOS.")
         drag(app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)),
              to: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
         pause(2.5)
 
-        XCUIDevice.shared.appearance = .light
         log(["kind": "end"])
     }
 
@@ -80,7 +81,8 @@ final class HIGTourTests: XCTestCase {
 
     /// The element with this accessibility identifier, whatever it shows up as (a list row is a cell or a button).
     private func element(_ id: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(identifier: id).firstMatch
+        let button = app.buttons[id]
+        return button.exists ? button : app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
     private func tap(_ element: XCUIElement) {
@@ -109,5 +111,18 @@ final class HIGTourTests: XCTestCase {
         event["t"] = Date().timeIntervalSince1970
         let data = try! JSONSerialization.data(withJSONObject: event, options: [.sortedKeys])
         print("HIGDEMO " + String(decoding: data, as: UTF8.self))
+        if let file {
+            file.write(data + Data("\n".utf8))
+            try? file.synchronize()
+        }
     }
+
+    /// `$HIGDEMO_LOG`, opened to append; nil when it isn't set (run from Xcode, say).
+    private lazy var file: FileHandle? = {
+        guard let path = ProcessInfo.processInfo.environment["HIGDEMO_LOG"], !path.isEmpty else { return nil }
+        FileManager.default.createFile(atPath: path, contents: nil)
+        let handle = FileHandle(forWritingAtPath: path)
+        handle?.seekToEndOfFile()
+        return handle
+    }()
 }
