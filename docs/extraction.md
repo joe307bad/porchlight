@@ -15,6 +15,8 @@ settle. The order of work is in §9.
 
 - **An extraction is a bond, not a session.** It lasts until you end it, across days and restarts. Each account can
   have **at most three** at once, and nobody can be extracted by two accounts at the same time.
+- **You choose who.** Filter the town by gender, age, household, work, pay, savings, where they live and their
+  character, then pick from the list or the map (§2.1). Gender is a new trait, drawn so that nobody's name changes.
 - **Waking them up is a scene, not a switch.** You prove it with things only the sim knows: their exact routine, their
   household's money, what their neighbour did at 8:12. Once they accept it, they're *awake*: they know there's a
   world outside, and that you're in it (§2).
@@ -52,11 +54,45 @@ The game's own player characters are a different thing: you walk around as them.
 ### 2.1 Choosing
 
 - **Anyone in a town you may enter, except children,** who already take no commands in the minds doc.
-- **Find them** by searching for a name, job or street, by tapping them on the town's map, or from the people who
-  match a filter: "works long hours", "short of money", "new in town". Each card shows what the sim knows: household,
-  job, pay, savings, usual day, and mood.
 - **Nobody already awake.** Someone else's partner shows as taken.
 - **Three at a time.** A fourth gets a clear refusal with your three listed, and the choice to release one.
+
+**Finding them.** Search by name, tap someone on the town's map, or narrow the town down with filters until you see
+who you want. Filters combine: "women in their thirties, renting alone, short of money, with a long commute".
+
+| Filter | From | Built? |
+| --- | --- | --- |
+| **Gender**: woman, man, non-binary | A new trait, below | New |
+| **Age**: a range, or bands (20s, 30s… retired) | `Person.age` | Built |
+| **Household**: living alone, a couple, a family, how many children | `Population.cs` roles and households | Built |
+| **Work**: has a job or not, where (a shop, an office, a workshop, the school…), working from home, commuting in | `Person.work` and the economy's pay by place | Built |
+| **Pay and money**: what they earn, their household's savings, how many days that would last | `Economy.cs` | Built (savings need the saved books, phase 2) |
+| **Where**: their street or part of town, near a place, near you | Their home's position | Built |
+| **Their day**: leaves early or late, works long hours, commute length, how often they go out | Today's plan | Built; steadier once habits land |
+| **Character**: spontaneous, sociable, energetic | Variety layer 1 | Needs habits (minds 1) |
+| **Mood and happiness** | Variety layer 2 and §4.2 | Needs those |
+| **Friends**: how many, and whether any are awake | Variety layer 1, and §6 | Needs habits |
+
+A filter that isn't built yet doesn't show, rather than showing nothing. **Sort** by name, age, pay, savings,
+happiness or distance. **Surprise me** picks one person from the results at random. Each card shows what the sim
+knows: name, gender, age, household, job, pay, savings, usual day and mood.
+
+**Gender is new to the sim.** Today a townsperson has a seeded name, an age, a role and a household, but no gender.
+Names are drawn from faker-js's English list, and 2,213 of its 3,005 first names are in neither its female nor its male
+list. So gender gets its own seeded draw, `{seed}::gender::{id}`, kept in step with the name:
+
+- **A name that's only in faker's female list** gives a woman, and **only in its male list** a man. That's 766 names.
+- **Every other name** is drawn: about half and half, with a small share of non-binary people ●.
+- **Nobody's name changes.** Names are already the same everywhere, every day, so we keep them as they are.
+- **Pronouns** follow from it, in the app, in Manage, and in the prompt, so the model gets them right.
+- **The town is unchanged.** Gender alone changes nobody's day, job or pay. Making it change anything would need its
+  own research and a decision.
+- How people look in the game doesn't follow gender yet. That's separate work for the game's art ●.
+
+**Reading the people is read-only and done on the server.** `GET /mp/sim/people?town=…` takes the filters and a sort
+order. It answers 50 at a time with a cursor and a total, so the app never downloads a whole town (15,567 people in
+Porchlight). Like `focus`, it's an `ASK` to the town's worker, so it never changes the town and costs nothing between
+searches.
 
 ### 2.2 The revelation
 
@@ -261,7 +297,7 @@ keeps the prototype's rules: system components first, content first, controls fl
 | iPhone tab | What's there |
 | --- | --- |
 | **Partners** | Your three slots. An empty slot is a `ContentUnavailableView` with "Wake someone" |
-| **Town** | The town's map (the prototype's `TownMap`) and a searchable list of people, with filters as search tokens |
+| **Town** | The town's map (the prototype's `TownMap`) and the list of people, with search and filters (§2.1) |
 | **Awake** | Who else is awake here (§6) |
 | **You** | Account, towns, notifications, the AI line, sign out, delete account |
 
@@ -277,6 +313,14 @@ keeps the prototype's rules: system components first, content first, controls fl
   conversation is content.
 - **At the top:** where they are and what they're doing, and money and happiness as two small gauges. Tapping them
   opens their week.
+
+**Finding someone** is the Town tab's list. The search field is `.searchable`, and each filter you pick becomes a
+token in it ("Woman", "30–39", "Short of money"), so what you're looking for stays in view and goes with one tap.
+A Filter button in the toolbar opens a sheet with a `Form`: pickers for gender and household, a two-ended range for
+age and pay, and toggles. It shows how many people match as you change it. Scopes above the list switch between
+Everyone, Working and Retired. When nothing matches, the system's empty search view says so and offers to clear the
+filters. On the map, the people who match stay lit and the rest go grey, as the prototype's zone filter does with
+buildings.
 
 **Waking someone** is a person's card (a sheet with detents), then Extract, which says how many slots you'll have
 left. The revelation opens full screen, because it's a moment of its own, and closes into the ordinary chat.
@@ -325,10 +369,10 @@ Each phase ships on its own. "Minds 1" means phase 1 of [the minds plan](townsfo
 
 | Phase | What | Needs | Done when |
 | --- | --- | --- | --- |
-| **0. Decide** | This doc's ● items; an OpenAPI contract for extractions, presence and proposals (beside `townsfolk-minds.openapi.yaml`); the revelation's beats written; the model measured on them | Nothing | The contract passes Redocly's linter; a chosen model gets 20 of 20 test revelations through without a wrong fact |
+| **0. Decide** | This doc's ● items; an OpenAPI contract for extractions, people and their filters, presence and proposals (beside `townsfolk-minds.openapi.yaml`); the revelation's beats written; the model measured on them | Nothing | The contract passes Redocly's linter; a chosen model gets 20 of 20 test revelations through without a wrong fact |
 | **1. Sign in from the app** | The URL-scheme handoff in `/auth`, the Keychain, Sign in with Apple in Keycloak, account deletion. The prototype reads your own towns | Nothing | Sign in, out and delete work on a TestFlight build on iPhone, iPad and Mac |
 | **2. Groundwork** | Habits (minds 1), commands and the input log (minds 3), saved books (economy 1), saved memory (from minds 5) | — | Each as its own doc says, and a restarted sim keeps every partner's money and memories |
-| **3. Waking someone** | The bond: an `extractions` table, the three-slot and one-account rules, release and its cooldown; the revelation; questions with facts; Partners and Town tabs | 1, 2, minds 2 | 200 test wake-ups pass; a fourth is refused; nobody is awake for two accounts; the town's traffic is unchanged by 100 open chats |
+| **3. Waking someone** | The bond: an `extractions` table, the three-slot and one-account rules, release and its cooldown; the gender trait and `GET /mp/sim/people` with its filters; the revelation; questions with facts; Partners and Town tabs | 1, 2, minds 2 | 200 test wake-ups pass; every filter's results match the sim's own count, in under 300 ms for Porchlight; a fourth is refused; nobody is awake for two accounts; the town's traffic is unchanged by 100 open chats |
 | **4. Working together** | Proposals, trust, saying no, commands from cards; notifications and the Live Activity | 3 | Over 200 approved cards, every one either happens or is refused with a reason, and none breaks a duty |
 | **5. Getting ahead** | Happiness each night; the acts in §4.3, as their economy steps land (hiring, rents, players in the economy) | 4, economy 4–7 | A year of a town with 20 scripted partners: books sum to zero every night, the inequality check passes, and partners following good plans beat sleeping neighbours on both scores on average |
 | **6. Many players** | Who's awake and presence; meeting other partners; cross-account attribution; the 2% cap; "what changed?" in the app | 4, minds 4–5 | Ten test accounts, three partners each, a week in one town: every ripple traces to its command and account, twins match 20 of 20, and no command passes the 5% cap |
@@ -365,6 +409,8 @@ needed for the minds and economy plans anyway.
 | 10 | Chat retention | 30 days |
 | 11 | Which model for inner minds? | Decide in phase 0, from the measurement |
 | 12 | Legal review of the companion-chatbot rules | Before phase 7 |
+| 13 | What share of people are non-binary? | 2%, drawn only among names faker doesn't mark as female or male |
+| 14 | Should looks in the game follow gender? | Later, as the game's own art work; the app doesn't depend on it |
 
 ## Sources
 
