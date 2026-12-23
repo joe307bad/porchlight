@@ -85,7 +85,8 @@ The towns this account may enter whose life the server runs. `running: false`: t
   "doing": "At work at Mill Street Books", "clock": "11:05 am",
   "at": [112.4, 87.1],
   "since": "2026-12-23T19:00:00Z",
-  "model": "granite-4.0-h-1b"   // the model speaking for them, or null when plain lines are used
+  "model": "granite-4.0-h-1b",  // the model speaking for them, or null when plain lines are used
+  "cooldown": 0                 // seconds until another plan can be approved
 }
 ```
 
@@ -99,7 +100,9 @@ The towns this account may enter whose life the server runs. `running: false`: t
 `{ "messages": [Message], "partner": Partner }`: your message as the server took it, then their reply (and any
 card). It can take a few seconds (the model). **429** `code: "busy"`: one at a time per player.
 
-`POST /mp/minds/partners/<id>/cards/<card id>` `{ "approve": true }` (or false) → `{ "messages": [Message], "partner": Partner }`.
+`POST /mp/minds/partners/<id>/cards/<card id>` `{ "approve": true }` (or false) → `{ "messages": [Message], "card": Card, "partner": Partner }`:
+`card` is the card as it now stands (done or refused, with `reason`); update the card already shown with it. **429**
+`code: "cooldown"` with `retryAfter` (seconds).
 
 ```jsonc
 // Message
@@ -141,4 +144,14 @@ their character's name.
 ## Limits
 
 Three partners per account; one account per partner; no children; one message at a time per player; one approved
-card per partner every 10 minutes of real time (`429`, `code: "cooldown"`, with `retryAfter` seconds).
+card per partner every 2 minutes of real time (`429`, `code: "cooldown"`, with `retryAfter` seconds). A reply takes 3–10 s
+with the model (up to 25 s from cold): show that they're thinking.
+
+## As built (and where it differs from the plan)
+
+- **They can say no before a card exists.** Asked plainly ("go home"), the sim rolls whether they're willing (trust and
+  character); unwilling, they say so and there's no card. A card you approve goes ahead if the sim can do it.
+- **The sim picks the act, not the model.** The 1B model chose acts badly in testing (a raise for "how are you
+  feeling?"), so acts come from the player's words read by the server, or from "What would you do?"; the model only
+  words the replies. Shops named in what you type ("go to Rosa's") are understood.
+- **Released partners free their slot at once** (the 24-hour wait in the plan isn't built).
