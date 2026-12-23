@@ -30,6 +30,8 @@ export const CONGESTION = 'congestion';
 
 /** The calendar's section: today, the week ahead, and the market. */
 export const CALENDAR = 'calendar';
+/** The town's economy's section. */
+export const ECONOMY = 'economy';
 
 /** How many of a section are listed at first, and how many more each "Show more" adds. */
 export const PAGE = 40;

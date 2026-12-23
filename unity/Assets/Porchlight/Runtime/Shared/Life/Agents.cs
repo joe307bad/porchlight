@@ -83,6 +83,8 @@ namespace Porchlight.Life
         /// <summary>A van on its rounds: which one (-1: not a van), and when it set off for the call it's making.</summary>
         public int van = -1;
         public long callFrom = -1;
+        /// <summary>The goods it's bringing a shop (Economy.cs), or null: any other call.</summary>
+        public GoodsOrder order;
         /// <summary>A service vehicle (TownLife.services: a bin lorry, an ambulance, a fire engine), or -1.</summary>
         public int service = -1;
         /// <summary>Its siren's going (an emergency vehicle on its way to a call): it goes on red, and drivers make way.</summary>

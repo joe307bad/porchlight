@@ -1131,6 +1131,23 @@ p {
   padding-bottom: 16px;
 }
 
+/* The town's economy (Panel.tsx EconomyView): a figure a row, today's and yesterday's. */
+.economy table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.economy th,
+.economy td {
+  padding: 3px 0 3px 8px;
+  font-weight: 400;
+  text-align: right;
+}
+.economy tbody th {
+  padding-left: 0;
+  text-align: left;
+}
+
 /* The town's calendar (Panel.tsx CalendarView): a day a line, the weekend and holidays marked. */
 .calendar-days li {
   display: flex;

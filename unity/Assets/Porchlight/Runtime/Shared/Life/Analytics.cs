@@ -262,6 +262,7 @@ namespace Porchlight.Life
                 ["mainCrossings"] = stats.mainCrossings,
                 ["hunts"] = stats.hunts,
                 ["population"] = Population(),
+                ["economy"] = economy?.Summary(),
             };
         }
 
@@ -364,6 +365,7 @@ namespace Porchlight.Life
                     }
                     : new Dictionary<string, object> { ["open"] = false, ["shut"] = td.holiday ?? "Shut today" };
             }
+            if (economy?.About(buildingId) is Dictionary<string, object> business) o["business"] = business;
             var residents = new List<Dictionary<string, object>>();
             var staff = new List<Dictionary<string, object>>();
             int residentCount = 0, staffCount = 0;

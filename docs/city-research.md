@@ -790,6 +790,8 @@ tracked in [issue #17](https://github.com/joe307bad/porchlight/issues/17).
     jams are done (#19); street flows are done (#18); the calendar and the
    market are done (#24). Other events are left.
 
+Money, goods and prices have a study of their own: [economy.md](economy.md).
+
 ---
 
 ## References

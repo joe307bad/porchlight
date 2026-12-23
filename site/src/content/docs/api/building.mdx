@@ -35,6 +35,18 @@ interface BuildingLife {
   residentCount?: number;
   staff?: Named[];
   staffCount?: number;
+  business?: {
+    payroll: number;        // a working day's pay for its staff, dollars
+    price?: number;         // the rest are a shop's: what it asks for a unit of goods, dollars
+    againstTown?: number;   // that against the town's average, %
+    stock?: number;         // units on the shelf
+    fullShelf?: number;     // units it orders up to
+    onOrder?: number;       // units on the way
+    salesToday?: number;
+    salesYesterday?: number;
+    draw?: number;          // how it's grown on people: 1 as the books opened, 0.6 to 1.6
+    local?: boolean;        // supplied by a workshop in town
+  };
   inside: { id: number; kind: string; next: string | null; to: string | null; purpose: string | null }[];
 }
 
@@ -51,6 +63,7 @@ house has no hours or sign).
 | `sign` | Its sign, enough to draw a small copy: the words, the board's shape and edge, how it's mounted, the font, and the board and ink colors. |
 | `hours` | A shop's hours today: `open` now; `opens` and `closes` as times of day; or `shut` with why ("Thanksgiving"). |
 | `residents`, `staff` | Who lives and works there, by name. Lists may be cut short: `residentCount` and `staffCount` are the totals. Click one to [focus](/docs/api/focus) them by `id`. |
+| `business` | Its books, if anyone works there. See [the town's economy](/docs/api/life#the-economy). |
 | `inside` | Who's in now, up to 50: their person `id`, `kind` (`Worker`, `Student`, `AtHome`, `CommuterIn`, `Through`), when they next go out (`next`, a time, or `null`: in for the day), and where to and why (`to`, `purpose`). |
 
 ## Showing it

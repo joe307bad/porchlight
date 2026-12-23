@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ENTITY_KINDS, POPULATION_COLUMNS, buildingFacts, buildingTitle, congestionWidth, dayLines, describeInside, hoursText, figures, heldText, holdBars, indoorRadius, indoors, marketText, ofKind, type DayEntry, type DayView, type TownLife } from '../src/life.ts';
+import { ENTITY_KINDS, POPULATION_COLUMNS, buildingFacts, buildingTitle, congestionWidth, dayLines, describeInside, dollars, economyRows, economyText, hoursText, figures, heldText, holdBars, indoorRadius, indoors, marketText, ofKind, shopLines, type DayEntry, type DayView, type TownEconomy, type TownLife } from '../src/life.ts';
 import { HIDDEN, RECORD, readRecord } from '../src/protocol.ts';
 import { buildingIndexAt } from '../src/zoning.ts';
 
@@ -223,4 +223,36 @@ test("given a long day, then all of it is listed, each place to click", () => {
   assert.equal(all[8].building, null, 'a gate: nothing to open');
   assert.equal(all[11].building, null, 'the market: nothing to open');
   assert.equal(all[12].building, 23);
+});
+
+const economy: TownEconomy = {
+  priceIndex: 101.24,
+  householdMoney: 4310,
+  shops: 33,
+  emptyShelves: 0,
+  ordersWaiting: 1,
+  ordersOnVans: 2,
+  today: { wages: 384_628, sales: 12_400, purchases: 512, wentWithout: 3, deliveries: 4, taxes: 42_799 },
+  yesterday: null,
+};
+
+test('given sums of money, then each is said in a few characters', () => {
+  assert.deepEqual([0, 6.83, 940, 4310, 12_400, 99_960, 999_600, -19_589].map(dollars), ['$0', '$6.83', '$940', '$4,310', '$12.4k', '$100k', '$1.0M', '-$19.6k']);
+});
+
+test("given a town's economy, then its figures are listed against yesterday's, if there was one", () => {
+  assert.equal(economyText(economy), 'Prices 101.2 · middle household $4,310 · 1 order waiting, 2 on vans');
+  assert.match(economyText({ ...economy, emptyShelves: 2 }), /2 of 33 shops sold out$/);
+  assert.deepEqual(economyRows(economy)[1], { label: 'Shop sales', now: '$12.4k', before: null });
+  const second = { ...economy, yesterday: { ...economy.today, sales: 74_176, wentWithout: 0 } };
+  assert.equal(economyRows(second)[1].before, '$74.2k');
+  assert.equal(economyRows(second)[3].before, '0');
+});
+
+test("given a shop's books, then its sales, prices and shelves are said; anywhere else, nothing", () => {
+  const shop = { payroll: 600, price: 6.7, againstTown: 2.4, stock: 60, fullShelf: 240, onOrder: 180, salesToday: 412, salesYesterday: 1930, draw: 1, local: true };
+  assert.deepEqual(shopLines(shop), ['Sales $412 today, $1,930 yesterday', "Prices 2% above the town's average", 'Shelves 25% full, more on the way from a workshop in town']);
+  assert.deepEqual(shopLines({ ...shop, againstTown: -0.3, stock: 0, onOrder: 0 }).slice(1), ["Prices about the town's average", 'Shelves empty']);
+  assert.deepEqual(shopLines({ payroll: 900 }), []);
+  assert.deepEqual(shopLines(undefined), []);
 });
