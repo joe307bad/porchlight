@@ -1,19 +1,20 @@
-// Draws the demo video's overlays as PNGs, natively: the touch dot, and one caption band per step, set in the
-// system font (SF Pro) with AppKit. overlay.py runs it and lays the PNGs over the recording with ffmpeg.
+// Draws the demo video's overlays as PNGs, natively: the mask that rounds the screen's corners, and one caption band
+// per step, set in the system font (SF Pro) with AppKit. overlay.py runs it and lays the PNGs over the recording.
 //
 //   xcrun swift render-overlays.swift spec.json
 //
-// spec.json: { "dir": "...", "width": 1206, "band": 420, "dot": 156,
+// spec.json: { "dir": "...", "width": 1206, "height": 2622, "radius": 165, "band": 480,
 //              "captions": [{ "title": "Hierarchy", "detail": "..." }, ...] }
-// Writes dir/dot.png and dir/caption0.png, caption1.png, ...
+// Writes dir/corners.png and dir/caption0.png, caption1.png, ...
 import AppKit
 
 struct Spec: Decodable {
     struct Caption: Decodable { var title: String; var detail: String }
     var dir: String
     var width: Int
+    var height: Int
+    var radius: Int
     var band: Int
-    var dot: Int
     var captions: [Caption]
 }
 
@@ -30,19 +31,15 @@ func png(width: Int, height: Int, to path: String, draw: (CGRect) -> Void) throw
     try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
 }
 
-// The touch indicator: a see-through dark middle in a white ring, edged dark, so it reads on light and dark alike.
-let d = CGFloat(spec.dot)
-try png(width: spec.dot, height: spec.dot, to: "\(spec.dir)/dot.png") { rect in
-    let ring = d * 0.07
-    let outer = NSBezierPath(ovalIn: rect.insetBy(dx: ring / 2 + 1, dy: ring / 2 + 1))
-    NSColor.black.withAlphaComponent(0.28).setFill()
-    outer.fill()
-    NSColor.black.withAlphaComponent(0.35).setStroke()
-    outer.lineWidth = ring + 3
-    outer.stroke()
-    NSColor.white.withAlphaComponent(0.95).setStroke()
-    outer.lineWidth = ring
-    outer.stroke()
+// The screen's corners, rounded as the device's are, in the video's background color. (It also hides the app's sync
+// mark in the top-left corner.)
+let background = NSColor(red: 0.063, green: 0.067, blue: 0.078, alpha: 1)
+try png(width: spec.width, height: spec.height, to: "\(spec.dir)/corners.png") { rect in
+    let r = CGFloat(spec.radius)
+    let outside = NSBezierPath(rect: rect)
+    outside.append(NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).reversed)
+    background.setFill()
+    outside.fill()
 }
 
 // A caption: the guideline's name, and a line or two on how the step shows it, centered in the band under the screen.
@@ -52,7 +49,7 @@ center.alignment = .center
 center.lineBreakMode = .byWordWrapping
 for (k, caption) in spec.captions.enumerated() {
     try png(width: spec.width, height: spec.band, to: "\(spec.dir)/caption\(k).png") { rect in
-        NSColor(red: 0.063, green: 0.067, blue: 0.078, alpha: 1).setFill()
+        background.setFill()
         rect.fill()
 
         let title = NSAttributedString(string: caption.title, attributes: [

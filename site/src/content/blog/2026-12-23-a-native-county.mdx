@@ -162,17 +162,25 @@ platform, because every control is the platform's own.
 
 The video is made by `mac/scripts/record-demo.sh`, and CI makes a fresh one on every change to `mac/`.
 
-1. It boots the newest iPhone simulator, sets the 9:41 status bar, and builds for testing.
-2. It starts `xcrun simctl io recordVideo` and notes the moment the first frame is captured.
-3. It runs `HIGTourTests`, an XCUITest that uses the app as a person would: pull to refresh, search, open a town,
-   try the zones, open the figures, switch to Dark Mode, swipe back. Before every touch it prints a line like
-   `HIGDEMO {"kind":"tap","x":201,"y":812,"t":1798…}`, and before each step the guideline it shows.
-4. The simulator shares the Mac's clock, so `overlay.py` can put each logged touch on the right frame. It builds one
-   ffmpeg filter graph that draws a dot at every tap, slides one along every drag, and writes the guideline under
-   the screen.
+1. It boots the newest iPhone simulator, sets the 9:41 status bar, turns off the keyboard's first-run tips, builds
+   for testing, and starts `xcrun simctl io recordVideo`.
+2. It runs `HIGTourTests`, an XCUITest that uses the app as a person would: pull to refresh, search, open a town,
+   try the zones, open the figures, switch to Dark Mode, swipe back. Each step and each touch is a line of JSON in a
+   log on the Mac. A simulator can write to the Mac's files, so the script reads the log as the tour goes. That's
+   how Dark Mode happens: the tour asks for it, and the script runs `simctl ui appearance dark`, since a test can't
+   change the system's appearance itself.
+3. The tour launches the app in a presentation mode, and only the tour does. In it, the app draws a dot on every
+   touch its window receives (the real touches, like a screen recorder's "Show Touches"), so each dot is on the
+   very frame its touch is. And as each caption is logged, the app paints a tiny square in the screen's corner, a
+   new hue for each.
+4. `overlay.py` reads that corner from every frame, and starts each caption where its hue first shows. The captions
+   and the rounded mask for the screen's corners (which also hides the square) are drawn by a few lines of AppKit in
+   the system font, and ffmpeg lays them over the recording.
 
-Touches are logged by the test rather than drawn by the app, so the app has no demo mode and no debug overlay. What
-you see is the build anyone would run.
+Why the square, and not the clock? The simulator and the Mac share a clock, so timing captions by it ought to work.
+On a quiet Mac it does. On a busy one, such as a CI runner without a real GPU, the simulator's frames reach the
+recorder late, by an amount that drifts over the run, and a caption timed by the clock ends up seconds off. Marks
+drawn in the frames themselves can't drift.
 
 ## Try it
 

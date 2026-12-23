@@ -16,6 +16,9 @@ final class HIGTourTests: XCTestCase {
     func testHIGTour() throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        // The app's presentation mode: it draws each touch, and marks each caption for the script to sync on.
+        if let path = ProcessInfo.processInfo.environment["HIGDEMO_LOG"] { app.launchEnvironment["HIGDEMO_LOG"] = path }
+        _ = file
         app.launch()
 
         let frame = app.windows.firstMatch.frame

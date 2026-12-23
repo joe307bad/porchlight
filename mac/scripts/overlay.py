@@ -1,23 +1,30 @@
 #!/usr/bin/env python3
-"""Draws the HIG tour's touches and captions over a raw simulator recording (see record-demo.sh).
+"""Puts the HIG tour's captions under a raw simulator recording (see record-demo.sh), and frames it.
 
-The UI test logs `HIGDEMO {json}` lines: a `screen` (its size in points), each `tap` and `drag` (in points), each
-`caption`, and the `end`, all stamped with the wall clock. This lines them up with the video, trims it to the tour,
-adds a band under the screen for the captions, and puts a dot on every touch: still for a tap, sliding for a drag.
+The touch dots are already in the recording: the app draws them itself in its presentation mode, on the frames the
+touches land on. What this adds is each step's caption, in a band under the screen, starting on the right frame.
 
-The dot and the captions are PNGs drawn by render-overlays.swift (AppKit, in the system font), so ffmpeg needs no
-text or drawing filters of its own: only overlay, pad and scale, which every build has.
+Finding that frame: when the tour logs a caption, the app paints a small square in the screen's top-left corner, a
+different hue for each caption (DemoMode.swift). This reads that corner from every frame of the recording and starts
+caption k where hue k first shows. (The simulator's frames can reach the recorder late, by more or less as a run
+goes on, so the wall clock alone can't place them; the clock is only the fallback.) The screen's corners are then
+rounded, which hides the square.
+
+The captions and the corner mask are PNGs drawn by render-overlays.swift (AppKit, in the system font), so ffmpeg
+needs no text filters of its own: only crop, overlay, pad and scale, which every build has.
 """
 import argparse
+import colorsys
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TAP_SECONDS = 0.55  # how long a tap's dot stays
-LEAD_IN, LEAD_OUT = 1.0, 1.5  # seconds kept before the first step and after the last
+LEAD_IN, LEAD_OUT = 1.0, 1.5  # seconds kept before the first caption and after the tour's end
+HUES = 9  # the app's sync mark cycles through this many hues (DemoMode.swift, syncHue)
 
 
 def probe(video):
@@ -46,6 +53,31 @@ def events(log):
     return found
 
 
+def marks(video, count, scale):
+    """When each caption's sync mark first shows: {caption index: seconds into the video}."""
+    size = max(2, int(4 * scale))  # inside the 6-point square, clear of its edges
+    inset = max(1, int(scale))
+    run = subprocess.run([
+        "ffmpeg", "-v", "info", "-i", video, "-an",
+        "-vf", f"crop={size}:{size}:{inset}:{inset},scale=1:1:flags=area,showinfo",
+        "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ], capture_output=True)
+    times = [float(m) for m in re.findall(rb"pts_time:\s*([0-9.]+)", run.stderr)]
+    pixels = run.stdout
+    found, want = {}, 0
+    for i, t in enumerate(times):
+        if want >= count or 3 * i + 3 > len(pixels):
+            break
+        r, g, b = (c / 255 for c in pixels[3 * i:3 * i + 3])
+        h, s, v = colorsys.rgb_to_hsv(r, g, b)
+        if s < 0.5 or v < 0.5:
+            continue  # no mark: the screen's own pixels
+        if round(h * HUES) % HUES == want % HUES:
+            found[want] = t
+            want += 1
+    return found
+
+
 def encoder():
     """libx264 where ffmpeg has it; otherwise the Mac's own hardware encoder."""
     have = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
@@ -66,74 +98,59 @@ def main():
     vw, vh, duration = probe(args.video)
     evs = events(args.log)
     screen = next((e for e in evs if e["kind"] == "screen"), None)
-    steps = [e for e in evs if e["kind"] in ("tap", "drag", "caption", "end")]
-    if not screen or not steps:
-        sys.exit("overlay: no HIGDEMO events in the test log")
-
-    # The video's zero on the wall clock: when recordVideo said it started, or else its length back from when it
-    # was stopped.
-    zero = float(args.started) if args.started else args.stopped - duration
-    if args.started:
-        # If these two differ much, the first frame wasn't when we thought.
-        print(f"overlay: recording {duration:.1f} s long, {args.stopped - zero:.1f} s from its start to its stop")
+    captions = [e for e in evs if e["kind"] == "caption"]
+    end = next((e for e in evs if e["kind"] == "end"), None)
+    if not screen or not captions:
+        sys.exit("overlay: no tour events in the log")
     scale = vw / screen["w"]
-    first = min(e["t"] for e in steps) - zero
-    last = max(e["t"] for e in steps) - zero
-    start = max(0.0, first - LEAD_IN)
-    length = min(duration - start, last - start + LEAD_OUT)
-    rel = lambda e: e["t"] - zero - start  # an event's time in the trimmed video
 
-    captions = [e for e in steps if e["kind"] == "caption"]
-    touches = [e for e in steps if e["kind"] in ("tap", "drag")]
-    dot = int(vw * 0.13) // 2 * 2
+    # Each caption's moment in the video: its sync mark, or failing that the clock, measured from the nearest
+    # caption before it that was found (or from when the recording started).
+    zero = float(args.started) if args.started else args.stopped - duration
+    found = marks(args.video, len(captions), scale)
+    print(f"overlay: found the sync marks of {len(found)} of {len(captions)} captions")
+    at = []
+    for k, c in enumerate(captions):
+        if k in found:
+            at.append(found[k])
+        elif at:
+            at.append(at[-1] + c["t"] - captions[k - 1]["t"])
+        else:
+            at.append(c["t"] - zero)
+    finish = at[-1] + ((end["t"] - captions[-1]["t"]) if end else 3.0)
+    start = max(0.0, at[0] - LEAD_IN)
+    length = min(duration - start, finish - start + LEAD_OUT)
+
     band = int(vh * 0.16) // 2 * 2
-    half = dot / 2
+    margin = int(vw * 0.05) // 2 * 2
+    radius = int(vw * 0.137)  # the screen's own corners (55 of an iPhone 17 Pro's 402 points)
 
     tmp = tempfile.mkdtemp(prefix="higdemo-")
     spec = os.path.join(tmp, "spec.json")
     with open(spec, "w") as f:
-        json.dump({"dir": tmp, "width": vw, "band": band, "dot": dot,
+        json.dump({"dir": tmp, "width": vw, "height": vh, "radius": radius, "band": band + margin,
                    "captions": [{"title": c["title"], "detail": c["detail"]} for c in captions]}, f)
     renderer = os.environ.get("OVERLAY_RENDERER", "").split() or ["xcrun", "swift", os.path.join(HERE, "render-overlays.swift")]
     subprocess.run(renderer + [spec], check=True)
 
-    # Inputs: 0 the recording, 1 the dot, then each caption.
+    # Inputs: 0 the recording, 1 the corner mask, then each caption.
     inputs = ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", args.video,
-              "-loop", "1", "-i", os.path.join(tmp, "dot.png")]
+              "-loop", "1", "-i", os.path.join(tmp, "corners.png")]
     for k in range(len(captions)):
         inputs += ["-loop", "1", "-i", os.path.join(tmp, f"caption{k}.png")]
 
-    chain = [f"[0:v]fps=30,pad=w=iw:h=ih+{band}:x=0:y=0:color=0x101114[v0]"]
-    if len(touches) > 1:
-        chain.append("[1:v]split=%d%s" % (len(touches), "".join(f"[d{k}]" for k in range(len(touches)))))
-    elif touches:
-        chain.append("[1:v]null[d0]")
+    W, H = vw + 2 * margin, vh + margin + band + margin
+    chain = [
+        "[0:v]fps=30[s0]",
+        "[s0][1:v]overlay=x=0:y=0[s1]",
+        f"[s1]pad=w={W}:h={H}:x={margin}:y={margin}:color=0x101114[v0]",
+    ]
     n = 0
-
-    def link(inputs, f):
-        nonlocal n
-        chain.append(f"[v{n}]{inputs}{f}[v{n + 1}]")
+    for k in range(len(captions)):
+        a = at[k] - start
+        b = (at[k + 1] - start) if k + 1 < len(captions) else length
+        chain.append(f"[v{n}][{k + 2}:v]overlay=x={margin}:y={margin + vh}:enable='between(t,{a:.3f},{b:.3f})'[v{n + 1}]")
         n += 1
-
-    # Captions, in the band under the screen: each stays until the next.
-    for k, c in enumerate(captions):
-        a = rel(c)
-        b = rel(captions[k + 1]) if k + 1 < len(captions) else length
-        link(f"[{k + 2}:v]", f"overlay=x=0:y={vh}:enable='between(t,{a:.3f},{b:.3f})'")
-
-    # Touches: a dot on each tap, and one that slides along each drag.
-    for k, e in enumerate(touches):
-        a = rel(e)
-        x0, y0 = e["x"] * scale - half, e["y"] * scale - half
-        if e["kind"] == "tap":
-            link(f"[d{k}]", f"overlay=x={x0:.1f}:y={y0:.1f}:enable='between(t,{a:.3f},{a + TAP_SECONDS:.3f})'")
-        else:
-            d = e.get("duration", 0.5)
-            x1, y1 = e["x1"] * scale - half, e["y1"] * scale - half
-            p = f"clip((t-{a:.3f})/{d},0,1)"
-            link(f"[d{k}]", f"overlay=x='{x0:.1f}+({x1 - x0:.1f})*{p}':y='{y0:.1f}+({y1 - y0:.1f})*{p}'"
-                            f":enable='between(t,{a:.3f},{a + d + 0.35:.3f})'")
-
     chain.append(f"[v{n}]scale=-2:'min(1920,ih)':flags=lanczos,format=yuv420p[out]")
 
     graph = os.path.join(tmp, "graph.txt")

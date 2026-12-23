@@ -8,7 +8,12 @@ struct PorchlightCountyApp: App {
         WindowGroup {
             CountyView()
                 .environment(store)
-                .task { await store.load() }
+                .task {
+                    #if os(iOS)
+                    DemoMode.start()
+                    #endif
+                    await store.load()
+                }
         }
         #if os(macOS)
         .defaultSize(width: 1100, height: 720)

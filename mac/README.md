@@ -16,8 +16,9 @@ up in the blog post [A native county, in one request](../site/src/content/blog/2
 | `PorchlightCounty/SampleCounty.json` | The towns that come with the game, as the dev server answered for them. |
 | `PorchlightCountyUITests/HIGTourTests.swift` | The tour the demo video records; each step names the guideline it shows. |
 | `scripts/record-demo.sh` | Runs the tour on a simulator and records an mp4 with touch indicators and captions. |
-| `scripts/overlay.py` | Lines the logged touches up with the recording and lays the overlays over it (ffmpeg). |
-| `scripts/render-overlays.swift` | Draws the touch dot and the captions as PNGs, in the system font (AppKit). |
+| `PorchlightCounty/DemoMode.swift` | The presentation mode the tour runs the app in: a dot on each touch, and a sync mark for each caption. |
+| `scripts/overlay.py` | Finds each caption's sync mark in the recording and lays the captions under the screen (ffmpeg). |
+| `scripts/render-overlays.swift` | Draws the captions and the screen's rounded corners as PNGs, in the system font (AppKit). |
 
 ## Running it
 
@@ -47,8 +48,13 @@ DEVICE="iPhone 17 Pro" mac/scripts/record-demo.sh out.mp4
 
 The script boots a simulator (the newest iPhone, or `$DEVICE`), sets the 9:41 status bar, builds, and starts
 `simctl io recordVideo`. Then it runs `HIGTourTests`, which drives the app the way a person would (pull to refresh,
-search, open a town, try the zone filter, open the figures, switch to Dark Mode, swipe back) and prints a
-timestamped `HIGDEMO` line for every touch and caption. `overlay.py` lines those up with the recording and draws a
-dot on each touch and the guideline under the screen.
+search, open a town, try the zone filter, open the figures, switch to Dark Mode, swipe back) and appends each step to
+`build/demo/events.jsonl` as it goes; the script switches the simulator to Dark Mode when the tour asks.
+
+The tour launches the app with `HIGDEMO_LOG` set, which turns on its presentation mode (`DemoMode.swift`, iOS only):
+it draws a dot on every real touch, and paints a small square in the screen's top-left corner, a new hue for each
+caption logged. `overlay.py` finds the frame where each hue first shows, starts that caption there, and rounds the
+screen's corners, which hides the square. Captions are timed by these marks rather than the clock because on a busy
+Mac (a CI runner) the simulator's frames reach the recorder late, by an amount that drifts.
 
 CI does the same on every change to `mac/` (`.github/workflows/mac.yml`), and keeps the mp4 as the run's artifact.
