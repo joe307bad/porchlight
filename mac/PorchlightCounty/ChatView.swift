@@ -16,7 +16,11 @@ struct ChatView: View {
     private var messages: [Message] { minds.conversations[partnerID] ?? [] }
     private var busy: Bool { minds.busy.contains(partnerID) }
     /// The suggestions to show: the choices on the newest message.
-    private var choices: [Choice] { busy ? [] : (messages.last?.choices ?? []) }
+    /// None in the chat under the revelation while it's open over it: the suggestions belong to the one in front.
+    private var choices: [Choice] {
+        if busy || (!inRevelation && minds.revelation == partnerID) { return [] }
+        return messages.last?.choices ?? []
+    }
     private var first: String { partner?.first ?? "them" }
 
     var body: some View {
