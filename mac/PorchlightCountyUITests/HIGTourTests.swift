@@ -71,8 +71,10 @@ final class HIGTourTests: XCTestCase {
         let second = app.buttons["choice-proof:money"]
         XCTAssert(second.waitForExistence(timeout: 60), "no second proof")
         pause(1.5)
-        let why = app.buttons["Why do you say that?"].firstMatch
-        if why.waitForExistence(timeout: 5) {
+        // The chat under the full-screen revelation has its own copy of each message: take the one in front.
+        let whys = app.buttons.matching(identifier: "Why do you say that?")
+        if whys.firstMatch.waitForExistence(timeout: 5),
+           let why = whys.allElementsBoundByIndex.last(where: { $0.isHittable }) {
             caption("Evidence", "Why do you say that? shows the sim's facts behind each reply.")
             tap(why)
             pause(2.5)
