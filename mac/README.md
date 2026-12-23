@@ -1,0 +1,53 @@
+# Porchlight County (Apple prototype)
+
+A deliberately tiny SwiftUI app for iPhone, iPad and the Mac: one target, one HTTP request
+(`GET /mp/traffic/county`, [docs](https://porchlight.joebad.com/docs/api/county)), and a Liquid Glass interface
+over the county's towns. It's a demo of building to Apple's
+[Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/designing-for-ios), written
+up in the blog post [A native county, in one request](../site/src/content/blog/2026-12-22-a-native-county.mdx).
+
+**Needs:** Xcode 26 (iOS 26 and macOS 26 SDKs, for Liquid Glass). No packages, no generated project.
+
+| | |
+| --- | --- |
+| `PorchlightCounty/County.swift` | The answer's types, the request, and the app's one store. |
+| `PorchlightCounty/CountyView.swift` | The split view: towns in the sidebar, search, pull to refresh. |
+| `PorchlightCounty/TownView.swift` | A town's map (a `Canvas`), the glass zone filter over it, and the figures sheet. |
+| `PorchlightCounty/SampleCounty.json` | The towns that come with the game, as the dev server answered for them. |
+| `PorchlightCountyUITests/HIGTourTests.swift` | The tour the demo video records; each step names the guideline it shows. |
+| `scripts/record-demo.sh` | Runs the tour on a simulator and records an mp4 with touch indicators and captions. |
+| `scripts/overlay.py` | Draws those indicators and captions over the raw recording (ffmpeg). |
+
+## Running it
+
+Open `PorchlightCounty.xcodeproj`, pick an iPhone simulator or **My Mac**, and run. With nothing else set it shows
+the bundled sample county.
+
+To read a real server, edit the scheme (Product ▸ Scheme ▸ Edit Scheme ▸ Run ▸ Arguments) and turn on the two
+environment variables, the same pair the Unity editor reads:
+
+- `PORCHLIGHT_ORIGIN`: the server, such as `https://porchlight.joebad.com`
+- `PORCHLIGHT_COOKIE`: `pl_session=…`, copied from a signed-in browser (devtools ▸ Application ▸ Cookies)
+
+The app sends that cookie and no `Origin` header, which is what the server's
+[two rules for /mp](https://porchlight.joebad.com/docs/signing-in#the-two-rules-for-mp) need. A shipping app would
+sign in with `ASWebAuthenticationSession` instead, which needs the server to accept a callback to the app; that's
+out of scope for a prototype.
+
+To run on a real iPhone, choose your team under Signing & Capabilities.
+
+## The demo video
+
+```sh
+brew install ffmpeg
+mac/scripts/record-demo.sh            # mac/build/demo/porchlight-county-hig.mp4
+DEVICE="iPhone 17 Pro" mac/scripts/record-demo.sh out.mp4
+```
+
+The script boots a simulator (the newest iPhone, or `$DEVICE`), sets the 9:41 status bar, builds, and starts
+`simctl io recordVideo`. Then it runs `HIGTourTests`, which drives the app the way a person would (pull to refresh,
+search, open a town, try the zone filter, open the figures, switch to Dark Mode, swipe back) and prints a
+timestamped `HIGDEMO` line for every touch and caption. `overlay.py` lines those up with the recording and draws a
+dot on each touch and the guideline under the screen.
+
+CI does the same on every change to `mac/` (`.github/workflows/mac.yml`), and keeps the mp4 as the run's artifact.

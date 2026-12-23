@@ -1,5 +1,5 @@
 import { Link, Outlet, useLocation } from 'react-router';
-import { BLOG, ROOT, SITE_NAME } from '../content.ts';
+import { BLOG, ROOT } from '../content.ts';
 
 const navClass = (on: boolean) => (on ? 'font-semibold underline' : 'underline');
 
@@ -9,11 +9,8 @@ export function Root() {
   return (
     <div className="min-h-screen">
       <header className="border-b border-gray-300">
-        <div className="mx-auto flex max-w-6xl items-center gap-6 px-4 py-3">
-          <Link to={ROOT} className="font-bold">
-            {SITE_NAME}
-          </Link>
-          <nav className="flex gap-4">
+        <div className="mx-auto flex max-w-6xl items-center gap-4 px-4 sm:gap-6 py-3">
+          <nav className="flex gap-4 whitespace-nowrap">
             <Link to={ROOT} className={navClass(!inBlog)}>
               Docs
             </Link>
@@ -22,7 +19,7 @@ export function Root() {
             </Link>
           </nav>
           {/* The game has the rest of the origin: a whole page load, not the router. */}
-          <a href="/" className="ml-auto underline">
+          <a href="/" className="ml-auto whitespace-nowrap underline">
             Play Porchlight
           </a>
         </div>

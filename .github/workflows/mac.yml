@@ -1,0 +1,63 @@
+name: Apple app
+
+# The SwiftUI prototype in mac/: one app for iPhone, iPad and the Mac that reads
+# GET /mp/traffic/county. Builds it for the Mac and for the iOS simulator, then
+# runs the HIG tour on a simulator and records it (mac/scripts/record-demo.sh):
+# the mp4, with its touch indicators and captions, is this run's artifact.
+#
+# Nothing is signed or shipped: the Mac build is unsigned, the iOS one runs
+# only in the simulator.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mac/**'
+      - '.github/workflows/mac.yml'
+  pull_request:
+    paths:
+      - 'mac/**'
+      - '.github/workflows/mac.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('mac-pr-{0}', github.ref) || 'mac' }}
+  cancel-in-progress: true
+
+jobs:
+  apple:
+    # Liquid Glass needs the iOS 26 / macOS 26 SDKs: Xcode 26.
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mac
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+
+      - name: Build for the Mac
+        run: |
+          xcodebuild build -quiet -project PorchlightCounty.xcodeproj -scheme PorchlightCounty \
+            -destination 'platform=macOS' -derivedDataPath build/DerivedData-mac CODE_SIGNING_ALLOWED=NO
+
+      - name: ffmpeg
+        run: brew install ffmpeg
+
+      - name: Record the HIG tour on the iOS simulator
+        run: scripts/record-demo.sh build/porchlight-county-hig.mp4
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: porchlight-county-hig
+          path: |
+            mac/build/porchlight-county-hig.mp4
+            mac/build/demo/test.log
+            mac/build/demo/record.log
+          if-no-files-found: warn
+          retention-days: 14
