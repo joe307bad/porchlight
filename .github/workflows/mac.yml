@@ -61,5 +61,6 @@ jobs:
             mac/build/demo/events.jsonl
             mac/build/demo/raw.mp4
             mac/build/demo/record.log
+            mac/build/demo/watch.log
           if-no-files-found: warn
           retention-days: 14

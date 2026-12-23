@@ -19,7 +19,7 @@ out="${1:-$here/build/demo/porchlight-county-hig.mp4}"
 work="$here/build/demo"
 derived="$here/build/DerivedData"
 mkdir -p "$work" "$(dirname "$out")"
-rm -f "$work/raw.mp4" "$work/test.log" "$work/events.jsonl"
+rm -f "$work/raw.mp4" "$work/test.log" "$work/events.jsonl" "$work/watch.log"
 touch "$work/events.jsonl"
 
 for tool in xcrun xcodebuild ffmpeg ffprobe python3; do
@@ -97,11 +97,19 @@ watch_events() {
     while [ "$handled" -lt "$wanted" ]; do
       handled=$((handled + 1))
       value=$(grep '"kind":"appearance"' "$work/events.jsonl" | sed -n "${handled}p" | grep -o '"value":"[a-z]*"' | cut -d'"' -f4)
-      [ -n "$value" ] && xcrun simctl ui "$udid" appearance "$value"
+      [ -n "$value" ] || continue
+      for try in 1 2 3; do
+        if xcrun simctl ui "$udid" appearance "$value"; then
+          echo "$(date +%T) appearance $value" >>"$work/watch.log"
+          break
+        fi
+        echo "$(date +%T) appearance $value failed (try $try)" >>"$work/watch.log"
+        sleep 1
+      done
     done
   done
 }
-watch_events </dev/null >/dev/null 2>&1 &
+watch_events </dev/null >>"$work/watch.log" 2>&1 &
 watcher=$!
 
 set +e

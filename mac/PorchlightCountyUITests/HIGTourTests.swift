@@ -69,11 +69,13 @@ final class HIGTourTests: XCTestCase {
         pause(1.2)
 
         caption("Dark Mode", "Adapts to appearance changes: the map and the glass follow the system.")
-        log(["kind": "appearance", "value": "dark"])
-        // The script switches the simulator; wait until the app is dark before going on.
-        let appearance = element("appearance")
-        let dark = expectation(for: NSPredicate(format: "value == 'dark'"), evaluatedWith: appearance)
-        wait(for: [dark], timeout: 30)
+        // The script switches the simulator; wait until the app is dark before going on. On a busy Mac the switch
+        // can be slow or go missing, so ask again once, and in the end go on without it rather than lose the tour.
+        for _ in 1...2 {
+            log(["kind": "appearance", "value": "dark"])
+            let dark = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'dark'"), object: element("appearance"))
+            if XCTWaiter().wait(for: [dark], timeout: 30) == .completed { break }
+        }
         pause(2.5)
 
         caption("Navigation", "Swipe from the edge to go back, as everywhere else in iOS.")
