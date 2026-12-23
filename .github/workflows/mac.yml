@@ -10,7 +10,7 @@ name: Apple app
 
 on:
   push:
-    branches: [main]
+    branches: [main, video-60fps]
     paths:
       - 'mac/**'
       - '.github/workflows/mac.yml'
