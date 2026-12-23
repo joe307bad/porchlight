@@ -53,7 +53,9 @@ export function buildingIndexAt(t: Town, x: number, y: number): number {
     g = { cell: CELL, cols, rows, cells: buckets.map((b) => Int32Array.from(b)) };
     grids.set(t, g);
   }
-  if (x < 0 || y < 0) return -1;
+  if (!(x >= 0 && y >= 0)) {
+    return -1;
+  }
   const c = Math.floor(x / g.cell), r = Math.floor(y / g.cell);
   if (c >= g.cols || r >= g.rows) return -1;
   for (const i of g.cells[r * g.cols + c]) {

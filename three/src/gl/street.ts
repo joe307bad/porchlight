@@ -22,7 +22,7 @@ const pick = <T>(list: readonly T[], h: number): T => list[Math.floor(h * list.l
 const hashOf = (a: number, b: number, c = 0) => ((Math.imul((a * 73856093) ^ (b * 19349663) ^ (c * 83492791), 2654435761) >>> 0) % 100000) / 100000;
 
 /** Heights on the ground (tiles): each lies over the one before. */
-const Y = { drive: 0.007, ao: 0.049, pavement: 0.012, kerb: 0.014, park: 0.006, pad: 0.008, rail: { ballast: 0.01, sleepers: 0.016, steel: 0.03 }, marks: 0.004, shadow: 0.05 };
+const Y = { drive: 0.007, ao: 0.049, pavement: 0.012, verge: 0.013, kerb: 0.014, park: 0.006, pad: 0.008, rail: { ballast: 0.01, sleepers: 0.016, steel: 0.03 }, marks: 0.004, shadow: 0.05 };
 
 const ASPHALT = ['#3d3f42', '#47494c', '#8e897d'] as const;
 const PAVEMENT = '#a6a298';
@@ -103,6 +103,36 @@ function offsetLine(pts: ArrayLike<number>, d: number, ox = 0, oy = 0): number[]
     ny /= l;
     out.push(x + nx * d, y + ny * d);
   }
+  return out;
+}
+
+/** A polyline with `a` tiles cut off its start and `b` off its end (empty if that's all of it). */
+function trimLine(pts: number[], a: number, b: number): number[] {
+  const n = pts.length / 2;
+  const seg: number[] = [];
+  let total = 0;
+  for (let i = 0; i + 1 < n; i++) {
+    const l = Math.hypot(pts[2 * i + 2] - pts[2 * i], pts[2 * i + 3] - pts[2 * i + 1]);
+    seg.push(l);
+    total += l;
+  }
+  if (a + b >= total - 0.05) return [];
+  const at = (d: number): [number, number, number] => {
+    let acc = 0;
+    for (let i = 0; i < seg.length; i++) {
+      if (acc + seg[i] >= d) {
+        const f = seg[i] > 0 ? (d - acc) / seg[i] : 0;
+        return [pts[2 * i] + (pts[2 * i + 2] - pts[2 * i]) * f, pts[2 * i + 1] + (pts[2 * i + 3] - pts[2 * i + 1]) * f, i];
+      }
+      acc += seg[i];
+    }
+    return [pts[2 * n - 2], pts[2 * n - 1], seg.length - 1];
+  };
+  const [sx, sy, si] = at(a);
+  const [ex, ey, ei] = at(total - b);
+  const out = [sx, sy];
+  for (let i = si + 1; i <= ei; i++) out.push(pts[2 * i], pts[2 * i + 1]);
+  out.push(ex, ey);
   return out;
 }
 
@@ -387,6 +417,15 @@ function buildingMaterial(): THREE.ShaderMaterial {
           }
           vec3 trim = lit(style == 2 ? vec3(0.85, 0.85, 0.82) : vColor * 1.25, n, ao);
           col = mix(wall, trim, frame * detail);
+          // Shutters either side of a house's windows (on about half the houses, each its own colour).
+          float hh = hash12(floor(vColor.rg * 255.0) + floor(vColor.b * 97.0));
+          if (style == 2 && hh > 0.45) {
+            float sh = step(w.z * 0.5 + 0.035, abs(cu)) * step(abs(cu), w.z * 0.5 + 0.13) * step(-0.02, cy) * step(cy, w.w + 0.02) * topOk * step(0.0, lu) * step(lu, cells * w.x);
+            vec3 shc = hh > 0.8 ? vec3(0.05, 0.08, 0.04) : hh > 0.65 ? vec3(0.04, 0.05, 0.1) : hh > 0.55 ? vec3(0.12, 0.03, 0.025) : vec3(0.03, 0.03, 0.03);
+            // Louvres.
+            shc *= 0.8 + 0.4 * step(0.5, fract(y * 60.0));
+            col = mix(col, lit(shc, n, ao), sh * detail);
+          }
           // Far off, windows are a share of the wall's colour, not a pattern that shimmers.
           float share = style == 5 ? 0.75 : style == 6 ? 0.05 : (w.z * w.w) / (w.x * w.y);
           vec3 avgGlass = glass(n, v, vec2(0.0), style == 5 ? 1.0 : 0.0) * 0.8;
@@ -640,7 +679,15 @@ export function buildStreet(map: CountyMap, still: Still): Street {
         grid.line(pts, width / 2 + (kind === 2 ? 0.1 : 0.15), G.road);
         if (kind < 2) {
           grid.line(pts, width / 2 + 0.9, G.verge);
-          under.line(pts, width / 2 + 0.55, 0, Y.pavement, C(PAVEMENT));
+          under.line(pts, width / 2 + 0.62, 0, Y.pavement, C(PAVEMENT));
+          // Residential streets: a strip of grass between the kerb and the pavement (stopping short of junctions,
+          // where the pavements meet).
+          if (kind === 1) {
+            const cutA = (ends.get(key(pts[0], pts[1])) ?? 0) >= 2 ? width / 2 + 2.2 : 0;
+            const cutB = (ends.get(key(pts[pts.length - 2], pts[pts.length - 1])) ?? 0) >= 2 ? width / 2 + 2.2 : 0;
+            const v = trimLine(pts, cutA, cutB);
+            if (v.length >= 4) under.line(v, width / 2 + 0.3, 0, Y.verge, C('#5b8238'), false);
+          }
           under.line(pts, width / 2 + 0.07, 0, Y.kerb, C(KERB));
         }
         top.line(pts, width / 2, 0, [0.03, 0.025, 0.02][kind], C(ASPHALT[kind]));
@@ -1178,8 +1225,8 @@ export function buildStreet(map: CountyMap, still: Still): Street {
       const pts: number[] = [];
       for (let i = 2; i + 1 < r.length; i += 2) pts.push(t.x0 + r[i], t.y0 + r[i + 1]);
       for (const side of [1, -1]) {
-        const line = offsetLine(pts, side * (r[1] / 2 + 0.75));
-        const lampLine = offsetLine(pts, side * (r[1] / 2 + 0.28));
+        const line = offsetLine(pts, side * (r[1] / 2 + (kind === 1 ? 0.19 : 0.75)));
+        const lampLine = offsetLine(pts, side * (r[1] / 2 + (kind === 1 ? 0.22 : 0.28)));
         let along = 0;
         for (let k = 0; k + 3 < line.length; k += 2) {
           const len = Math.hypot(line[k + 2] - line[k], line[k + 3] - line[k + 1]);
@@ -1187,7 +1234,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
             const at = along + s;
             const f = s / len;
             const x = line[k] + (line[k + 2] - line[k]) * f, y = line[k + 1] + (line[k + 3] - line[k + 1]) * f;
-            if (kind === 1 && Math.abs((at % 4.5) - 2.2) < 0.25 && free(x, y, G.road | G.building | G.rail)) trees.push(x, y, rand() * 6.28, (rand() * 1e5) | 0);
+            if (kind === 1 && Math.abs((at % 4.5) - 2.2) < 0.25 && at > r[1] + 2.5 && free(x, y, G.building | G.rail)) trees.push(x, y, rand() * 6.28, (rand() * 1e5) | 0);
             if (side > 0 && Math.abs((at % 35) - 17) < 0.25) {
               const hx = lampLine[k] + (lampLine[k + 2] - lampLine[k]) * f, hy = lampLine[k + 1] + (lampLine[k + 3] - lampLine[k + 1]) * f;
               if (free(hx, hy, G.road | G.building)) hydrants.push(hx, hy, rand() * 6.28, 0);
@@ -1262,23 +1309,29 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     grassLayer.dispose();
     grassMat.dispose();
   });
-  const towns = map.towns;
-  const lawnAt = (x: number, y: number) => (grid.get(x, y) & (G.road | G.building | G.rail | G.verge)) === 0 && towns.some((t) => x > t.x0 && y > t.y0 && x < t.x0 + t.width && y < t.y0 + t.height);
   const grassAt = { x: Infinity, y: Infinity };
+  const notLawn = G.road | G.building | G.rail | G.verge;
   const regrow = (cx: number, cy: number) => {
     grassAt.x = cx;
     grassAt.y = cy;
     grassLayer.begin();
-    const i0 = Math.floor((cx - GRASS_R) / GRASS_STEP), i1 = Math.ceil((cx + GRASS_R) / GRASS_STEP);
-    const j0 = Math.floor((cy - GRASS_R) / GRASS_STEP), j1 = Math.ceil((cy + GRASS_R) / GRASS_STEP);
-    for (let j = j0; j <= j1; j++)
-      for (let i = i0; i <= i1; i++) {
-        const h = hashOf(i, j, 3);
-        const x = (i + h) * GRASS_STEP, y = (j + hashOf(j, i, 5)) * GRASS_STEP;
-        if ((x - cx) * (x - cx) + (y - cy) * (y - cy) > GRASS_R * GRASS_R) continue;
-        if (!lawnAt(x, y)) continue;
-        grassLayer.push(x, y, h * 6.28, (h * 1e5) | 0);
-      }
+    // Only in a town (the farmland has its own crops); the patch is small, so at most a town or two.
+    const near = map.towns.filter((t) => cx + GRASS_R > t.x0 && cy + GRASS_R > t.y0 && cx - GRASS_R < t.x0 + t.width && cy - GRASS_R < t.y0 + t.height);
+    if (near.length > 0) {
+      const i0 = Math.floor((cx - GRASS_R) / GRASS_STEP), i1 = Math.ceil((cx + GRASS_R) / GRASS_STEP);
+      const j0 = Math.floor((cy - GRASS_R) / GRASS_STEP), j1 = Math.ceil((cy + GRASS_R) / GRASS_STEP);
+      const r2 = GRASS_R * GRASS_R;
+      for (let j = j0; j <= j1; j++)
+        for (let i = i0; i <= i1; i++) {
+          const h = hashOf(i, j, 3);
+          const x = (i + h) * GRASS_STEP, y = (j + hashOf(j, i, 5)) * GRASS_STEP;
+          if ((x - cx) * (x - cx) + (y - cy) * (y - cy) > r2) continue;
+          if ((grid.get(x, y) & notLawn) !== 0) continue;
+          let inTown = false;
+          for (const t of near) if (x > t.x0 && y > t.y0 && x < t.x0 + t.width && y < t.y0 + t.height) inTown = true;
+          if (inTown) grassLayer.push(x, y, h * 6.28, (h * 1e5) | 0);
+        }
+    }
     grassLayer.end();
     grassMat.uniforms.uCenter.value.set(cx, cy, GRASS_R);
   };
@@ -1291,7 +1344,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
       const scale = [0.4, 0.65, 1][q];
       // The camera's patch of grass (none at the lowest quality).
       if (q === 0) grassLayer.mesh.visible = false;
-      else if (Math.hypot(x - grassAt.x, y - grassAt.y) > 0.8) regrow(x, y);
+      else if (Math.hypot(x - grassAt.x, y - grassAt.y) > 1.6) regrow(x, y);
       else grassLayer.mesh.visible = grassLayer.count > 0;
       sky.position.copy(camera.position);
       for (const { list, layer, far, near, reach } of layers) {
