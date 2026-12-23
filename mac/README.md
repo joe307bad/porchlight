@@ -11,7 +11,13 @@ up in the blog post [She just found out her town isn't real](../site/src/content
 | | |
 | --- | --- |
 | `PorchlightCounty/County.swift` | The answer's types, the request, and the app's one store. |
-| `PorchlightCounty/CountyView.swift` | The split view: towns in the sidebar, search, pull to refresh. |
+| `PorchlightCounty/CountyView.swift` | The county's towns: a list with search and pull to refresh, pushing each town's map. |
+| `PorchlightCounty/MainView.swift` | After signing in: tabs on an iPhone (Partners, People, Awake, County), a sidebar on an iPad and a Mac. |
+| `PorchlightCounty/Minds.swift` | The extraction game's contract (`/mp/minds`, [docs/extraction-contract.md](../docs/extraction-contract.md)): its types, the `MindsService` protocol, and `LiveMinds`, the server. |
+| `PorchlightCounty/SampleMinds.swift` | The sample town that answers as the server would, for Look Around First and the HIG tour. |
+| `PorchlightCounty/MindsStore.swift` | Partners, conversations and where the app is showing. |
+| `PorchlightCounty/PeopleView.swift` | Finding someone: the searchable list with filter tokens, the filter sheet, and a person's card with Extract. |
+| `PorchlightCounty/ChatView.swift` | The revelation (full screen) and the chat: bubbles, "Why do you say that?", proposal cards, the glass bar, the header's gauges, and the partner's details. |
 | `PorchlightCounty/Account.swift` | Signing in: the system's sign-in sheet, the server's one-time code, the session in the Keychain, and which servers a build may use. |
 | `PorchlightCounty/SignInView.swift` | The sign-in screen, with the server menu in test builds. |
 | `PorchlightCounty/TownView.swift` | A town's map (a `Canvas`), the glass zone filter over it, and the figures sheet. |
@@ -49,6 +55,18 @@ Run ▸ Arguments):
 
 To run on a real iPhone, choose your team under Signing & Capabilities.
 
+## Extraction
+
+Once signed in, the app plays [extraction](../docs/extraction.md) against the server's `/mp/minds` routes: choose a
+town and someone in it, wake them with proofs only the sim could know, agree a goal, and work towards money and a
+happy life through their chat, approving or declining the plans they propose. Up to three partners at once.
+
+**Look Around First** and the HIG tour use `SampleMinds` instead: a dozen of Lanternport's people, written by hand,
+with a canned revelation and canned replies and cards. Nothing there reaches a server.
+
+On a Mac (and an iPad with a keyboard), ⌘1 to ⌘3 open your partners, ⌘↩ sends, ⌘R refreshes, and ⇧⌘N goes to the
+people to wake someone.
+
 ## The demo video
 
 ```sh
@@ -58,8 +76,9 @@ DEVICE="iPhone 17 Pro" mac/scripts/record-demo.sh out.mp4
 ```
 
 The script boots a simulator (the newest iPhone, or `$DEVICE`), sets the 9:41 status bar, builds, and starts
-`simctl io recordVideo`. Then it runs `HIGTourTests`, which drives the app the way a person would (pull to refresh,
-search, open a town, try the zone filter, open the figures, switch to Dark Mode, swipe back) and appends each step to
+`simctl io recordVideo`. Then it runs `HIGTourTests`, which drives the app the way a person would (the empty partners, the town's
+people, a filter, a person's card, Extract, two proofs, a goal, a question, approving a card, the gauges, then a town's
+map, the zone filter, Dark Mode and swiping back) and appends each step to
 `build/demo/events.jsonl` as it goes; the script switches the simulator to Dark Mode when the tour asks.
 
 The tour launches the app with `HIGDEMO_LOG` set, which turns on its presentation mode (`DemoMode.swift`, iOS only):
