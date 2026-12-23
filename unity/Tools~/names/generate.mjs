@@ -13,6 +13,10 @@ import { faker } from '@faker-js/faker/locale/en';
 const person = faker.rawDefinitions.person;
 const first = [...new Set(person.first_name.generic)];
 const last = [...new Set(person.last_name.generic)];
+// Each first name's gender as faker lists it: f only in its female list, m only in its male list, n neither or both
+// (most of them: the person's own draw decides, PersonNames.GenderOf).
+const female = new Set(person.first_name.female), male = new Set(person.first_name.male);
+const genders = first.map((n) => (female.has(n) && !male.has(n) ? 'f' : male.has(n) && !female.has(n) ? 'm' : 'n')).join('');
 const list = (xs) => xs.map((s) => JSON.stringify(s)).reduce((lines, s) => {
   const l = lines[lines.length - 1];
   if (l.length + s.length + 2 > 116) lines.push(s + ',');
@@ -32,6 +36,10 @@ namespace Porchlight.Life
         {
 ${list(first)}
         };
+
+        /// <summary>FIRST's genders, one letter each in its order: f (only in faker's female list), m (only its male), n.</summary>
+        static readonly string FIRST_GENDERS =
+${genders.match(/.{1,100}/g).map((l) => `            "${l}"`).join(' +\n')};
 
         static readonly string[] LAST =
         {

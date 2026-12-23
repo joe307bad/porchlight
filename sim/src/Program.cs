@@ -341,6 +341,7 @@ namespace Porchlight.Sim
                 }
                 else if (q.kind == "focus-car" || q.kind == "focus-person") answer = town.Focus(q.kind == "focus-car", q.by == "slot", q.i);
                 else if (q.kind == "ground") answer = town.Ground();
+                else if (q.kind == "people" || q.kind == "mind" || q.kind == "order") answer = town.Minds(q.kind, q.i, q.query, q.act, q.place, q.value);
                 else if (q.kind == "signals") answer = town.Signals(q.i == 1);
                 else if (q.kind == "congestion") answer = town.Congestion(q.i);
                 else if (q.kind == "brief-car" || q.kind == "brief-person") answer = town.Focus(q.kind == "brief-car", q.by == "slot", q.i, brief: true);
@@ -366,6 +367,12 @@ namespace Porchlight.Sim
             public int i { get; set; }
             /// <summary>focus-*: "slot" (`i` is where it's drawn: a car's or person's place in the tick's records) or "id" (who: the town's life's own).</summary>
             public string by { get; set; }
+            /// <summary>people: the search (Minds.cs).</summary>
+            public Porchlight.Life.PeopleQuery query { get; set; }
+            /// <summary>order: the act, where (zoning's index; -1: none), and restore's figures.</summary>
+            public string act { get; set; }
+            public int place { get; set; } = -1;
+            public Dictionary<string, double> value { get; set; }
             /// <summary>home-rail: an account's county, every town in it.</summary>
             public List<PlacedSpec> county { get; set; }
         }

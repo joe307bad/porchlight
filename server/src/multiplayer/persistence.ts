@@ -16,7 +16,7 @@ import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import type { ClientInfo, SessionEnd } from './telemetry.ts';
-import { accountUnlocks, characterState, characters, homes, missionCompletions, missionRecords, notices, players, sessions, townDrafts, townRevisions, towns } from './tables.ts';
+import { accountUnlocks, characterState, characters, homes, missionCompletions, missionRecords, notices, partners, players, sessions, townDrafts, townRevisions, towns } from './tables.ts';
 
 export interface Account {
   id: string;
@@ -292,6 +292,30 @@ export function rehouse<K>(households: { key: K; x: number; y: number }[], house
   return out;
 }
 
+/** A townsperson an account has woken (tables.ts `partners`); `data` is the bond (minds/). */
+export interface PartnerRow {
+  id: string;
+  accountId: string;
+  townKey: string;
+  person: number;
+  name: string;
+  data: Record<string, unknown>;
+  createdAt: string;
+}
+
+/** The most townsfolk one account can have awake at once (docs/extraction.md). */
+export const MAX_PARTNERS = 3;
+
+export class PartnerError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(message: string, status: number, code: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export interface Persistence {
   /** Migrated and reachable at least once: until then joins are refused. */
   readonly ready: boolean;
@@ -305,6 +329,16 @@ export interface Persistence {
   character(accountId: string, characterId: string): Promise<CharacterInfo | null>;
   loadState(characterId: string): Promise<SavedState | null>;
   save(rows: Snapshot[]): Promise<void>;
+  /** The account's partners, oldest first. */
+  partners(accountId: string): Promise<PartnerRow[]>;
+  /** Everyone awake in a town (or every town: null), anyone's. */
+  partnersIn(townKey: string | null): Promise<PartnerRow[]>;
+  /** Wake someone: PartnerError 409 `limit` (MAX_PARTNERS already) or `taken` (someone else's). */
+  addPartner(accountId: string, townKey: string, person: number, name: string, data: Record<string, unknown>): Promise<PartnerRow>;
+  /** Keep a partner's bond. */
+  savePartner(id: string, data: Record<string, unknown>): Promise<void>;
+  /** Let them go back to sleep; false if they weren't this account's. */
+  releasePartner(accountId: string, id: string): Promise<boolean>;
   /** What the account has unlocked, in the order it did. */
   unlocks(accountId: string): Promise<string[]>;
   /** Keep that the account has unlocked `what` (once). */
@@ -540,6 +574,33 @@ export class PgPersistence implements Persistence {
       .from(characterState)
       .where(eq(characterState.characterId, characterId));
     return r ?? null;
+  }
+
+  async partners(accountId: string): Promise<PartnerRow[]> {
+    const rows = await this.db.select().from(partners).where(eq(partners.playerId, accountId)).orderBy(asc(partners.createdAt));
+    return rows.map(partnerRow);
+  }
+
+  async partnersIn(townKey: string | null): Promise<PartnerRow[]> {
+    const rows = townKey === null ? await this.db.select().from(partners) : await this.db.select().from(partners).where(eq(partners.townKey, townKey));
+    return rows.map(partnerRow);
+  }
+
+  async addPartner(accountId: string, townKey: string, person: number, name: string, data: Record<string, unknown>): Promise<PartnerRow> {
+    const [{ n }] = await this.db.select({ n: count() }).from(partners).where(eq(partners.playerId, accountId));
+    if (n >= MAX_PARTNERS) throw new PartnerError(`You can have ${MAX_PARTNERS} people awake at once. Release one first.`, 409, 'limit');
+    const rows = await this.db.insert(partners).values({ playerId: accountId, townKey, person, name, data }).onConflictDoNothing().returning();
+    if (rows.length === 0) throw new PartnerError('Someone else has woken them already.', 409, 'taken');
+    return partnerRow(rows[0]);
+  }
+
+  async savePartner(id: string, data: Record<string, unknown>): Promise<void> {
+    await this.db.update(partners).set({ data, updatedAt: new Date() }).where(eq(partners.id, id));
+  }
+
+  async releasePartner(accountId: string, id: string): Promise<boolean> {
+    const rows = await this.db.delete(partners).where(and(eq(partners.id, id), eq(partners.playerId, accountId))).returning({ id: partners.id });
+    return rows.length > 0;
   }
 
   async unlocks(accountId: string): Promise<string[]> {
@@ -1086,6 +1147,41 @@ export class MemoryPersistence implements Persistence {
     }
   }
 
+  readonly partnerRows: PartnerRow[] = [];
+
+  async partners(accountId: string): Promise<PartnerRow[]> {
+    this.check();
+    return this.partnerRows.filter((p) => p.accountId === accountId).map((p) => structuredClone(p));
+  }
+
+  async partnersIn(townKey: string | null): Promise<PartnerRow[]> {
+    this.check();
+    return this.partnerRows.filter((p) => townKey === null || p.townKey === townKey).map((p) => structuredClone(p));
+  }
+
+  async addPartner(accountId: string, townKey: string, person: number, name: string, data: Record<string, unknown>): Promise<PartnerRow> {
+    this.check();
+    if (this.partnerRows.filter((p) => p.accountId === accountId).length >= MAX_PARTNERS) throw new PartnerError(`You can have ${MAX_PARTNERS} people awake at once. Release one first.`, 409, 'limit');
+    if (this.partnerRows.some((p) => p.townKey === townKey && p.person === person)) throw new PartnerError('Someone else has woken them already.', 409, 'taken');
+    const row: PartnerRow = { id: crypto.randomUUID(), accountId, townKey, person, name, data: structuredClone(data), createdAt: new Date().toISOString() };
+    this.partnerRows.push(row);
+    return structuredClone(row);
+  }
+
+  async savePartner(id: string, data: Record<string, unknown>): Promise<void> {
+    this.check();
+    const row = this.partnerRows.find((p) => p.id === id);
+    if (row) row.data = structuredClone(data);
+  }
+
+  async releasePartner(accountId: string, id: string): Promise<boolean> {
+    this.check();
+    const k = this.partnerRows.findIndex((p) => p.id === id && p.accountId === accountId);
+    if (k < 0) return false;
+    this.partnerRows.splice(k, 1);
+    return true;
+  }
+
   async unlocks(accountId: string): Promise<string[]> {
     this.check();
     return (this.accountUnlocks.get(accountId) ?? []).map((u) => u.what);
@@ -1371,4 +1467,8 @@ export class MemoryPersistence implements Persistence {
   }
 
   async close(): Promise<void> {}
+}
+
+function partnerRow(r: typeof partners.$inferSelect): PartnerRow {
+  return { id: r.id, accountId: r.playerId, townKey: r.townKey, person: r.person, name: r.name, data: (r.data ?? {}) as Record<string, unknown>, createdAt: r.createdAt.toISOString() };
 }
