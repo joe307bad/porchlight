@@ -242,6 +242,26 @@ export function grassModel(): THREE.BufferGeometry {
   return b.build();
 }
 
+/** A fire hydrant, 0.2 tiles tall: red (paint), its caps metal (5). */
+export function hydrantModel(): THREE.BufferGeometry {
+  const b = new ModelBuilder();
+  b.shadow(0.06, 0.06);
+  b.add(new THREE.CylinderGeometry(0.035, 0.04, 0.16, 8), M().makeTranslation(0, 0.08, 0), 0);
+  b.add(new THREE.SphereGeometry(0.036, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), M().makeTranslation(0, 0.16, 0), 0);
+  b.add(new THREE.CylinderGeometry(0.014, 0.014, 0.1, 6).rotateX(Math.PI / 2), M().makeTranslation(0, 0.11, 0), PART.metal);
+  return b.build();
+}
+
+/** A mailbox on its post, 0.3 tiles up: the box (paint), the post (1), the flag (4). */
+export function mailboxModel(): THREE.BufferGeometry {
+  const b = new ModelBuilder();
+  b.box(-0.012, 0.012, 0, 0.26, -0.012, 0.012, 1);
+  b.box(-0.06, 0.06, 0.26, 0.31, -0.028, 0.028, 0);
+  b.add(new THREE.CylinderGeometry(0.028, 0.028, 0.12, 8, 1, false, 0, Math.PI).rotateZ(Math.PI / 2), M().makeTranslation(0, 0.31, 0), 0);
+  b.box(-0.02, -0.014, 0.3, 0.36, 0.028, 0.034, 4);
+  return b.build();
+}
+
 /** A street lamp, 2 tiles tall, its arm reaching +x over the road: post (metal), lamp (3). */
 export function lampModel(): THREE.BufferGeometry {
   const b = new ModelBuilder();
@@ -397,7 +417,12 @@ export function streetMaterial(o: StreetOpts): THREE.ShaderMaterial {
         #ifdef TREE
           float sc = mix(uTreeSize.x, uTreeSize.y, hash11(seed * 91.7));
           p *= sc;
-          if (aPart < 0.5) p.x += sin(uTime * 1.1 + aInst.x * 0.37 + aInst.y * 0.23) * 0.025 * p.y;
+          if (aPart < 0.5) {
+            // Lumps in the crown (each tree its own), and a sway in the wind.
+            vec3 q = position * 5.0 + seed * 17.0;
+            p += normal * (vnoise(q.xy + q.z) * 0.22 - 0.09) * sc;
+            p.x += sin(uTime * 1.1 + aInst.x * 0.37 + aInst.y * 0.23) * 0.025 * p.y;
+          }
         #endif
         #ifdef GRASS
           float edge = length(aInst.xy - uCenter.xy) / uCenter.z;

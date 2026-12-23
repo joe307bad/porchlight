@@ -14,7 +14,7 @@ import type { CountyMap } from '../api.ts';
 import { buildingIndexAt } from '../geo.ts';
 import { ENV, GLSL_COMMON, GLSL_OUT, SUN, fogUniforms, makeSky } from './env.ts';
 import { InstancedLayer, RibbonBuilder } from './layers.ts';
-import { CAR_PAINTS, FIRS, LEAVES, carModel, firModel, grassModel, lampModel, streetMaterial, treeModel } from './models.ts';
+import { CAR_PAINTS, FIRS, LEAVES, carModel, firModel, grassModel, hydrantModel, lampModel, mailboxModel, streetMaterial, treeModel } from './models.ts';
 import type { Still } from './still.ts';
 
 const C = (hex: string) => new THREE.Color(hex);
@@ -797,7 +797,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     }
     return false;
   };
-  const parked: number[] = [];
+  const parked: number[] = [], hydrants: number[] = [], mailboxes: number[] = [];
   /** The side of a footprint facing the nearest street (its middle and outward normal), or null if none is near. */
   const streetSide = (ax: number, az: number, bx: number, bz: number): [number, number, number, number] | null => {
     const mx = (ax + bx) / 2, mz = (az + bz) / 2;
@@ -887,6 +887,16 @@ export function buildStreet(map: CountyMap, still: Still): Street {
             parked.push(cx + nx * 0.25, cz + nz * 0.25, Math.atan2(nz, nx) + (r2 < 0.5 ? 0 : Math.PI), (r1 * 1e5) | 0);
             break;
           }
+        }
+        // A mailbox at the end of the path, by the pavement.
+        {
+          const [x, z, nx, nz] = door;
+          for (let d = 0.3; d < 5; d += 0.15)
+            if ((grid.get(x + nx * d, z + nz * d) & (G.road | G.verge)) !== 0) {
+              const tx = -nz, tz = nx;
+              if (d > 0.5) mailboxes.push(x + nx * (d - 0.2) + tx * 0.35, z + nz * (d - 0.2) + tz * 0.35, Math.atan2(nz, nx), (r1 * 1e5) | 0);
+              break;
+            }
         }
         // A picket fence along the front, where the lawn meets the pavement: a gap for the path and the drive.
         if (r2 > 0.15) {
@@ -1178,6 +1188,10 @@ export function buildStreet(map: CountyMap, still: Still): Street {
             const f = s / len;
             const x = line[k] + (line[k + 2] - line[k]) * f, y = line[k + 1] + (line[k + 3] - line[k + 1]) * f;
             if (kind === 1 && Math.abs((at % 4.5) - 2.2) < 0.25 && free(x, y, G.road | G.building | G.rail)) trees.push(x, y, rand() * 6.28, (rand() * 1e5) | 0);
+            if (side > 0 && Math.abs((at % 35) - 17) < 0.25) {
+              const hx = lampLine[k] + (lampLine[k + 2] - lampLine[k]) * f, hy = lampLine[k + 1] + (lampLine[k + 3] - lampLine[k + 1]) * f;
+              if (free(hx, hy, G.road | G.building)) hydrants.push(hx, hy, rand() * 6.28, 0);
+            }
             if (Math.abs(((at + (side > 0 ? 0 : 4.5)) % 9) - 4.5) < 0.25) {
               const lx = lampLine[k] + (lampLine[k + 2] - lampLine[k]) * f, ly = lampLine[k + 1] + (lampLine[k + 3] - lampLine[k + 1]) * f;
               // The arm reaches over the road: facing back toward its middle.
@@ -1224,6 +1238,8 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     { list: Float32Array.from(trees), layer: new InstancedLayer(treeModel(), leaf, 2048), far: new InstancedLayer(treeModel(true), leaf, 4096), near: 45, reach: 230 },
     { list: Float32Array.from(firs), layer: new InstancedLayer(firModel(), fir, 2048), far: new InstancedLayer(firModel(true), fir, 4096), near: 45, reach: 230 },
     { list: Float32Array.from(lamps), layer: new InstancedLayer(lampModel(), lampMat, 1024), far: null, near: 150, reach: 150 },
+    { list: Float32Array.from(hydrants), layer: new InstancedLayer(hydrantModel(), streetMaterial({ paint: 'palette', palette: ['#b3261e'], parts: ['#333', '#333', '#333', '#333', '#c9c9c4', '#fff'] }), 256), far: null, near: 60, reach: 60 },
+    { list: Float32Array.from(mailboxes), layer: new InstancedLayer(mailboxModel(), streetMaterial({ paint: 'hash', paints: ['#2a2c30', '#2a2c30', '#3b5f8a', '#7a1f1f', '#e8e6df', '#2f4f3a'], parts: ['#5a4632', '#333', '#333', '#c8312a', '#555', '#fff'] }), 512), far: null, near: 50, reach: 50 },
     { list: Float32Array.from(parked), layer: new InstancedLayer(carModel(), carMat, 512), far: new InstancedLayer(carModel(true), carMat, 1024), near: 45, reach: 160 },
   ];
   for (const l of layers) {
