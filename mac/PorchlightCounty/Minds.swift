@@ -555,6 +555,8 @@ final class LiveMinds: MindsService {
     // MARK: The one request
 
     private struct Empty: Decodable {}
+    /// The server's error body.
+    private struct Problem: Decodable { var error: String?; var code: String?; var retryAfter: Int? }
     private struct NoBody: Encodable {}
 
     private func call<T: Decodable>(_ method: String, _ path: String, query: [(String, String)] = []) async throws -> T {
@@ -583,7 +585,6 @@ final class LiveMinds: MindsService {
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            struct Problem: Decodable { var error: String?; var code: String?; var retryAfter: Int? }
             let problem = try? JSONDecoder().decode(Problem.self, from: data)
             throw MindsError(status: status, message: problem?.error ?? MindsError.words(for: status),
                              code: problem?.code, retryAfter: problem?.retryAfter)
