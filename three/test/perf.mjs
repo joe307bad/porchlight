@@ -120,7 +120,7 @@ try {
       g.input.y = g.input.x = 0;
       g.input.sprint = false;
       g.body.mode = 'train';
-      g.aboard = { k: 0, u: 9, v: 1 };
+      g.aboard = { k: 0, u: 9.5, v: 1.5, yaw: 0, vu: 0, vv: 0 };
     },
   };
   for (const [name, set] of Object.entries(plays)) {

@@ -47,6 +47,9 @@ const WHY: Record<number, string> = {
   4102: 'That character is being played on another device.',
 };
 
+/** How long a join may take before it's given up on (ms). */
+const JOIN_TIMEOUT_MS = 20_000;
+
 export class Net {
   onStatus: (s: NetStatus) => void = () => {};
   onSpawn: (place: RoomPlace, s: Spawn) => void = () => {};
@@ -58,6 +61,12 @@ export class Net {
 
   private readonly client = isMock() ? null : new Client(`${location.origin}/mp`);
   private room: Room | null = null;
+
+  /** What a player in our room says they ride (the room's state): a driver's session, "train:<g>:<u>:<v>", or "". */
+  rideOf(sid: string): string {
+    const st = this.room?.state as { players?: { get(k: string): { ride?: string } | undefined } } | undefined;
+    return st?.players?.get(sid)?.ride ?? '';
+  }
   place: RoomPlace | null = null;
   private joining: RoomPlace | null = null;
   private joinAt = 0;
@@ -103,7 +112,23 @@ export class Net {
     if (arrive) options.arrive = { x: round(arrive.x - place.ox), y: round(arrive.lift), z: round(arrive.y - place.oy), yaw: arrive.yaw };
     let room: Room;
     try {
-      room = await this.client.joinOrCreate('city', options);
+      // The SDK can leave a join hanging when its socket's closed under it (4002): given up on after a while.
+      const join = this.client.joinOrCreate('city', options);
+      let timer = 0;
+      try {
+        room = await Promise.race([
+          join,
+          new Promise<never>((_, fail) => {
+            timer = window.setTimeout(() => {
+              // Too late: if it ever lands, it's left at once.
+              void join.then((r) => r.leave(true), () => {});
+              fail(new Error('The town took too long to answer.'));
+            }, JOIN_TIMEOUT_MS);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
     } catch (err) {
       if (this.joining?.key !== place.key) return;
       this.joining = null;

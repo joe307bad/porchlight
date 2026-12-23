@@ -8,10 +8,10 @@
 import type { CountyMap } from '../api.ts';
 import type { RoomView, World } from '../world.ts';
 import type { Character } from './account.ts';
-import { Body, RUN, type Input } from './body.ts';
+import { Body, FOOT_RADIUS, RUN, type Input } from './body.ts';
 import { Net, type NetStatus, type Pose, type Spawn } from './net.ts';
 import { Rooms, type RoomPlace } from './rooms.ts';
-import { Trains, type Aboard } from './train.ts';
+import { MID_U, MID_V, Trains, type Aboard } from './train.ts';
 
 /** How near a car's middle to be to get in (tiles; the game's CAR_REACH is 1, from its side). */
 const CAR_REACH = 1.2;
@@ -146,22 +146,13 @@ export class Game {
     if (what === 'train') {
       if (b.mode === 'train' && this.aboard && this.trains?.doorsOpen(this.aboard.k, now)) {
         const at = this.trains.stepOff(this.aboard.k, now, this.aboard.u);
-        if (!at) return;
-        const [x, y] = b.standableNear(at[0], at[1]);
-        b.mode = 'foot';
-        b.place(x, y);
-        this.aboard = null;
-        this.otherRoom = null;
+        if (at) this.offTrain(at[0], at[1]);
         return;
       }
       if (b.mode !== 'foot' || !this.trains) return;
       if (!this.unlocks.includes('train')) return this.say("The County Loop's doors open for those with All aboard.");
       const a = this.trains.boardable(b.x, b.y, now);
-      if (!a) return;
-      this.aboard = a;
-      b.mode = 'train';
-      b.lift = 0;
-      this.say('All aboard');
+      if (a) this.onTrain(a);
       return;
     }
     if (b.mode === 'car') {
@@ -232,19 +223,8 @@ export class Game {
     if (!this.spawned) return;
     const b = this.body;
     const ms = Date.now();
-    if (b.mode === 'train' && this.aboard && this.trains) {
-      const p = this.trains.pose(this.aboard.k, ms, this.aboard.u, this.aboard.v);
-      if (p) {
-        // Its speed, for the HUD (the body's own is for walking).
-        const moved = Math.hypot(p[0] - b.x, p[1] - b.y);
-        // (A jump, boarding: not a speed.)
-        if (dt > 0 && moved < 3) this.trainSpeed += (moved / dt - this.trainSpeed) * Math.min(1, dt * 4);
-        b.x = p[0];
-        b.y = p[1];
-        b.heading = p[2];
-        b.yaw = Math.atan2(Math.cos(p[2]), Math.sin(p[2]));
-      }
-    } else if (b.mode === 'passenger') {
+    if (b.mode === 'train' && this.aboard && this.trains) this.stepAboard(this.aboard, this.trains, ms, dt);
+    else if (b.mode === 'passenger') {
       const driver = this.world.players().find((p) => p.sid === this.ridingWith);
       if (!driver || !driver.seen || driver.car <= 0) {
         // They've got out (or gone): so do we.
@@ -257,7 +237,14 @@ export class Game {
         b.y = driver.y;
         b.yaw = driver.yaw;
       }
-    } else b.step(dt, this.input, this.cam.yaw);
+    } else {
+      b.step(dt, this.input, this.cam.yaw);
+      // Walked into an open doorway of a standing train (with All aboard): aboard, as the game has it.
+      if (b.mode === 'foot' && this.trains && this.unlocks.includes('train')) {
+        const a = this.trains.walkedIn(b.x, b.y, ms);
+        if (a) this.onTrain(a);
+      }
+    }
 
     // The taken car is ours now: not drawn in the traffic as well.
     if (this.taken) {
@@ -277,6 +264,92 @@ export class Game {
 
   private hudAt = 0;
   private trainSpeed = 0;
+  private wasAt: [number, number] = [0, 0];
+
+  /** Where someone in our room is aboard a train now, from their ride tag (as the game's Trains.Remote has it), or null. */
+  aboardOf(sid: string, ms: number): { x: number; y: number; yaw: number } | null {
+    if (!this.trains) return null;
+    const t = Trains.parse(this.net.rideOf(sid));
+    if (!t || t.k >= this.trains.rail.trains.length) return null;
+    const p = this.trains.pose(t.k, ms, t.u, t.v);
+    if (!p) return null;
+    // Facing the way the train goes (Train.Heading): they walk about, but the tag doesn't say which way they face.
+    return { x: p[0], y: p[1], yaw: Math.atan2(Math.cos(p[2]), Math.sin(p[2])) };
+  }
+
+  private onTrain(a: Aboard): void {
+    const b = this.body;
+    this.aboard = a;
+    b.mode = 'train';
+    b.lift = 0;
+    b.vx = b.vy = 0;
+    this.wasAt = [b.x, b.y];
+    this.trainSpeed = 0;
+    this.say('All aboard');
+  }
+
+  private offTrain(x: number, y: number): void {
+    const b = this.body;
+    const [px, py] = b.standableNear(x, y);
+    b.mode = 'foot';
+    b.place(px, py, b.yaw);
+    b.vx = b.vy = 0;
+    this.aboard = null;
+    this.otherRoom = null;
+  }
+
+  /**
+   * A frame aboard: walking about in the train's terms (its walls and benches round them, its left doors open at a
+   * station), then where that is in the world, from where the train is (RailRide.Step, World, Heading).
+   */
+  private stepAboard(a: Aboard, trains: Trains, ms: number, dt: number): void {
+    const b = this.body;
+    const f = trains.facing(a.k, ms, a.u);
+    if (!f) return;
+    const [fx, fy] = f;
+    // The camera's way in the train's terms: u along the way it faces, v to its right.
+    const cx = Math.sin(this.cam.yaw), cy = Math.cos(this.cam.yaw);
+    const camLocal = Math.atan2(cx * fx + cy * fy, -cx * fy + cy * fx);
+    const open = trains.doorsOpen(a.k, ms) && this.unlocks.includes('train');
+    b.x = a.u;
+    b.y = a.v;
+    b.yaw = a.yaw;
+    b.vx = a.vu;
+    b.vy = a.vv;
+    b.stepWithin(dt, this.input, camLocal, (u, v) => trains.walkable(u, v, FOOT_RADIUS, open));
+    a.u = b.x;
+    a.v = b.y;
+    a.yaw = b.yaw;
+    a.vu = b.vx;
+    a.vv = b.vy;
+    if (!open) Trains.inside(a);
+    if (open && Trains.steppedOff(a.v)) {
+      const w = trains.pose(a.k, ms, a.u, a.v - 0.15);
+      const su = Math.sin(a.yaw), sv = Math.cos(a.yaw);
+      b.yaw = Math.atan2(fx * su - fy * sv, fy * su + fx * sv);
+      if (w) {
+        b.x = w[0];
+        b.y = w[1];
+        this.offTrain(w[0], w[1]);
+        return;
+      }
+    }
+    const p = trains.pose(a.k, ms, a.u, a.v);
+    if (!p) return;
+    b.x = p[0];
+    b.y = p[1];
+    b.heading = p[2];
+    // Their facing from the train's terms to the world's.
+    const su = Math.sin(a.yaw), sv = Math.cos(a.yaw);
+    b.yaw = Math.atan2(fx * su - fy * sv, fy * su + fx * sv);
+    // The train's speed, for the HUD (their own walking aside): how far the middle of their carriage went.
+    const mid = trains.pose(a.k, ms, MID_U, MID_V);
+    if (mid) {
+      const moved = Math.hypot(mid[0] - this.wasAt[0], mid[1] - this.wasAt[1]);
+      if (dt > 0 && moved < 3) this.trainSpeed += (moved / dt - this.trainSpeed) * Math.min(1, dt * 4);
+      this.wasAt = [mid[0], mid[1]];
+    }
+  }
 
   pose(): Pose {
     const b = this.body;
@@ -285,7 +358,7 @@ export class Game {
       y: b.y,
       lift: b.lift,
       yaw: b.yaw,
-      anim: b.mode === 'train' ? (b.pace > 0.05 ? 1 : 0) : b.anim,
+      anim: b.mode === 'train' ? (b.pace > 2.5 ? 2 : b.pace > 0.05 ? 1 : 0) : b.anim,
       car: b.mode === 'car' ? 1 : 0,
       ride: b.mode === 'train' && this.aboard ? Trains.ride(this.aboard) : b.mode === 'passenger' ? (this.ridingWith ?? '') : '',
     };

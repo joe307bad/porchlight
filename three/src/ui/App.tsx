@@ -207,7 +207,7 @@ function Live({ who, map: firstMap, onSignedOut }: { who: Me; map: CountyMap; on
     };
     setView(v);
     // The perf test drives the camera (test/perf.mjs).
-    if (isMock()) (window as unknown as { __view: MapView }).__view = v;
+    if (isMock() || new URLSearchParams(location.search).has('debug')) (window as unknown as { __view: MapView }).__view = v;
 
     const feed = new Feed(
       world,

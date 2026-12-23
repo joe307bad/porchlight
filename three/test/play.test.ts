@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import type { CountyMap, RailMap, Town } from '../src/api.ts';
 import { Body } from '../src/play/body.ts';
 import { Rooms } from '../src/play/rooms.ts';
-import { Trains } from '../src/play/train.ts';
+import { HALF_WIDTH, LEFT, MID_U, MID_V, RIGHT, TRACK, Trains } from '../src/play/train.ts';
 
 const town = (key: string, x0: number, y0: number, buildings: number[][] = []): Town =>
   ({ key, name: key, x0, y0, width: 100, height: 100, private: false, roads: [], zoning: null, buildings }) as unknown as Town;
@@ -79,13 +79,14 @@ test("rooms: a town is its own; a highway goes to its nearer end; the junction i
 });
 
 test('the train: doors open only while it stands at a station, and the ride is told as the server reads it', () => {
-  // A straight line 100 tiles long; the train stands at 50 for 20 s of its 60 s lap.
-  const s = Array.from({ length: 60 }, (_, k) => (k < 20 ? 50 : 50 + ((k - 20) / 40) * 100) % 100);
+  // A straight line 200 tiles long along +x; the train stands at 100 for 20 s of its 60 s lap. The station's box runs
+  // from its town's edge (x 60) out past the platform, from the forecourt (y -15) to past the far track (y 4.75).
+  const s = Array.from({ length: 60 }, (_, k) => (k < 20 ? 100 : 100 + ((k - 20) / 40) * 200) % 200);
   const rail = {
-    length: 100,
-    points: [0, 0, 100, 0],
-    at: [0, 100],
-    stations: [{ name: 'Mid', town: 'a', at: [50, 3], box: [40, 1, 20, 5] }],
+    length: 200,
+    points: [0, 0, 200, 0],
+    at: [0, 200],
+    stations: [{ name: 'Mid', town: 'a', at: [100, 0], box: [60, -15, 62, 20] }],
     trains: [{ name: 'Only', dir: 1, lap: 60, s }],
   } as unknown as RailMap;
   const trains = new Trains(rail);
@@ -93,10 +94,27 @@ test('the train: doors open only while it stands at a station, and the ride is t
   assert.equal(trains.doorsOpen(0, 1_000), false, 'just stopped');
   assert.equal(trains.doorsOpen(0, 18_000), false, 'about to go');
   assert.equal(trains.doorsOpen(0, 30_000), false, 'moving');
-  const a = trains.boardable(50, 2, 10_000);
+  // On its own track, TRACK to the right of the way it goes (y south: +y), its middle the train's middle.
+  const mid = trains.pose(0, 10_000, MID_U, MID_V)!;
+  assert.ok(Math.abs(mid[0] - 100) < 1e-6 && Math.abs(mid[1] - TRACK) < 1e-6, `on its track (${mid})`);
+  // The station: its forecourt the -y side, its town's end the -x one.
+  const st = trains.stations[0];
+  assert.equal(Trains.by(st, 0, 1)[1] < 0, true, 'forecourt side');
+  assert.equal(st.townEnd * st.ax < 0, true, 'town end');
+  // From the platform, beside a left door: aboard just inside it. Not from the far side, nor too far off.
+  const a = trains.boardable(100 - MID_U + 1.85, 1.4, 10_000);
   assert.ok(a, 'beside the doors');
-  assert.equal(trains.boardable(50, 9, 10_000), null, 'too far from it');
+  assert.ok(a!.v > LEFT && a!.v < LEFT + 0.5, `just inside (${a!.v})`);
+  assert.equal(trains.boardable(100, 4.5, 10_000), null, 'the far side');
+  assert.equal(trains.boardable(100, -6, 10_000), null, 'too far from it');
+  assert.equal(trains.boardable(100 - MID_U + 1.85, 1.4, 30_000), null, 'moving');
   assert.match(Trains.ride(a!), /^train:([0-3]):(\d{1,2}(?:\.\d{1,3})?):(\d(?:\.\d{1,3})?)$/);
+  assert.deepEqual(Trains.parse(Trains.ride(a!)), { k: 0, u: a!.u, v: a!.v });
+  // Inside: the walls hold you, a shut door too; an open one lets you out onto the step.
+  assert.equal(trains.walkable(5, MID_V, 0.1, false), true, 'the aisle');
+  assert.equal(trains.walkable(5, RIGHT + 0.2, 0.1, true), false, 'through the far wall');
+  assert.equal(trains.walkable(a!.u, LEFT - 0.2, 0.1, false), false, 'a shut door');
+  assert.equal(trains.walkable(a!.u, LEFT - 0.2, 0.1, true), true, 'an open one');
   const off = trains.stepOff(0, 10_000, a!.u)!;
-  assert.ok(off[1] > 1, `stepped off on the station's side (y ${off[1]})`);
+  assert.ok(Math.abs(off[1]) < HALF_WIDTH, `stepped off onto the platform (y ${off[1]})`);
 });

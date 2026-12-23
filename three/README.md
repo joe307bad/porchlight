@@ -68,7 +68,7 @@ one, with a name and one of the game's looks, and give them a home town), and th
 | --- | --- |
 | On foot | Walk, run (3.4 tiles/s), sprint (1.8×, 2.4× with the sprint unlock), jump (about 0.2 tiles, higher held). Buildings are solid; you slide along them. |
 | Cars | **G** (or **Drive**) beside a traffic car takes it (`take` "t12") and you drive it: top speed 5.2, boost 3.4× that, the game's steering, braking and reverse. Getting out leaves it parked where you can get back in. Beside a player who's driving, you ride along as their passenger (`ride` = their session). |
-| The train | Where a County Loop train stands at a station with its doors open (from 1.5 s after it stops until 3.5 s before it goes), **T** (or **Board**) gets on, if the account has All aboard (the `train` unlock), as in the game. You're carried along, the room told where you are in the train (`ride` = "train:g:u:v"), from town to town; **T** at a station gets off onto the platform. |
+| The train | Where a County Loop train stands at a station with its doors open (from 1.5 s after it stops until 3.5 s before it goes), walk in through a door on the platform's side, or **T** (or **Board**) beside one, if the account has All aboard (the `train` unlock), as in the game. Aboard you walk about the carriages, between their walls and benches; you're carried along, the room told where you are in the train (`ride` = "train:g:u:v"), from town to town. At a station walk out through an open door, or **T**, onto the platform. |
 | Towns | Crossing onto another room's ground (a town's rectangle, a highway's nearer end, the account's north room for the junction and lone stations: `play/rooms.ts`, the server's `roomAt`) joins that room with `arrive`, as you go; at once aboard the train. |
 | The room | Moves at the game's rate (every 33 ms while moving, for 300 ms after, then once a second), `pong` to its `ping`, `correct` obeyed, its close codes told. Traffic and other players come from the feed, as on the map, so the room's own traffic messages aren't decoded. |
 
@@ -77,12 +77,33 @@ the wheel to come in or go out, **Esc** back to the map. On a touch screen: a th
 drag on the right half to look round (pinch to come in or go out), and buttons for Run/Boost, Jump/Brake, Drive/Get
 out and Board/Get off as they apply.
 
+### Playing with the game
+
+Someone in `/three/` and someone in the Unity game (desktop or its web build) are in the same rooms, see each other,
+and do things together:
+
+- **Cars.** Beside a player who's driving, **G** rides along as their passenger (`ride` = their session, anim 5),
+  whichever of the two is driving; a traffic car taken (`take` "t12") is gone from everyone's traffic.
+- **Trains.** The County Loop is laid out as the game lays it (`play/train.ts`, from Shared/Rail's RailLine,
+  Timetable, Carriage and RailRide): each train on its own track 2.5 tiles to the right of the way it goes, each of its
+  three carriages the chord between two bogies spaced along that track, an island platform between the tracks at
+  each station with its left doors onto it. Aboard, where you are is told in the train's own terms (u 0.25–18.75 along
+  it from its back, v 0.75–2.25 across it from its left), exactly as the game tells its own, and each client works out
+  where that is from its own copy of the train, so riders are where their train is rather than a move behind it.
+  Others aboard (in your room) are drawn on its floor from their tag; the train you're in has its roofs off, so you
+  can see in.
+
+Checked against the game's WebGL build, both in one county: riding along in each other's cars, then boarding
+Sunrise together at Porchlight and riding it through Lanternport and Ember Crossing. At a stop, where `/three/` put
+the game's player from their tag and where the game itself said they were differed by 0.04 tiles.
+
 ### Street level
 
 Playing draws the county as it would stand (`gl/street.ts`, `gl/models.ts`, `gl/env.ts`), not the map's flat look:
 a sky with clouds and a low sun, a haze the far towns melt into, farmland and woods between the towns and lawns in
 them; streets with pavements (slabs), kerbs, lane markings and zebra crossings at junctions; the railway on ballast and
-sleepers, platforms and shelters; houses with pitched roofs, chimneys, front doors facing the street, driveways with a
+sleepers, two tracks with an island platform between them at each station (its crossing at the town end, a
+shelter and lamps on it); houses with pitched roofs, chimneys, front doors facing the street, driveways with a
 car on some, brick flats, shop fronts, glass offices, sheds and stone civic buildings, each wall with its windows; the
 sun's shadows of every building laid on the ground, and the ground darkened where it meets a wall. Clouds' shadows
 drift over everything, and what moves darkens as it passes through a building's shadow. Residential streets have a
@@ -190,7 +211,7 @@ src/
   play/account.ts the account's characters and towns, and the looks
   play/net.ts     the town's room: join, moves, ping, correct, changing rooms
   play/body.ts    on foot and at the wheel, with the game's numbers, against the buildings
-  play/train.ts   the County Loop: when its doors are open, where you are aboard
+  play/train.ts   the County Loop as the game lays it: tracks, carriages, doors, platforms, walking aboard
   play/rooms.ts   which room's ground a county point is
   play/game.ts    all of it a frame, and the camera behind them
   play/controls.ts keys, mouse, thumbstick
@@ -205,7 +226,7 @@ tools/
   render_people.py headless Blender: contact sheets of the clips
 test/
   feed.test.ts    the feed and the smoothing
-  play.test.ts    the body's speeds and walls, rooms, the train's doors
+  play.test.ts    the body's speeds and walls, rooms, the train: its track, doors, platform and walls
   crumbs.test.ts  Manage's breadcrumb tests, run on this page's crumbs
   perf.mjs        the frame budget, in a real Chromium
 ```

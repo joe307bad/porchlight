@@ -9,6 +9,7 @@
 // those near and ahead (`update`). Every material is a small ShaderMaterial: lit by env.ts's sun and sky, its detail
 // (bricks, windows, grain) worked out per pixel from where it is, not from textures, and faded out with distance.
 
+import { CROSSING, CROSSING_OUT, HALF_WIDTH, PLATFORM, TRACK, Trains } from '../play/train.ts';
 import * as THREE from 'three';
 import type { CountyMap } from '../api.ts';
 import { buildingIndexAt } from '../geo.ts';
@@ -763,67 +764,65 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     const sleeperC = C('#5b4c3e'), steel = C('#8c8f93'), ballast = C('#857c70');
     for (const { rail } of still.rails) {
       const p = rail.points;
-      rb.line(p, 0.8, 0, Y.rail.ballast, ballast);
-      grid.line(p, 1.4, G.rail);
-      for (const d of [0.32, -0.32]) rb.line(offsetLine(p, d), 0.028, 0, Y.rail.steel, steel, true);
-      // Sleepers: one every 0.3 tiles across the track.
-      let carry = 0;
-      for (let k = 0; k + 3 < p.length; k += 2) {
-        const ax = p[k], ay = p[k + 1], bx = p[k + 2], by = p[k + 3];
-        const len = Math.hypot(bx - ax, by - ay);
-        if (len < 1e-6) continue;
-        const ux = (bx - ax) / len, uy = (by - ay) / len;
-        for (let s = carry; s < len; s += 0.3) {
-          const x = ax + ux * s, y = ay + uy * s;
-          rb.line([x - uy * 0.52, y + ux * 0.52, x + uy * 0.52, y - ux * 0.52], 0.055, 0, Y.rail.sleepers, sleeperC, false);
-          carry = s + 0.3 - len;
-        }
-      }
-      for (const st of rail.stations) {
-        const [bx, by, bw, bh] = st.box;
-        // The platform: a strip along the rail through the station's box, on the station's side.
-        const onRail: number[] = [];
-        for (let k = 0; k + 1 < p.length; k += 2) if (p[k] >= bx - 1 && p[k] <= bx + bw + 1 && p[k + 1] >= by - 1 && p[k + 1] <= by + bh + 1) onRail.push(p[k], p[k + 1]);
-        // The shelter: a roof on four posts, back from the platform's edge (on the side away from the rail).
-        let nx = 0, ny = 0, best = Infinity;
-        for (let k = 0; k + 3 < p.length; k += 2) {
-          const ax = p[k], ay = p[k + 1], ex = p[k + 2] - ax, ey = p[k + 3] - ay;
-          const l2 = ex * ex + ey * ey || 1;
-          const tt = Math.max(0, Math.min(1, ((st.at[0] - ax) * ex + (st.at[1] - ay) * ey) / l2));
-          const d = Math.hypot(ax + ex * tt - st.at[0], ay + ey * tt - st.at[1]);
-          if (d < best) {
-            best = d;
-            nx = ax + ex * tt;
-            ny = ay + ey * tt;
+      // Two tracks, TRACK either side of the line's middle (RailLine.TrackAt): each train on its own.
+      grid.line(p, TRACK * 2 + 1.4, G.rail);
+      for (const side of [1, -1]) {
+        const tp = offsetLine(p, side * TRACK);
+        rb.line(tp, 0.8, 0, Y.rail.ballast, ballast);
+        for (const d of [0.32, -0.32]) rb.line(offsetLine(p, side * TRACK + d), 0.028, 0, Y.rail.steel, steel, true);
+        // Sleepers: one every 0.3 tiles across the track.
+        let carry = 0;
+        for (let k = 0; k + 3 < tp.length; k += 2) {
+          const ax = tp[k], ay = tp[k + 1], bx = tp[k + 2], by = tp[k + 3];
+          const len = Math.hypot(bx - ax, by - ay);
+          if (len < 1e-6) continue;
+          const ux = (bx - ax) / len, uy = (by - ay) / len;
+          for (let s = carry; s < len; s += 0.3) {
+            const x = ax + ux * s, y = ay + uy * s;
+            rb.line([x - uy * 0.52, y + ux * 0.52, x + uy * 0.52, y - ux * 0.52], 0.055, 0, Y.rail.sleepers, sleeperC, false);
+            carry = s + 0.3 - len;
           }
         }
-        const away = Math.hypot(st.at[0] - nx, st.at[1] - ny) || 1;
-        const ux = (st.at[0] - nx) / away, uy = (st.at[1] - ny) / away;
-        if (onRail.length >= 4) {
-          // Which side of the rail's line the station is: the platform there.
-          const k1 = onRail.length - 2;
-          const side = Math.sign((onRail[k1] - onRail[0]) * (st.at[1] - onRail[1]) - (onRail[k1 + 1] - onRail[1]) * (st.at[0] - onRail[0])) || 1;
-          rb.line(offsetLine(onRail, side * 1.55), 0.6, 0, Y.pad + 0.004, C('#a9a59c'), true);
-          rb.line(offsetLine(onRail, side * 0.98), 0.05, 0, Y.pad + 0.006, C('#d9b23a'), true);
-          grid.line(offsetLine(onRail, side * 1.55), 0.7, G.road);
+      }
+      for (const st of new Trains(rail).stations) {
+        // The island platform between the tracks (RailRide: PLATFORM long, out to HALF_WIDTH each side), its yellow
+        // edges, and the crossing over the near track at its town end, out to the forecourt.
+        const h = PLATFORM / 2;
+        const along: number[] = [];
+        for (let t = -h; t <= h + 1e-6; t += 2) along.push(...Trains.by(st, t, 0));
+        rb.line(along, HALF_WIDTH * 2, 0, Y.pad + 0.004, C('#a9a59c'), true);
+        grid.line(along, HALF_WIDTH * 2, G.road);
+        for (const l of [HALF_WIDTH - 0.12, -(HALF_WIDTH - 0.12)]) {
+          const edge: number[] = [];
+          for (let t = -h; t <= h + 1e-6; t += 2) edge.push(...Trains.by(st, t, l));
+          rb.line(edge, 0.08, 0, Y.pad + 0.006, C('#d9b23a'), true);
         }
-        const x = nx + ux * Math.max(2.2, away + 0.6), y = ny + uy * Math.max(2.2, away + 0.6);
+        const tc = st.townEnd * (h - CROSSING / 2);
+        const cross = [...Trains.by(st, tc, HALF_WIDTH - 0.2), ...Trains.by(st, tc, CROSSING_OUT + 0.6)];
+        rb.line(cross, CROSSING, 0, Y.pad + 0.005, C('#8a6a48'), false);
+        grid.line(cross, CROSSING, G.road);
+        // The shelter: a roof on four posts, on the platform a little way from its middle, with a bench.
+        const [x, y] = Trains.by(st, -st.townEnd * 3, 0);
         const w = wallsAt(x, y);
         const post = C('#4a4f55'), roof = C('#5d6770');
-        // Square to the rail roughly: its long side along it.
-        const along = Math.abs(ux) > Math.abs(uy) ? 'y' : 'x';
-        const hx = along === 'x' ? 1.05 : 0.55, hy = along === 'x' ? 0.55 : 1.05;
+        const alongX = Math.abs(st.ax) > Math.abs(st.ay);
+        const hx = alongX ? 1.4 : 0.7, hy = alongX ? 0.7 : 1.4;
         for (const [px, py] of [
           [-hx + 0.15, -hy + 0.15],
           [hx - 0.15, -hy + 0.15],
           [-hx + 0.15, hy - 0.15],
           [hx - 0.15, hy - 0.15],
         ])
-          w.box(x + px - 0.04, y + py - 0.04, x + px + 0.04, y + py + 0.04, 0, 0.8, post, S.plain, null);
-        w.box(x - hx, y - hy, x + hx, y + hy, 0.8, 0.88, roof, S.plain, roof, S.plain);
-        const bx2 = x + ux * 0.3, by2 = y + uy * 0.3;
-        const benchW = along === 'x' ? 0.6 : 0.08, benchH = along === 'x' ? 0.08 : 0.6;
-        w.box(bx2 - benchW, by2 - benchH, bx2 + benchW, by2 + benchH, 0.14, 0.17, C('#7a5a3a'), S.plain, C('#7a5a3a'), S.plain);
+          w.box(x + px - 0.04, y + py - 0.04, x + px + 0.04, y + py + 0.04, 0, 0.95, post, S.plain, null);
+        w.box(x - hx, y - hy, x + hx, y + hy, 0.95, 1.03, roof, S.plain, roof, S.plain);
+        const benchW = alongX ? 0.8 : 0.1, benchH = alongX ? 0.1 : 0.8;
+        w.box(x - benchW, y - benchH, x + benchW, y + benchH, 0.14, 0.18, C('#7a5a3a'), S.plain, C('#7a5a3a'), S.plain);
+        // Lamps along it.
+        for (const t of [-h + 2, -h / 3, h / 3, h - 2]) {
+          const [lx, ly] = Trains.by(st, t, 0);
+          w.box(lx - 0.03, ly - 0.03, lx + 0.03, ly + 0.03, 0, 1.2, post, S.plain, null);
+          w.box(lx - 0.09, ly - 0.09, lx + 0.09, ly + 0.09, 1.2, 1.26, C('#f3e3b0'), S.plain, C('#f3e3b0'), S.plain);
+        }
       }
     }
     if (!rb.empty) group.add(own(new THREE.Mesh(rb.build(), surfaceMaterial(1.6))));

@@ -193,6 +193,24 @@ export class Body {
     else if (this.mode === 'foot') this.stepFoot(dt, input, camYaw);
   }
 
+  /** Where a step may go: the county's ground, or (aboard) the carriage's floor. */
+  private fits: (x: number, y: number) => boolean = (x, y) => this.standable(x, y);
+  private readonly ground = this.fits;
+
+  /**
+   * A step on foot somewhere else's terms (aboard a train: x, y, yaw and the velocity are the train's u and v, set by
+   * the caller before and read back after), with `fits` saying where they may stand. No jumping there.
+   */
+  stepWithin(dt: number, input: Input, camYaw: number, fits: (x: number, y: number) => boolean): void {
+    this.fits = fits;
+    const jump = input.jump;
+    input.jump = false;
+    this.stepFoot(dt, input, camYaw);
+    input.jump = jump;
+    this.fits = this.ground;
+    this.lift = 0;
+  }
+
   private stepFoot(dt: number, input: Input, camYaw: number): void {
     // Where the stick points, from the camera: forward is the way it looks, right is to its right.
     const fx = Math.sin(camYaw), fy = Math.cos(camYaw);
@@ -243,13 +261,13 @@ export class Body {
 
     // The step, then each way alone: sliding along a wall rather than stopping at it.
     const nx = this.x + this.vx * dt, ny = this.y + this.vy * dt;
-    if (this.standable(nx, ny)) {
+    if (this.fits(nx, ny)) {
       this.x = nx;
       this.y = ny;
-    } else if (this.standable(nx, this.y)) {
+    } else if (this.fits(nx, this.y)) {
       this.x = nx;
       this.vy = 0;
-    } else if (this.standable(this.x, ny)) {
+    } else if (this.fits(this.x, ny)) {
       this.y = ny;
       this.vx = 0;
     } else {

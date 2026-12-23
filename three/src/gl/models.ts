@@ -183,17 +183,72 @@ export function personModel(far = false): THREE.BufferGeometry {
 }
 
 /** A train carriage `len` tiles long, 0.78 wide, a tile tall: paint, windows (1), bogies (2), roof (5). */
-export function carriageModel(len: number): THREE.BufferGeometry {
+/**
+ * A carriage as the game builds one (Carriage.cs, Trains.cs): 6 tiles by 1.5, its floor at 0.14, windows from the sill
+ * (0.42) to the lintel (0.74), eaves at 0.92 and the roof at 1. Two doors a side, benches along the walls inside, a bogie
+ * under each end. Its front faces +x; +z is its right, so the platform's (left) doors are on -z. `roof` false: open
+ * from above, for the train you're in, so you can see in. Parts: paint, glass (1), bogies (2), benches (3), floor (4),
+ * roof (metal).
+ */
+export function carriageModel(roof = true): THREE.BufferGeometry {
   const b = new ModelBuilder();
-  const h = len / 2;
-  b.shadow(h + 0.1, 0.48);
-  b.box(-h, h, 0.16, 0.56, -0.39, 0.39, 0);
-  b.box(-h, h, 0.56, 0.84, -0.385, 0.385, 1);
-  // Window pillars.
-  for (let x = -h + 0.6; x < h - 0.3; x += 0.9) b.box(x, x + 0.08, 0.56, 0.84, -0.392, 0.392, 0);
-  b.box(-h, h, 0.84, 0.96, -0.39, 0.39, 0);
-  b.hull([-h, h, -0.39, 0.39], [-h + 0.05, h - 0.05, -0.26, 0.26], 0.96, 1.04, PART.metal, PART.metal);
-  for (const x of [-h + 0.7, h - 0.7]) b.box(x - 0.45, x + 0.45, 0.02, 0.16, -0.33, 0.33, 2);
+  const h = 3, w = 0.75, t = 0.05;
+  const FLOOR = 0.14, SILL = 0.42, LINTEL = 0.74, EAVES = 0.92;
+  b.shadow(h + 0.1, w + 0.05);
+  for (const x of [-2.3, 2.3]) b.box(x - 0.5, x + 0.5, 0, 0.12, -0.55, 0.55, 2);
+  b.box(-h, h, 0.1, FLOOR, -w, w, 4);
+  const doors = [-1.4, 1.4];
+  for (const [z0, z1] of [
+    [-w, -w + t],
+    [w - t, w],
+  ]) {
+    // Between the doors: a panel below the sill, glass between pillars, a band above the lintel.
+    let from = -h;
+    for (const d of [...doors, h + 0.3]) {
+      const to = d - 0.3;
+      if (to > from) {
+        b.box(from, to, FLOOR, SILL, z0, z1, 0);
+        b.box(from, to, LINTEL, EAVES, z0, z1, 0);
+        for (let x = from + 0.04; x < to - 0.05; x += 0.62) b.box(x, x + 0.08, SILL, LINTEL, z0, z1, 0);
+        b.box(to - 0.08, to, SILL, LINTEL, z0, z1, 0);
+      }
+      // The door: glass in its upper half, its frame and lintel painted.
+      if (d < h) {
+        b.box(d - 0.3, d + 0.3, 0.84, EAVES, z0, z1, 0);
+        b.box(d - 0.3, d - 0.26, FLOOR, 0.84, z0, z1, 0);
+        b.box(d + 0.26, d + 0.3, FLOOR, 0.84, z0, z1, 0);
+        const zz = z0 < 0 ? [z0 + 0.01, z0 + 0.03] : [z1 - 0.03, z1 - 0.01];
+        b.box(d - 0.26, d + 0.26, SILL, 0.8, zz[0], zz[1], 1);
+      }
+      from = d + 0.3;
+    }
+  }
+  // The ends, with a window each.
+  for (const [x0, x1] of [
+    [-h, -h + t],
+    [h - t, h],
+  ]) {
+    b.box(x0, x1, FLOOR, SILL, -w, w, 0);
+    b.box(x0, x1, LINTEL, EAVES, -w, w, 0);
+    b.box(x0, x1, SILL, LINTEL, -w, -0.3, 0);
+    b.box(x0, x1, SILL, LINTEL, 0.3, w, 0);
+    b.box(x0, x1, SILL, LINTEL, -0.3, 0.3, 1);
+  }
+  // Benches along each wall.
+  for (const [a, c] of [
+    [0.35, 1.2],
+    [2.0, 4.0],
+    [4.8, 5.65],
+  ])
+    for (const [z0, z1] of [
+      [-w + t, -w + 0.3],
+      [w - 0.3, w - t],
+    ]) {
+      b.box(a - h, c - h, FLOOR, 0.26, z0, z1, 3);
+      const back = z0 < 0 ? [z0, z0 + 0.06] : [z1 - 0.06, z1];
+      b.box(a - h, c - h, 0.26, 0.44, back[0], back[1], 3);
+    }
+  if (roof) b.hull([-h, h, -w, w], [-h + 0.05, h - 0.05, -0.5, 0.5], EAVES, 1.0, PART.metal, PART.metal);
   return b.build();
 }
 

@@ -17,8 +17,8 @@
 // looks straight down (the map) until tilted (shift-drag, or the 3D button), then the buildings stand up.
 
 import * as THREE from 'three';
-import type { CountyMap } from '../api.ts';
-import { PARK, buildingIndexAt, describe, parkArea, parkAt, railPointAt, trainAt } from '../geo.ts';
+import type { CountyMap, RailMap } from '../api.ts';
+import { PARK, buildingIndexAt, describe, parkArea, parkAt } from '../geo.ts';
 import { congestionWidth, indoorRadius, lampColor, type CongestedStreet, type EntityFocus, type Signals, type TownLife } from '../life.ts';
 import { REACH, STOPPED, doing, type Layer, type PlayerView, type RoomView, type World } from '../world.ts';
 import { InstancedLayer, RibbonBuilder } from './layers.ts';
@@ -30,6 +30,7 @@ import { Gait, PERSON_HEIGHT, loadPeople, type People } from './people.ts';
 import { buildStreet, type Street } from './street.ts';
 import type { Game } from '../play/game.ts';
 import { lookOf } from '../play/account.ts';
+import { CARS, CAR_LENGTH, CAR_WIDTH, FLOOR, Trains } from '../play/train.ts';
 
 export interface Layers {
   roads: boolean;
@@ -63,7 +64,11 @@ export const INDOORS = '#f4f1e8';
 export const SIGNALS_FROM = 2;
 const STREET_NAMES = 6;
 const PARK_WORD = 64;
-const TRAIN_HALF = 18.5 / 2 + 2;
+/** The trains' paint (a colour a train: the County Loop's two, then your own line's), and their parts (models.ts carriageModel). */
+const TRAIN_PAINTS = ['#b84a36', '#3654b0', '#3a8556', '#c0923a'];
+const TRAIN_PARTS = ['#7d93a8', '#202022', '#8a6a4a', '#5d5f63', '#6f7378', '#fff'];
+/** A rider's feet aboard: the carriage's floor, on the sleepers. */
+const ABOARD_LIFT = FLOOR + 0.016;
 /** The sky at street level, and the haze the county fades into. */
 const PINNED_QUALITY = typeof location !== 'undefined' && new URLSearchParams(location.search).has('quality');
 const MIN_SCALE = 0.15;
@@ -158,6 +163,9 @@ export class MapView {
   private readonly cars: InstancedLayer;
   private readonly people: InstancedLayer;
   private readonly trains: InstancedLayer;
+  private readonly trainsOpen: InstancedLayer;
+  /** Each line's trains, laid out as the game lays them (play/train.ts). */
+  private readonly lines = new Map<RailMap, Trains>();
   private readonly carMat: THREE.ShaderMaterial;
   private readonly personMat: THREE.ShaderMaterial;
   private readonly housings: InstancedLayer;
@@ -284,13 +292,15 @@ export class MapView {
     const person = new THREE.CylinderGeometry(0.22, 0.22, 0.9, 6).translate(0, 0.45, 0);
     this.personMat = instancedMaterial([PERSON], { minPx: 2, size: 0.45 });
     this.people = new InstancedLayer(person, this.personMat, 4096);
-    const carriage = new THREE.BoxGeometry(TRAIN_HALF / 3 + 0.15, 1.2, 1.0).translate(0, 0.6, 0);
+    const carriage = new THREE.BoxGeometry(CAR_LENGTH, 1.0, CAR_WIDTH).translate(0, 0.5, 0);
     this.trains = new InstancedLayer(carriage, instancedMaterial(['#c8553d', '#3d5ac8', '#3d8f5a', '#c89a3d'], { minPx: 5, size: 1, y: H.sleepers }), 64);
     this.cars.mesh.layers.enable(1);
     const person3 = personModel(), car3 = carModel();
     const peopleOpts = { paint: 'rgb' as const, walk: true, vary: [TROUSERS, SKINS, HAIRS] as [string[], string[], string[]], parts: ['#333', '#ccc', '#222', '#2a2420', '#1a1512', '#fff'] };
     const carParts = ['#1c2733', '#161618', '#f4efe0', '#b0201c', '#a9adb2', '#e8e6dc'];
     this.me = new InstancedLayer(person3, streetMaterial(peopleOpts), 1);
+    // The train you're aboard: its carriages without their roofs, to see in.
+    this.trainsOpen = new InstancedLayer(carriageModel(false), streetMaterial({ paint: 'palette', palette: TRAIN_PAINTS, parts: TRAIN_PARTS, y: H.sleepers }), 8);
     this.myCars = new InstancedLayer(car3, streetMaterial({ paint: 'rgb', shiny: true, parts: carParts }), 2);
     this.others = new InstancedLayer(person3, streetMaterial(peopleOpts), 64);
     this.othersCars = new InstancedLayer(car3, streetMaterial({ paint: 'rgb', shiny: true, parts: carParts }), 64);
@@ -327,6 +337,7 @@ export class MapView {
       this.playerPillars,
       this.playerBoxes,
       this.me.mesh,
+      this.trainsOpen.mesh,
       this.myCars.mesh,
       this.carsFar.mesh,
       this.peopleFar.mesh,
@@ -394,7 +405,7 @@ export class MapView {
     cancelAnimationFrame(this.raf);
     this.resize.disconnect();
     this.still.dispose();
-    for (const l of [this.cars, this.people, this.trains, this.housings, this.indoors, ...this.lamps, ...this.stopSigns, this.me, this.myCars, this.others, this.othersCars, this.carsFar, this.peopleFar]) l.dispose();
+    for (const l of [this.cars, this.people, this.trains, this.trainsOpen, this.housings, this.indoors, ...this.lamps, ...this.stopSigns, this.me, this.myCars, this.others, this.othersCars, this.carsFar, this.peopleFar]) l.dispose();
     this.street?.dispose();
     this.crowd?.dispose();
     for (const p of this.playLooks ?? []) {
@@ -564,7 +575,6 @@ export class MapView {
   /** Cars, people, trains and signals drawn with the street's models (true size, lit, animated), or the map's again. */
   private swapLooks(street: boolean): void {
     if (!this.playLooks) {
-      const trainParts = ['#7d93a8', '#202022', '#fff', '#fff', '#6f7378', '#fff'];
       const signal = (c: string) => {
         const m = streetMaterial({ paint: 'palette', post: true, parts: ['#2a3036', '#1d1f22', '#fff', '#fff', '#3f4448', '#fff'] });
         m.uniforms.uBulb.value.set(c);
@@ -583,7 +593,7 @@ export class MapView {
           geo: personModel(),
           mat: streetMaterial({ paint: 'hash', paints: SHIRTS, walk: true, vary: [TROUSERS, SKINS, HAIRS], parts: ['#333', '#ccc', '#222', '#2a2420', '#1a1512', '#fff'] }),
         },
-        { layer: this.trains, geo: carriageModel(TRAIN_HALF / 3 + 0.1), mat: streetMaterial({ paint: 'palette', palette: ['#b84a36', '#3654b0', '#3a8556', '#c0923a'], parts: trainParts, y: H.sleepers }) },
+        { layer: this.trains, geo: carriageModel(), mat: streetMaterial({ paint: 'palette', palette: TRAIN_PAINTS, parts: TRAIN_PARTS, y: H.sleepers }) },
         ...this.lamps.map((layer, k) => ({ layer, geo: signalModel(k), mat: signal([LAMPS.green, LAMPS.amber, LAMPS.red][k]) })),
         ...this.stopSigns.map((layer, k) => ({ layer, geo: stp, mat: stop([STOP_SIGN, ALL_WAY][k]) })),
       ];
@@ -675,6 +685,14 @@ export class MapView {
       this.myYaw = b.yaw;
       const g = this.myGait.update(dt, b.pace, turn, b.lift > 0.01, b.rise, crowd.durations);
       crowd.push(Math.max(0, crowd.indexOf(g0.character.look)), b.x, b.y, Math.PI / 2 - b.yaw, b.lift, g);
+    } else if (b.mode === 'train' && crowd) {
+      // Aboard: on the carriage's floor, walking about it.
+      const dt = this.stepDt;
+      let d = b.yaw - this.myYaw;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      this.myYaw = b.yaw;
+      const out = this.myGait.update(dt, b.pace, dt > 0 ? -d / dt : 0, false, 0, crowd.durations);
+      crowd.push(Math.max(0, crowd.indexOf(g0.character.look)), b.x, b.y, Math.PI / 2 - b.yaw, ABOARD_LIFT, out);
     } else if (b.mode === 'foot') {
       const walking = b.pace > 0.05 && b.lift < 0.01;
       this.me.push(b.x, b.y, Math.PI / 2 - b.yaw + (walking ? 100 : 0), coat);
@@ -1530,21 +1548,35 @@ export class MapView {
     for (const l of this.stopSigns) l.end();
   }
 
+  /** A line's trains, laid out as the game lays them (built once a line). */
+  private lineOf(rail: RailMap): Trains {
+    if (this.game?.trains?.rail === rail) return this.game.trains;
+    let t = this.lines.get(rail);
+    if (!t) this.lines.set(rail, (t = new Trains(rail)));
+    return t;
+  }
+
   private fillTrains(): void {
     this.trains.begin();
+    this.trainsOpen.begin();
     const now = Date.now();
-    this.still.rails.forEach(({ rail, at }, line) => {
-      rail.trains.forEach((t, k) => {
-        const s = trainAt(t, rail.length, now);
-        if (s === null) return;
-        for (let c = 0; c < 6; c++) {
-          const along = s + t.dir * TRAIN_HALF * (1 - (2 * c + 1) / 6);
-          const [x, y, a] = railPointAt(rail.points, at, rail.length, along);
-          this.trains.push(x, y, a, line * 2 + (k % 2));
+    const g = this.game;
+    const mine = g && g.body.mode === 'train' && g.aboard && g.trains ? g.aboard.k : -1;
+    this.still.rails.forEach(({ rail }, line) => {
+      const T = this.lineOf(rail);
+      const own = mine >= 0 && T === g?.trains;
+      rail.trains.forEach((_t, k) => {
+        // Each carriage on its own track, the chord between its bogies (Timetable.CarPose); yours open-topped.
+        const into = own && k === mine && this.street ? this.trainsOpen : this.trains;
+        for (let c = 0; c < CARS; c++) {
+          const p = T.carPose(k, now, c);
+          if (!p) return;
+          into.push(p.x, p.y, Math.atan2(p.fy, p.fx), line * 2 + (k % 2));
         }
       });
     });
     this.trains.end();
+    this.trainsOpen.end();
   }
 
   private fillIndoors(): void {
@@ -1587,7 +1619,16 @@ export class MapView {
         const driving = p.car > 0;
         if (play) {
           // As they look: walking or driving, in their own colour.
-          const turn = Math.PI / 2 - p.yaw;
+          let turn = Math.PI / 2 - p.yaw;
+          // Aboard a train (in our room, where we have their tag): where our copy of their train has them, on its floor.
+          const on = play.aboardOf(p.sid, Date.now());
+          let px = p.x, py = p.y, pz = p.z;
+          if (on) {
+            px = on.x;
+            py = on.y;
+            pz = ABOARD_LIFT;
+            if (p.anim === 0) turn = Math.PI / 2 - on.yaw;
+          }
           if (driving) this.othersCars.push(p.x, p.y, turn, p.rgb);
           else if (!p.ride) {
             const crowd = this.crowd;
@@ -1604,9 +1645,9 @@ export class MapView {
               st.z = p.z;
               st.yaw = p.yaw;
               const pace = p.anim === 2 ? 4 : p.anim === 1 ? 2 : 0;
-              const out3 = st.gait.update(dt, pace, dt > 0 ? -dy / dt : 0, p.z > 0.01, rise, crowd.durations);
-              crowd.push(Math.max(0, crowd.indexOf(p.look)), p.x, p.y, turn, Math.max(0, p.z), out3);
-            } else this.others.push(p.x, p.y, turn + (p.anim >= 1 && p.anim < 3 ? 100 : 0), p.rgb);
+              const out3 = st.gait.update(dt, pace, dt > 0 ? -dy / dt : 0, !on && p.z > 0.01, on ? 0 : rise, crowd.durations);
+              crowd.push(Math.max(0, crowd.indexOf(p.look)), px, py, turn, Math.max(0, pz), out3);
+            } else this.others.push(px, py, turn + (p.anim >= 1 && p.anim < 3 ? 100 : 0), p.rgb);
           }
           continue;
         }
@@ -1800,12 +1841,12 @@ export class MapView {
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = '#f4efe4';
       const now = Date.now();
-      for (const { rail, at: along } of this.still.rails)
-        for (const t of rail.trains) {
-          const s = trainAt(t, rail.length, now);
-          if (s === null) continue;
-          const [x, y] = railPointAt(rail.points, along, rail.length, s + t.dir * TRAIN_HALF);
-          const p = this.toScreen(x, y);
+      for (const { rail } of this.still.rails)
+        for (let k = 0; k < rail.trains.length; k++) {
+          const t = rail.trains[k];
+          const c = this.lineOf(rail).carPose(k, now, CARS - 1);
+          if (!c) continue;
+          const p = this.toScreen(c.x, c.y);
           if (p.x < -50 || p.y < -20 || p.x > this.width + 50 || p.y > this.height + 20) continue;
           ctx.fillText(t.name, p.x + 6, p.y - 6);
         }
