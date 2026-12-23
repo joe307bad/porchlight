@@ -242,7 +242,7 @@ How the starter towns came out:
 | Middle household's money, opening | $4,879 | $4,726 | $4,721 | $4,685 |
 | Lowest and highest after | $4,115–$4,929 | $4,054–$4,769 | $4,384–$4,766 | $4,333–$4,721 |
 | Shops sold on | 0 | 0 | 0 | 0 |
-| Orders brought in two days on the streets, by van | 4 of 4 | 27 of 27 | 67 of 67 | see below |
+| Orders brought in two days on the streets, by van | 4 of 4 | 27 of 27 | 67 of 67 | 81 of 81 |
 
 Only Juniper Falls has been run for a whole year. CI runs it for 364 days and
 Lanternport for 182. The two big towns were run by hand.
