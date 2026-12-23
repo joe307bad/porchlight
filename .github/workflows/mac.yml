@@ -47,7 +47,21 @@ jobs:
             -destination 'platform=macOS' -derivedDataPath build/DerivedData-mac CODE_SIGNING_ALLOWED=NO
 
       - name: ffmpeg
-        run: brew install ffmpeg
+        # Homebrew has no ffmpeg bottle for Intel on macOS 26 and builds it from source (20 minutes and more), so on
+        # Intel take evermeet.cx's static builds instead.
+        run: |
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            mkdir -p "$RUNNER_TEMP/ffmpeg"
+            for tool in ffmpeg ffprobe; do
+              curl -fsSL --retry 3 -o "$RUNNER_TEMP/$tool.zip" "https://evermeet.cx/ffmpeg/getrelease/$tool/zip"
+              unzip -o -q "$RUNNER_TEMP/$tool.zip" -d "$RUNNER_TEMP/ffmpeg"
+            done
+            chmod +x "$RUNNER_TEMP/ffmpeg/"*
+            echo "$RUNNER_TEMP/ffmpeg" >> "$GITHUB_PATH"
+            "$RUNNER_TEMP/ffmpeg/ffmpeg" -version | head -1
+          else
+            brew install ffmpeg
+          fi
 
       - name: Record the HIG tour on the iOS simulator
         run: scripts/record-demo.sh build/porchlight-county-hig.mp4
