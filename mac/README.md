@@ -18,6 +18,7 @@ up in the blog post [A native county, in one request](../site/src/content/blog/2
 | `scripts/record-demo.sh` | Runs the tour on a simulator and records an mp4 with touch indicators and captions. |
 | `PorchlightCounty/DemoMode.swift` | The presentation mode the tour runs the app in: a dot on each touch, and a sync mark for each caption. |
 | `scripts/overlay.py` | Finds each caption's sync mark in the recording and lays the captions under the screen (ffmpeg). |
+| `scripts/make-icon.py` | Draws the app icon from Lanternport's map (Pillow); its output is checked in. |
 | `scripts/render-overlays.swift` | Draws the captions and the screen's rounded corners as PNGs, in the system font (AppKit). |
 
 ## Running it
@@ -58,3 +59,36 @@ screen's corners, which hides the square. Captions are timed by these marks rath
 Mac (a CI runner) the simulator's frames reach the recorder late, by an amount that drifts.
 
 CI does the same on every change to `mac/` (`.github/workflows/mac.yml`), and keeps the mp4 as the run's artifact.
+
+## TestFlight
+
+`.github/workflows/testflight.yml` archives the app for iOS (iPhone and iPad) and for macOS, and uploads both builds
+to App Store Connect. It runs on every change to `mac/`, on pull requests from this repository as well as on `main`.
+Signing is Xcode's automatic signing, driven by an App Store Connect API key: Xcode creates the certificates and
+profiles it needs, and nothing is stored here but the key. Without the key the workflow still archives both platforms
+unsigned, to check the release build, and uploads nothing.
+
+Setting it up, once:
+
+1. **The key.** In App Store Connect, Users and Access ▸ Integrations ▸ App Store Connect API ▸ Team Keys, generate a
+   key with the **Admin** role (automatic signing on CI needs it to create the cloud-managed distribution
+   certificate). Download the `.p8` (you can only do so once) and note the Key ID and the Issuer ID.
+2. **The secrets.** With your Team ID from developer.apple.com ▸ Account ▸ Membership details:
+
+   ```sh
+   gh secret set APPLE_TEAM_ID
+   gh secret set APPSTORE_KEY_ID
+   gh secret set APPSTORE_ISSUER_ID
+   gh secret set APPSTORE_KEY_P8 < AuthKey_XXXXXXXXXX.p8
+   ```
+3. **The app.** Register the bundle ID `com.joebad.porchlight.county` at developer.apple.com ▸ Identifiers (an
+   explicit App ID), then in App Store Connect ▸ Apps ▸ ＋ ▸ New App create the app for **iOS and macOS** with that
+   bundle ID. App Store Connect's API can't create apps, so this one step is by hand.
+4. **Testers.** In the app's TestFlight tab, add an internal group with yourself in it and turn on automatic
+   distribution, so each upload reaches your devices on its own.
+
+After that each run uploads build `<run>.<attempt>` of version `MARKETING_VERSION`, and TestFlight offers it a few
+minutes later, once App Store Connect has processed it. The app declares no encryption beyond HTTPS
+(`ITSAppUsesNonExemptEncryption = NO`), so builds don't wait on the export-compliance question. The TestFlight build
+shows the bundled sample county: the server and cookie are only read from Xcode's scheme.
+

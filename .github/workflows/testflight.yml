@@ -1,0 +1,124 @@
+name: TestFlight
+
+# Archives the app in mac/ for iOS (iPhone and iPad) and for macOS, and uploads
+# both builds to App Store Connect, where they show up in TestFlight.
+#
+# Signing is Xcode's own automatic signing driven by an App Store Connect API
+# key: no certificates or profiles are stored here. It needs four repository
+# secrets (see mac/README.md, "TestFlight"):
+#   APPLE_TEAM_ID, APPSTORE_KEY_ID, APPSTORE_ISSUER_ID, APPSTORE_KEY_P8
+# Without them (or on a pull request from a fork) it archives unsigned, which
+# still checks that both platforms build for release, and uploads nothing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mac/**'
+      - '.github/workflows/testflight.yml'
+  pull_request:
+    paths:
+      - 'mac/**'
+      - '.github/workflows/testflight.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: testflight-${{ github.ref }}
+  # Never cut an upload off halfway.
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    name: ${{ matrix.platform }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [iOS, macOS]
+    defaults:
+      run:
+        working-directory: mac
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      # CFBundleVersion: unique for every run and retry, and always rising.
+      BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+      ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+      KEY_P8: ${{ secrets.APPSTORE_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Signing
+        id: signing
+        run: |
+          if [[ -n "$TEAM_ID" && -n "$KEY_ID" && -n "$ISSUER_ID" && -n "$KEY_P8" ]]; then
+            mkdir -p "$RUNNER_TEMP/keys"
+            printf '%s\n' "$KEY_P8" > "$RUNNER_TEMP/keys/AuthKey_$KEY_ID.p8"
+            echo "key=$RUNNER_TEMP/keys/AuthKey_$KEY_ID.p8" >> "$GITHUB_OUTPUT"
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+            echo "Signing as team $TEAM_ID; build $BUILD_NUMBER will be uploaded."
+          else
+            echo "upload=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=TestFlight::No App Store Connect secrets here: archiving $PLATFORM unsigned, uploading nothing. See mac/README.md."
+          fi
+
+      - name: Archive
+        env:
+          UPLOAD: ${{ steps.signing.outputs.upload }}
+          KEY_PATH: ${{ steps.signing.outputs.key }}
+        run: |
+          xcodebuild -version
+          args=(-project PorchlightCounty.xcodeproj -scheme PorchlightCounty -configuration Release
+                -destination "generic/platform=$PLATFORM" -archivePath "build/$PLATFORM.xcarchive"
+                CURRENT_PROJECT_VERSION="$BUILD_NUMBER")
+          if [[ "$UPLOAD" == true ]]; then
+            args+=(DEVELOPMENT_TEAM="$TEAM_ID" -allowProvisioningUpdates
+                   -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID")
+          else
+            args+=(CODE_SIGNING_ALLOWED=NO)
+          fi
+          xcodebuild archive -quiet "${args[@]}"
+          app=$(find "build/$PLATFORM.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -1)
+          plist="$app/Info.plist"; [[ -f "$plist" ]] || plist="$app/Contents/Info.plist"
+          plutil -p "$plist" | grep -E 'CFBundle(Identifier|ShortVersionString|Version)|ITSAppUses|CFBundleIcon'
+
+      - name: Upload to App Store Connect
+        if: steps.signing.outputs.upload == 'true'
+        env:
+          KEY_PATH: ${{ steps.signing.outputs.key }}
+        run: |
+          cat > build/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "build/$PLATFORM.xcarchive" \
+            -exportOptionsPlist build/ExportOptions.plist -exportPath "build/export-$PLATFORM" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
+          echo "::notice title=TestFlight::$PLATFORM build $BUILD_NUMBER uploaded. It shows in TestFlight once App Store Connect has processed it (usually 5 to 15 minutes)."
+
+      - name: Forget the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: testflight-logs-${{ matrix.platform }}
+          path: |
+            ~/Library/Logs/DistributionLogs
+            mac/build/export-${{ matrix.platform }}
+          if-no-files-found: ignore
+          retention-days: 7
