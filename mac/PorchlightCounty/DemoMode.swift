@@ -15,12 +15,15 @@ import UIKit.UIGestureRecognizerSubclass
 /// - **Slow motion**, when the tour asks for it (`Presentation.slow`): every window's Core Animation clock runs that
 ///   many times slower (UIKit's transitions, sheets, the keyboard, refreshing), and so do the app's own SwiftUI
 ///   animations (`Animation.paced`), so a slow Mac's few frames a second become many per second of the sped-up video.
+///   Not while the keyboard is up: a slowed text cursor keeps XCUITest from ever seeing the app settle, and it waits
+///   a minute before each keystroke. So typing goes at full speed, and the tour puts the keyboard away after.
 @MainActor
 enum DemoMode {
     static let log = ProcessInfo.processInfo.environment["HIGDEMO_LOG"].flatMap { $0.isEmpty ? nil : $0 }
     private static var overlay: UIWindow?
     private static weak var scene: UIWindowScene?
     private static let model = DemoOverlayModel()
+    private static var keyboardUp = false
 
     /// Starts it, if the tour asked; call once the app's scene is up.
     static func start() {
@@ -36,6 +39,13 @@ enum DemoMode {
         window.isHidden = false
         overlay = window
         self.scene = scene
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { keyboardUp = true; tick() }
+        }
+        center.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { keyboardUp = false; tick() }
+        }
         tick()
 
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
@@ -47,7 +57,7 @@ enum DemoMode {
     /// and the log for captions.
     private static func tick() {
         guard let log, let scene else { return }
-        let speed = Float(1 / Presentation.slow)
+        let speed = Float(keyboardUp ? 1 : 1 / Presentation.slow)
         for w in scene.windows where w.layer.speed != speed { w.layer.speed = speed }
         for w in scene.windows where w !== overlay && !(w.gestureRecognizers ?? []).contains(where: { $0 is TouchObserver }) {
             w.addGestureRecognizer(TouchObserver(model: model))

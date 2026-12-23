@@ -59,13 +59,36 @@ def events(log):
     return found
 
 
-def marks(video, count, scale):
+def timeline(video):
+    """An ffmpeg setpts expression that makes the recording's timestamps run forwards. simctl's recorder sometimes
+    stamps a stretch of frames tens of seconds off, and then jumps back (one CI run went from 63.5 s to 25.9 s). The
+    frames themselves are in the order they were captured, so each jump back is taken out: every frame from there on
+    moves later by as much, to just after the frame before it."""
+    run = subprocess.run([
+        "ffmpeg", "-v", "info", "-i", video, "-an", "-vf", "scale=16:-2,showinfo",
+        "-fps_mode", "passthrough", "-f", "null", "-",
+    ], capture_output=True)
+    times = [float(m) for m in re.findall(rb"pts_time:\s*([0-9.]+)", run.stderr)]
+    shifts, offset = [], 0.0
+    for n in range(1, len(times)):
+        if times[n] < times[n - 1]:
+            jump = times[n - 1] - times[n] + 1 / 60
+            shifts.append((n, jump))
+            offset += jump
+    if shifts:
+        print(f"overlay: the recording's clock jumped back {len(shifts)} time(s), by "
+              + ", ".join(f"{j:.1f} s at frame {n}" for n, j in shifts))
+    terms = "+".join(f"if(gte(N,{n}),{j:.6f},0)" for n, j in shifts)
+    return (f"PTS+({terms})/TB" if terms else "PTS"), offset
+
+
+def marks(video, count, scale, fix):
     """When each caption's sync mark first shows: {caption index: seconds into the video}."""
     size = max(2, int(4 * scale))  # inside the 6-point square, clear of its edges
     inset = max(1, int(scale))
     run = subprocess.run([
         "ffmpeg", "-v", "info", "-i", video, "-an",
-        "-vf", f"crop={size}:{size}:{inset}:{inset},scale=1:1:flags=area,showinfo",
+        "-vf", f"setpts='{fix}',crop={size}:{size}:{inset}:{inset},scale=1:1:flags=area,showinfo",
         "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
     ], capture_output=True)
     times = [float(m) for m in re.findall(rb"pts_time:\s*([0-9.]+)", run.stderr)]
@@ -84,11 +107,11 @@ def marks(video, count, scale):
     return found
 
 
-def changes(video):
+def changes(video, fix):
     """When the screen visibly changes: the frames left once ffmpeg's mpdecimate drops each that looks the same as the
     one before (a blinking caret or a fading dot can keep frames coming while nothing really happens)."""
     run = subprocess.run([
-        "ffmpeg", "-v", "info", "-i", video, "-an", "-vf", "scale=iw/4:-2,mpdecimate,showinfo",
+        "ffmpeg", "-v", "info", "-i", video, "-an", "-vf", f"setpts='{fix}',scale=iw/4:-2,mpdecimate,showinfo",
         "-fps_mode", "passthrough", "-f", "null", "-",
     ], capture_output=True)
     return [float(m) for m in re.findall(rb"pts_time:\s*([0-9.]+)", run.stderr)]
@@ -137,7 +160,9 @@ def main():
     # Each caption's moment in the video: its sync mark, or failing that the clock, measured from the nearest
     # caption before it that was found (or from when the recording started).
     zero = float(args.started) if args.started else args.stopped - duration
-    found = marks(args.video, len(captions), scale)
+    fix, shifted = timeline(args.video)
+    duration += shifted
+    found = marks(args.video, len(captions), scale, fix)
     print(f"overlay: found the sync marks of {len(found)} of {len(captions)} captions")
     at = []
     for k, c in enumerate(captions):
@@ -150,7 +175,7 @@ def main():
     finish = at[-1] + ((end["t"] - captions[-1]["t"]) if end else 3.0)
     start = max(0.0, at[0] - LEAD_IN * pace)
     length = min(duration - start, finish - start + LEAD_OUT * pace)
-    cuts = cuts_for(changes(args.video), start, length, pace)
+    cuts = cuts_for(changes(args.video, fix), start, length, pace)
     print(f"overlay: {length:.1f} s recorded at 1/{pace:g} speed, {length / pace:.1f} s sped up, "
           f"{sum(b - a for a, b in cuts):.1f} s of it waiting, cut")
 
@@ -167,7 +192,8 @@ def main():
     subprocess.run(renderer + [spec], check=True)
 
     # Inputs: 0 the recording, 1 the corner mask, then each caption.
-    inputs = ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", args.video,
+    # The whole recording goes in, and is trimmed once its clock is mended (a seek would trust the broken one).
+    inputs = ["-i", args.video,
               "-loop", "1", "-i", os.path.join(tmp, "corners.png")]
     for k in range(len(captions)):
         inputs += ["-loop", "1", "-i", os.path.join(tmp, f"caption{k}.png")]
@@ -175,7 +201,8 @@ def main():
     W, H = vw + 2 * margin, vh + margin + band + margin
     keep = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in cuts) or "0"
     chain = [
-        f"[0:v]setpts=(PTS-STARTPTS)/{pace:g},fps={FPS},select='not({keep})',setpts=N/{FPS}/TB[s0]",
+        f"[0:v]setpts='{fix}',trim=start={start:.3f}:duration={length:.3f},"
+        f"setpts=(PTS-STARTPTS)/{pace:g},fps={FPS},select='not({keep})',setpts=N/{FPS}/TB[s0]",
         "[s0][1:v]overlay=x=0:y=0[s1]",
         f"[s1]pad=w={W}:h={H}:x={margin}:y={margin}:color=0x101114[v0]",
     ]

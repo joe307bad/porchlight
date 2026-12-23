@@ -51,6 +51,9 @@ final class HIGTourTests: XCTestCase {
         pause(0.6)
         search.typeText("lantern")
         pause(1.8)
+        // Search, which puts the keyboard away and keeps the filter (and lets the app go back to slow motion).
+        search.typeText("\n")
+        pause(0.8)
 
         let lanternport = element("town-Lanternport")
         XCTAssert(lanternport.waitForExistence(timeout: 5))
