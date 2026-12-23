@@ -11,6 +11,8 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var showingDetail = false
     @FocusState private var composing: Bool
+    /// The suggested replies, put away by the player (they stay away for this chat until asked for again).
+    @State private var suggestionsHidden = false
 
     private var partner: Partner? { minds.partner(partnerID) }
     private var messages: [Message] { minds.conversations[partnerID] ?? [] }
@@ -43,6 +45,8 @@ struct ChatView: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
+            // A tap on the conversation puts the keyboard away, as in Messages.
+            .simultaneousGesture(TapGesture().onEnded { composing = false }, isEnabled: composing)
             .onChange(of: messages.count) { scrollToEnd(proxy) }
             .onChange(of: busy) { scrollToEnd(proxy) }
         }
@@ -116,8 +120,17 @@ struct ChatView: View {
 
     private var composer: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            if !choices.isEmpty {
+            if !choices.isEmpty && !suggestionsHidden {
                 VStack(alignment: .trailing, spacing: 6) {
+                    Button {
+                        withAnimation(.smooth.paced) { suggestionsHidden = true }
+                    } label: {
+                        Label("Hide Suggestions", systemImage: "chevron.down")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("hide-suggestions")
                     ForEach(choices) { choice in
                         Button {
                             Task { await minds.send(partnerID, choice: choice) }
@@ -135,6 +148,19 @@ struct ChatView: View {
                 .transition(.opacity)
             }
             HStack(alignment: .bottom, spacing: 8) {
+                if !choices.isEmpty && suggestionsHidden {
+                    Button {
+                        withAnimation(.smooth.paced) { suggestionsHidden = false }
+                    } label: {
+                        Image(systemName: "text.bubble")
+                            .font(.title2)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tint)
+                    .accessibilityLabel("Show Suggestions")
+                    .accessibilityIdentifier("show-suggestions")
+                }
                 TextField(inRevelation ? "Tell \(first) something only they'd know" : "Message \(first)",
                           text: $draft, axis: .vertical)
                     .lineLimit(1...5)
@@ -165,6 +191,16 @@ struct ChatView: View {
         .padding(.horizontal)
         .padding(.bottom, 8)
         .animation(.smooth.paced, value: choices)
+        #if os(iOS)
+        .toolbar {
+            // Done above the keyboard: the plain way to put it away.
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { composing = false }
+                    .accessibilityIdentifier("keyboard-done")
+            }
+        }
+        #endif
     }
 
     private func send() {
