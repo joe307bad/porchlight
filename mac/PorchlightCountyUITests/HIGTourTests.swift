@@ -92,7 +92,11 @@ final class HIGTourTests: XCTestCase {
         pause(1.5)
         caption("Conversation", "Ask in your own words: the field grows over lines, and a typing indicator waits with you.")
         let composer = element("composer")
-        tap(composer)
+        // The field takes focus once the slowed-down app has settled: tap until the keyboard's up.
+        for _ in 1...4 {
+            tap(composer)
+            if app.keyboards.firstMatch.waitForExistence(timeout: 4 * slow) { break }
+        }
         pause(0.6)
         composer.typeText("How could you earn more?")
         pause(0.8)

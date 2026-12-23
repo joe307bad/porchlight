@@ -143,6 +143,8 @@ struct ChatView: View {
                     .padding(.vertical, 8)
                     .padding(.leading, 12)
                     .accessibilityIdentifier("composer")
+                    .contentShape(.rect)
+                    .onTapGesture { composing = true }
                 Button {
                     send()
                 } label: {
