@@ -156,6 +156,7 @@ namespace Porchlight.Explore
             {
                 TownLife made = null;
                 foreach (var part in TownLife.Steps(model, layout, zoning, options, l => made = l)) yield return part;
+                made.KeepBooks(life);
                 next = made;
             }
             for (int i = 0; i < slots; i++) if (cars[i].taken) next.TakeSlot(i);
@@ -172,7 +173,12 @@ namespace Porchlight.Explore
         {
             // A life never started is as good as new: not made again (Bransel's was 0.6 s and 260 MB of garbage, driving
             // out of the room's town, whose traffic the server runs, into one that's yours to run).
-            if (life.Started) life = new TownLife(model, layout, zoning, options);
+            if (life.Started)
+            {
+                var was = life;
+                life = new TownLife(model, layout, zoning, options);
+                life.KeepBooks(was);
+            }
             for (int i = 0; i < slots; i++) if (cars[i].taken) life.TakeSlot(i);
             // `beginOnly`: not run up to `moment` here, but by CatchUp a share at a time (BeginAt).
             if (beginOnly) life.Begin(moment);

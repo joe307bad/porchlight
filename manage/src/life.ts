@@ -120,6 +120,70 @@ export interface LifeSummary {
   hunts: number;
   /** [kind, people, home, work or school, elsewhere, walking, driving, on the bus, off the map, own a car]. */
   population?: [string, ...number[]][];
+  /** The town's money, goods and prices (Life/Economy.cs). Older servers, or a town run without them: none. */
+  economy?: TownEconomy | null;
+}
+
+/** A town's money, goods and prices (sim's Economy.Summary): dollars. */
+export interface TownEconomy {
+  /** What the shops ask, against 100 as the town's books were opened. */
+  priceIndex: number;
+  /** The middle household's money. */
+  householdMoney: number;
+  shops: number;
+  /** Shops with nothing left to sell. */
+  emptyShelves: number;
+  /** Shops' orders not on a van yet, and those on one. */
+  ordersWaiting: number;
+  ordersOnVans: number;
+  today: EconomyDay;
+  /** Yesterday's whole day (null: the books were opened today). */
+  yesterday: EconomyDay | null;
+}
+
+export interface EconomyDay {
+  wages: number;
+  sales: number;
+  purchases: number;
+  /** Shoppers who found too little on the shelf. */
+  wentWithout: number;
+  deliveries: number;
+  taxes: number;
+}
+
+/** Money in a few characters: "$6.83", "$940", "$12.4k", "$1.2M". */
+export function dollars(n: number): string {
+  const a = Math.abs(n), sign = n < 0 ? '-' : '';
+  if (a > 0 && a < 100) return `${sign}$${a.toFixed(2)}`;
+  if (a < 9_999.5) return `${sign}$${Math.round(a).toLocaleString('en-US')}`;
+  if (a < 999_500) return `${sign}$${(a / 1e3).toFixed(a < 99_950 ? 1 : 0)}k`;
+  return `${sign}$${(a / 1e6).toFixed(1)}M`;
+}
+
+/** The town's economy as the panel lists it: what each figure is, now, and yesterday's whole day where it's a day's. */
+export function economyRows(e: TownEconomy): { label: string; now: string; before: string | null }[] {
+  const y = e.yesterday;
+  const n = (k: number) => k.toLocaleString('en-US');
+  return [
+    { label: 'Pay', now: dollars(e.today.wages), before: y && dollars(y.wages) },
+    { label: 'Shop sales', now: dollars(e.today.sales), before: y && dollars(y.sales) },
+    { label: 'Purchases', now: n(e.today.purchases), before: y && n(y.purchases) },
+    { label: 'Too little in stock', now: n(e.today.wentWithout), before: y && n(y.wentWithout) },
+    { label: 'Deliveries', now: n(e.today.deliveries), before: y && n(y.deliveries) },
+    { label: 'Taxes', now: dollars(e.today.taxes), before: y && dollars(y.taxes) },
+  ];
+}
+
+/** How things stand, in a line: "Prices 101.2 · middle household $4,310 · 6 orders waiting, 2 on vans". */
+export function economyText(e: TownEconomy): string {
+  return [
+    `Prices ${e.priceIndex.toFixed(1)}`,
+    `middle household ${dollars(e.householdMoney)}`,
+    `${e.ordersWaiting} ${e.ordersWaiting === 1 ? 'order' : 'orders'} waiting, ${e.ordersOnVans} on vans`,
+    e.emptyShelves > 0 ? `${e.emptyShelves} of ${e.shops} shops sold out` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /** Someone a building names (who lives or works there): click to follow them. */
@@ -155,7 +219,38 @@ export interface BuildingLife {
   residentCount?: number;
   staff?: Named[];
   staffCount?: number;
+  /** Its books, if anyone works there (Economy.About). Older servers: none. */
+  business?: Business;
   inside: { id: number; kind: string; next: string | null; to: string | null; purpose: string | null }[];
+}
+
+/** A business's books: a day's pay for its staff; and a shop's price, shelves and sales. Dollars. */
+export interface Business {
+  payroll: number;
+  /** A shop's: what it asks for a unit of goods, and that against the town's shops (%). */
+  price?: number;
+  againstTown?: number;
+  stock?: number;
+  fullShelf?: number;
+  onOrder?: number;
+  salesToday?: number;
+  salesYesterday?: number;
+  /** How it's grown on people since the books were opened (1: not at all). */
+  draw?: number;
+  /** Supplied by a workshop in town. */
+  local?: boolean;
+}
+
+/** A shop's books in a line each ("Sales $412 today, $1,930 yesterday"); [] for anywhere else. */
+export function shopLines(b: Business | undefined): string[] {
+  if (!b || b.price === undefined) return [];
+  const off = Math.round(b.againstTown ?? 0);
+  const stock = b.fullShelf ? Math.round((100 * (b.stock ?? 0)) / b.fullShelf) : 0;
+  return [
+    `Sales ${dollars(b.salesToday ?? 0)} today, ${dollars(b.salesYesterday ?? 0)} yesterday`,
+    `Prices ${off === 0 ? "about the town's average" : `${Math.abs(off)}% ${off > 0 ? 'above' : 'below'} the town's average`}`,
+    `Shelves ${stock === 0 ? 'empty' : `${stock}% full`}${b.onOrder ? `, more on the way ${b.local ? 'from a workshop in town' : 'from out of town'}` : ''}`,
+  ];
 }
 
 const KIND_WORDS: Record<string, string> = {

@@ -65,6 +65,7 @@ map (`offMap`), or out and about (a car or person record in the feed).
 | `mainCrossings` | Walkers who crossed a main road. |
 | `hunts` | Drivers who had to hunt for a parking spot. |
 | `population` | The population table (below). Older servers: none. |
+| `economy` | The town's money, goods and prices (below). Older servers: none. |
 
 ### The population table
 
@@ -81,6 +82,22 @@ Each row is a kind of person, then where they are now:
 | `AtHome` | At home in the day (retired, at home with children, working from home) |
 | `CommuterIn` | Lives out of town, works here |
 | `Through` | Passing through |
+
+### The economy
+
+People are paid as they get in to work, spend it at the shops, and vans restock the shelves. Money is in dollars.
+
+| Field | What it is |
+| --- | --- |
+| `priceIndex` | What the shops ask, against 100 when the town's books were opened. |
+| `householdMoney` | What the middle household has. |
+| `shops`, `emptyShelves` | The town's shops, and how many have nothing left to sell. |
+| `ordersWaiting`, `ordersOnVans` | Shops' orders waiting for a van, and on one. |
+| `today` | The day so far: `{ wages, sales, purchases, wentWithout, deliveries, taxes }`. |
+| `yesterday` | The same for the whole of yesterday, or `null` on the first day. |
+
+`wentWithout` counts shoppers who found less on the shelf than they came for. The books open afresh when the sim
+restarts, so don't treat them as a record.
 
 ## Kinds
 

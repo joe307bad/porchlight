@@ -10,7 +10,9 @@
 // on and off. Vans sit out the rushes (RUSHES), which have the commuters. A van starts at a building, drives to the next call (the nearest of a
 // few picked at random, so it works one part of town at a time) and on to the next.
 // Vans don't park: they pull in, drop off and go (so they don't take the kerb spots
-// residents need). There are as many as the town has blocks to keep busy
+// residents need). A shop's order that's ready (Economy.cs) comes before any other
+// call: the van that takes it goes for it, by way of the workshop it's from if
+// that's in town. There are as many as the town has blocks to keep busy
 // (VANS_A_BLOCK), so a bigger town has more.
 
 using System;
@@ -154,14 +156,34 @@ namespace Porchlight.Life
         bool VanOnward(Car c)
         {
             int k = c.van;
-            if (!OnDuty(k, Now))
+            if (c.order != null && c.dest.id == c.order.NextCall && economy.Called(c.order, Now)) c.order = null;
+            // (With goods for a shop aboard, it takes them there first.)
+            if (!OnDuty(k, Now) && c.order == null)
             {
                 RemoveVan(c);
                 return true;
             }
             if (c.seg < 0 || c.seg >= Lanes) return false;
-            int lane = c.seg;
-            double d = Math.Max(0, Front(c));
+            if (economy != null)
+            {
+                bool had = c.order != null;
+                if (!had)
+                {
+                    var from = CarPoint(c).at;
+                    c.order = economy.Next(Now, b => Geo.Dist(from, net.access[b].door));
+                }
+                if (c.order != null)
+                {
+                    if (VanTo(c, c.order.NextCall))
+                    {
+                        if (!had) economy.Take(c.order);
+                        return true;
+                    }
+                    // No way there from here: another van's, and any other call for this one.
+                    PutBackOrder(c);
+                    if (!OnDuty(k, Now)) return false;
+                }
+            }
             var here = CarPoint(c).at;
             for (int tries = 0; tries < 4; tries++)
             {
@@ -179,36 +201,52 @@ namespace Porchlight.Life
                         best = b;
                     }
                 }
-                if (best < 0) continue;
-                var to = net.access[best];
-                var targets = new List<(int, double)>();
-                foreach (int l in net.LanesFor(to))
-                {
-                    double g = Math.Max(0, Math.Min(net.lanes[l].Span, net.DoneFor(net.lanes[l], to) - net.lanes[l].start));
-                    if (l == lane && g <= d + 0.5) continue;
-                    targets.Add((l, g));
-                }
-                if (targets.Count == 0) continue;
-                var route = router.Route(lane, d, targets, out int t, out double seconds);
-                if (route == null || route.Count == 0 || route[0] != lane) continue;
-                c.route = route;
-                c.routeS = seconds;
-                c.routed = Now;
-                c.step = 0;
-                c.goal = targets[t].Item2;
-                c.dest = Place.Building(best);
-                c.callFrom = Now;
-                c.target = -1;
-                c.state = CarState.Crossing;
-                SetInterval(c, Front(c), route.Count == 1 ? c.goal : SegLength(c.seg));
-                return true;
+                if (best >= 0 && VanTo(c, best)) return true;
             }
             return false;
+        }
+
+        /// <summary>Van `c`, on a lane, off to call at building `b`. False: there's no way there from where it is.</summary>
+        bool VanTo(Car c, int b)
+        {
+            int lane = c.seg;
+            double d = Math.Max(0, Front(c));
+            var to = net.access[b];
+            var targets = new List<(int, double)>();
+            foreach (int l in net.LanesFor(to))
+            {
+                double g = Math.Max(0, Math.Min(net.lanes[l].Span, net.DoneFor(net.lanes[l], to) - net.lanes[l].start));
+                if (l == lane && g <= d + 0.5) continue;
+                targets.Add((l, g));
+            }
+            if (targets.Count == 0) return false;
+            var route = router.Route(lane, d, targets, out int t, out double seconds);
+            if (route == null || route.Count == 0 || route[0] != lane) return false;
+            c.route = route;
+            c.routeS = seconds;
+            c.routed = Now;
+            c.step = 0;
+            c.goal = targets[t].Item2;
+            c.dest = Place.Building(b);
+            c.callFrom = Now;
+            c.target = -1;
+            c.state = CarState.Crossing;
+            SetInterval(c, Front(c), route.Count == 1 ? c.goal : SegLength(c.seg));
+            return true;
+        }
+
+        /// <summary>The goods van `c` was bringing, if any, wait for another van.</summary>
+        void PutBackOrder(Car c)
+        {
+            if (c.order == null) return;
+            economy.PutBack(c.order);
+            c.order = null;
         }
 
         /// <summary>Off the road until its next shift (or a minute, if it had nowhere to go).</summary>
         void RemoveVan(Car c)
         {
+            PutBackOrder(c);
             if (c.seg >= 0) RemoveFromRoad(c);
             c.offMap = true;
             c.route = null;

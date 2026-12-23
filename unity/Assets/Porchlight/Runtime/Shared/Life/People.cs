@@ -606,7 +606,7 @@ namespace Porchlight.Life
         /// Where someone at `from` goes shopping, by the Huff model (docs/town-shops.md): each shop's pull is its size over
         /// the distance squared, and they pick one in proportion, so a supermarket draws from further than a corner store.
         /// </summary>
-        int Shop(int from, Rng rng)
+        int Shop(int from, Rng rng, double[] sheet)
         {
             if (!options.huffShops) return Nearest(shops, from, rng);
             var at = Door(Place.Building(from));
@@ -615,6 +615,8 @@ namespace Porchlight.Life
             for (int k = 0; k < shops.Count; k++)
             {
                 pull[k] = Porchlight.Gen.Retail.Pull(shopSize.TryGetValue(shops[k], out var size) ? size : 1, Geo.Dist(Door(Place.Building(shops[k])), at));
+                // Dearer, fewer go; and one that's grown on people, more (Economy.cs).
+                if (sheet != null) pull[k] *= sheet[k];
                 total += pull[k];
             }
             double r = rng.Range(0, total);
@@ -624,6 +626,40 @@ namespace Porchlight.Life
                 if (r < 0) return shops[k];
             }
             return shops[shops.Count - 1];
+        }
+
+        /// <summary>
+        /// Each shop's share of the town's shopping by the Huff model, `budgets` being each household's: the homes taken
+        /// together by ZONE-tile cell, so a big town's isn't every home by every shop. For opening its shops' books.
+        /// </summary>
+        double[] ShareOut(double[] budgets)
+        {
+            var cells = new SortedDictionary<long, (double x, double y, double money)>();
+            double all = 0;
+            for (int h = 0; h < households.Count; h++)
+            {
+                if (households[h].members.Count == 0) continue;
+                var home = Door(people[households[h].members[0]].home);
+                long key = ((long)Math.Floor(home.x / ZONE) << 32) ^ (uint)(int)Math.Floor(home.y / ZONE);
+                cells.TryGetValue(key, out var c);
+                cells[key] = (c.x + home.x * budgets[h], c.y + home.y * budgets[h], c.money + budgets[h]);
+                all += budgets[h];
+            }
+            var o = new double[shops.Count];
+            var pull = new double[shops.Count];
+            foreach (var c in cells.Values)
+            {
+                if (c.money <= 0) continue;
+                var middle = new Vec2(c.x / c.money, c.y / c.money);
+                double total = 0;
+                for (int k = 0; k < shops.Count; k++)
+                {
+                    pull[k] = Porchlight.Gen.Retail.Pull(shopSize.TryGetValue(shops[k], out var size) ? size : 1, Geo.Dist(Door(Place.Building(shops[k])), middle));
+                    total += pull[k];
+                }
+                for (int k = 0; k < shops.Count; k++) o[k] += pull[k] / total * c.money / all;
+            }
+            return o;
         }
 
         public Vec2 Door(Place p) => p.border ? net.borders[p.id].at : net.access.TryGetValue(p.id, out var a) ? a.door : new Vec2(0, 0);
@@ -668,6 +704,8 @@ namespace Porchlight.Life
             p.day = day;
             var rng = new Rng($"{seed}::day::{day}::{p.id}");
             var td = Day(day);
+            // The shops as they are that day (Economy.cs): what each asks, and how it's grown on people.
+            var sheet = economy?.SheetFor(day);
             long H = TownClock.HOUR, M = TownClock.MINUTE;
             long t = 0;
             var at = p.home;
@@ -691,7 +729,7 @@ namespace Porchlight.Life
                     if (!Works(p, td))
                     {
                         // A day off: a commuter's is spent beyond the gates.
-                        if (p.kind == PersonKind.Worker) DayOff(rng, p, td, GoAt, Go, Hours, child: false);
+                        if (p.kind == PersonKind.Worker) DayOff(rng, p, td, sheet, GoAt, Go, Hours, child: false);
                         break;
                     }
                     if (p.railTicket >= 0)
@@ -738,11 +776,11 @@ namespace Porchlight.Life
                     double off = start + length;
                     if (!p.home.border && shops.Count > 0 && td.shopsOpen && off < td.shopsCloseAt / (double)H && rng.Chance(0.35))
                     {
-                        Go(off, Place.Building(Shop(p.home.id, rng)), Purpose.Shop);
+                        Go(off, Place.Building(Shop(p.home.id, rng, sheet)), Purpose.Shop);
                         off = Hours() + rng.Range(0.3, 0.8);
                     }
                     Go(off, p.home, Purpose.Home);
-                    if (!p.home.border && rng.Chance(BACKGROUND)) Visit(rng, p, Hours() + rng.Range(1, 3), Go, Hours);
+                    if (!p.home.border && rng.Chance(BACKGROUND)) Visit(rng, p, sheet, Hours() + rng.Range(1, 3), Go, Hours);
                     else if (!p.home.border && rng.Chance(EVENING_WALK)) Walk(rng, p, Hours() + rng.Range(0.75, 2.5), Go, Hours);
                     break;
                 }
@@ -767,7 +805,7 @@ namespace Porchlight.Life
                 {
                     if (!td.schoolDay)
                     {
-                        DayOff(rng, p, td, GoAt, Go, Hours, child: true);
+                        DayOff(rng, p, td, sheet, GoAt, Go, Hours, child: true);
                         break;
                     }
                     bool taken = run != null && run.kids.Contains(p.id);
@@ -775,7 +813,7 @@ namespace Porchlight.Life
                     else GoAt(td.bell - (long)(rng.Range(0.15, 0.9) * H), p.work, Purpose.School);
                     if (taken && run.fetch) GoAt(run.home, p.home, Purpose.Home, run.escort);
                     else GoAt(td.endBell + (long)(rng.Range(0, 1.1) * H), p.home, Purpose.Home);
-                    if (rng.Chance(0.5)) Visit(rng, p, Math.Max(Hours() + 0.75, rng.Range(16.5, 18)), Go, Hours);
+                    if (rng.Chance(0.5)) Visit(rng, p, sheet, Math.Max(Hours() + 0.75, rng.Range(16.5, 18)), Go, Hours);
                     break;
                 }
                 default:
@@ -783,7 +821,7 @@ namespace Porchlight.Life
                     // At home in the day: on a weekday, the school run, a shop mid-morning and someone to see; else a day off.
                     if (!td.officesOpen)
                     {
-                        DayOff(rng, p, td, GoAt, Go, Hours, child: false);
+                        DayOff(rng, p, td, sheet, GoAt, Go, Hours, child: false);
                         break;
                     }
                     if (escorting)
@@ -792,17 +830,17 @@ namespace Porchlight.Life
                         Go(Hours() + 0.2, p.home, Purpose.Home);
                     }
                     if (rng.Chance(MORNING_WALK)) Walk(rng, p, Math.Max(Hours() + 0.25, rng.Range(7.5, 9.25)), Go, Hours);
-                    if (shops.Count > 0 && td.shopsOpen) Go(Math.Max(Hours() + 0.25, rng.Range(9.5, 11.5)), Place.Building(Shop(p.home.id, rng)), Purpose.Shop);
+                    if (shops.Count > 0 && td.shopsOpen) Go(Math.Max(Hours() + 0.25, rng.Range(9.5, 11.5)), Place.Building(Shop(p.home.id, rng, sheet)), Purpose.Shop);
                     Go(Hours() + rng.Range(0.5, 1.5), p.home, Purpose.Home);
                     bool fetching = escorting && run.fetch;
-                    if (!fetching && rng.Chance(0.5)) Visit(rng, p, rng.Range(13, 16.5), Go, Hours);
+                    if (!fetching && rng.Chance(0.5)) Visit(rng, p, sheet, rng.Range(13, 16.5), Go, Hours);
                     if (fetching)
                     {
                         GoAt(run.pick, run.school, Purpose.PickUp);
                         GoAt(run.home, p.home, Purpose.Home);
-                        if (rng.Chance(0.3)) Visit(rng, p, Math.Max(Hours() + 0.5, rng.Range(16, 18)), Go, Hours);
+                        if (rng.Chance(0.3)) Visit(rng, p, sheet, Math.Max(Hours() + 0.5, rng.Range(16, 18)), Go, Hours);
                     }
-                    if (rng.Chance(BACKGROUND)) Visit(rng, p, rng.Range(Math.Max(Hours() + 0.5, 17), 21), Go, Hours);
+                    if (rng.Chance(BACKGROUND)) Visit(rng, p, sheet, rng.Range(Math.Max(Hours() + 0.5, 17), 21), Go, Hours);
                     break;
                 }
             }
@@ -845,7 +883,7 @@ namespace Porchlight.Life
         /// week's shop late in the morning (if the shops are open), someone to see in the afternoon, and on a Saturday
         /// or a holiday, now and then, the evening out.
         /// </summary>
-        void DayOff(Rng rng, Person p, TownDay td, Action<long, Place, Purpose, int> goAt, Action<double, Place, Purpose> go, Func<double> now, bool child)
+        void DayOff(Rng rng, Person p, TownDay td, double[] sheet, Action<long, Place, Purpose, int> goAt, Action<double, Place, Purpose> go, Func<double> now, bool child)
         {
             if (p.home.border) return;
             long H = TownClock.HOUR;
@@ -861,13 +899,13 @@ namespace Porchlight.Life
             {
                 double open = td.shopsOpenAt / (double)H + 0.25, close = td.shopsCloseAt / (double)H - 1;
                 double from = Math.Max(open, td.weekday == 0 ? 11.5 : 10), to = Math.Max(from, Math.Min(close, 14));
-                go(Math.Max(now() + 0.5, rng.Range(from, to)), Place.Building(Shop(p.home.id, rng)), Purpose.Shop);
+                go(Math.Max(now() + 0.5, rng.Range(from, to)), Place.Building(Shop(p.home.id, rng, sheet)), Purpose.Shop);
                 go(now() + rng.Range(0.4, 1.2), p.home, Purpose.Home);
             }
-            if (rng.Chance(0.5)) Visit(rng, p, Math.Max(now() + 0.5, rng.Range(14, 17.5)), go, now);
+            if (rng.Chance(0.5)) Visit(rng, p, sheet, Math.Max(now() + 0.5, rng.Range(14, 17.5)), go, now);
             else if (rng.Chance(child ? 0.15 : DAY_OFF_WALK)) Walk(rng, p, Math.Max(now() + 0.5, rng.Range(13, 17)), go, now);
             bool evening = td.weekday == 6 || (td.holiday != null && td.weekday != 0);
-            if (rng.Chance(evening && !child ? 0.25 : BACKGROUND)) Visit(rng, p, Math.Max(now() + 0.5, rng.Range(18.5, 21)), go, now);
+            if (rng.Chance(evening && !child ? 0.25 : BACKGROUND)) Visit(rng, p, sheet, Math.Max(now() + 0.5, rng.Range(18.5, 21)), go, now);
         }
 
         /// <summary>
@@ -898,10 +936,10 @@ namespace Porchlight.Life
         const double EVENING_WALK = 0.15, MORNING_WALK = 0.35, DAY_OFF_WALK = 0.3;
 
         /// <summary>Out to see someone (or a shop), and home again.</summary>
-        void Visit(Rng rng, Person p, double hours, Action<double, Place, Purpose> go, Func<double> now)
+        void Visit(Rng rng, Person p, double[] sheet, double hours, Action<double, Place, Purpose> go, Func<double> now)
         {
             if (homesList.Count == 0 || p.home.border) return;
-            int where = rng.Chance(0.6) ? Nearest(homesList, p.home.id, rng) : shops.Count > 0 ? Shop(p.home.id, rng) : rng.Pick(homesList);
+            int where = rng.Chance(0.6) ? Nearest(homesList, p.home.id, rng) : shops.Count > 0 ? Shop(p.home.id, rng, sheet) : rng.Pick(homesList);
             go(hours, Place.Building(where), Purpose.Visit);
             go(now() + rng.Range(0.5, 2), p.home, Purpose.Home);
         }
@@ -927,6 +965,7 @@ namespace Porchlight.Life
                 while (p.next < p.plan.Count && p.plan[p.next].depart < tod)
                 {
                     var to = p.plan[p.next].to;
+                    if (p.plan[p.next].purpose == Purpose.Work) economy?.Worked(p, day);
                     var c = p.car >= 0 ? cars[p.car] : null;
                     if (c != null && WouldDrive(p, c, p.at, to)) ParkNear(c, to);
                     p.at = to;
@@ -1241,6 +1280,11 @@ namespace Porchlight.Life
             if (trip != null)
             {
                 p.at = trip.to;
+                if (economy != null)
+                {
+                    if (trip.purpose == Purpose.Work && p.at.Same(p.work)) economy.Worked(p, TownClock.DayOf(Now));
+                    else if (!p.at.border) economy.Arrived(p, p.at.id, trip.purpose, Now);
+                }
                 if (made) stats.Finished(trip, Now);
                 // Those riding along get out with them.
                 if (trip.riders != null)
