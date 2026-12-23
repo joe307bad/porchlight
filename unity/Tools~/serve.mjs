@@ -39,6 +39,11 @@ const TYPES = {
   '.gltf': 'model/gltf+json',
   '.jpg': 'image/jpeg',
   '.bin': 'application/octet-stream',
+  '.mp4': 'video/mp4',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml',
 };
 
 const toServer = (url) => url.startsWith('/auth') || url.startsWith('/mp');
@@ -110,6 +115,19 @@ function serveFile(req, res) {
     ext = path.extname(file.slice(0, -ext.length));
   }
   headers['content-type'] = TYPES[ext] ?? 'application/octet-stream';
+  // Byte ranges, which Safari needs to play a video (the docs site's blog has one).
+  headers['accept-ranges'] = 'bytes';
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+  if (range && !headers['content-encoding'] && (range[1] || range[2])) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    if (start > end || start >= size) {
+      res.writeHead(416, { 'content-range': `bytes */${size}` });
+      return res.end();
+    }
+    res.writeHead(206, { ...headers, 'content-length': end - start + 1, 'content-range': `bytes ${start}-${end}/${size}` });
+    return createReadStream(file, { start, end }).pipe(res);
+  }
   res.writeHead(200, headers);
   createReadStream(file).pipe(res);
 }
