@@ -20,10 +20,13 @@ const town = (key, name, x0, buildings = null) => ({ key, name, x0, y0: 0, width
 const flats = [0, 1, 2, 3].map((k) => (k === 3 ? [0, 0, 0, 64, 31, 12, 0] : [0, 70 + k, 70, 71 + k, 71, 1, 0]));
 const county = { sim: true, towns: [town('seed=a', 'Lanternport', 0, flats), town('seed=b', 'Porchlight', 80)], spaces: [], highways: [] };
 const summary = (people) => ({ clock: '8:05 AM', people, out: 10, cars: 5, trips: { started: 0, finished: 0, failed: 0 }, byHour: Array.from({ length: 24 }, () => [0, 0, 0]), meanTrip: [0, 0, 0], parking: [0, 1], busiestRoads: [], waits: [], problems: 0, gridlockBroken: 0, mainCrossings: 0, hunts: 0 });
+// Porchlight's money, goods and prices; Lanternport's from a server too old to say.
+const economyDay = (sales) => ({ wages: 384_628, sales, purchases: 2755, wentWithout: 15, deliveries: 27, taxes: 42_799 });
+const economy = { priceIndex: 101.2, householdMoney: 4310, shops: 33, emptyShelves: 1, ordersWaiting: 6, ordersOnVans: 2, today: economyDay(12_400), yesterday: economyDay(74_176) };
 // Lanternport: 203 cars (residents', one commuter's: more than the sidebar has room for), a van, two people. Porchlight: one car.
 const lives = {
   'seed=a': { town: 'seed=a', clock: 0, time: '8:05 AM', inside: [], offMap: [], gates: [], stops: [], summary: summary(1234), kinds: { cars: `rrv${'r'.repeat(200)}c`, people: 'w-s' } },
-  'seed=b': { town: 'seed=b', clock: 0, time: '8:05 AM', inside: [], offMap: [], gates: [], stops: [], summary: summary(5678), kinds: { cars: 'r', people: '' } },
+  'seed=b': { town: 'seed=b', clock: 0, time: '8:05 AM', inside: [], offMap: [], gates: [], stops: [], summary: { ...summary(5678), economy }, kinds: { cars: 'r', people: '' } },
 };
 const congestion = (key, ago) => ({
   town: key,
@@ -56,6 +59,7 @@ const bakery = {
   hours: { open: true, opens: '7:00 AM', closes: '6:00 PM' },
   staff: [{ id: 40, name: 'Ada Brekke', kind: 'Worker' }, { id: 41, name: 'Cy Lowe', kind: 'CommuterIn' }], staffCount: 2,
   residents: [{ id: 44, name: 'Dot Hahn', kind: 'AtHome' }], residentCount: 1,
+  business: { payroll: 580, price: 6.7, againstTown: 2, stock: 60, fullShelf: 240, onOrder: 180, salesToday: 412, salesYesterday: 1930, draw: 1.1, local: true },
   inside: [],
 };
 
@@ -203,6 +207,8 @@ try {
   const shopText = await page.locator('.building').textContent();
   check(shopText.includes('Bakery · 2 floors · 640 m² · 1 home · 4 jobs'), 'what it is and its size');
   check(shopText.includes('Open till 6:00 PM'), "today's hours");
+  check(shopText.includes('Sales $412 today, $1,930 yesterday') && shopText.includes('Shelves 25% full, more on the way from a workshop in town'), 'its sales and its shelves');
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-shop.png` });
   check(shopText.includes('In the window: food'), 'what is in its window');
   check((await page.locator('.sign-board').textContent()) === "BREKKE'S" && (await page.locator('.sign-board').getAttribute('class')).includes('shape-arch'), 'its sign, in its shape and colours');
   check((await page.locator('[aria-label="Works here"] li').count()) === 2 && (await page.locator('[aria-label="Lives here"] li').count()) === 1, 'who works there, who lives there');
@@ -238,6 +244,11 @@ try {
   await page.locator('[aria-label="Towns"]').getByRole('button', { name: /^Porchlight/ }).click();
   await head('Congestion').waitFor();
   check((await expanded()).length === 0 && (await crumbs()) === 'County › Porchlight', 'another town: its own, all shut');
+  await head('Economy').click();
+  const money = await page.locator('.economy').textContent();
+  check(money.includes('Prices 101.2 · middle household $4,310') && money.includes('1 of 33 shops sold out'), `its economy opened: how things stand (${money})`);
+  check((await page.locator('.economy tbody tr').nth(1).textContent()) === 'Shop sales$12.4k$74.2k', "today's sales so far, and yesterday's");
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-town.png` });
 } catch (err) {
   console.error('FAIL', err);
   failed = true;

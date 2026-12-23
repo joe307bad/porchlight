@@ -20,8 +20,8 @@ import { REACH, doing, type PlayerView } from './world.ts';
 import { PARK, ZONES } from './zoning.ts';
 import { editableTowns, openEditor, townOnly } from './edit/api.ts';
 import { AdminOnly } from './admin.tsx';
-import { ENTITY_KINDS, buildingFacts, buildingTitle, dayLines, describeInside, hoursText, heldText, holdBars, streetBetween, streetName, streetText, untilText, type BuildingLife, type Named, type CongestedStreet, type Congestion, type EntityFocus, type FocusTarget, type TownLife, marketText } from './life.ts';
-import { CALENDAR, CONGESTION, PAGE, TABS, crumbLabel, population, tabEntities, type Crumb, type Memory, type TownMemory } from './crumbs.ts';
+import { ENTITY_KINDS, buildingFacts, buildingTitle, dayLines, describeInside, hoursText, heldText, holdBars, streetBetween, streetName, streetText, untilText, type BuildingLife, type Named, type CongestedStreet, type Congestion, type EntityFocus, type FocusTarget, type TownEconomy, type TownLife, economyRows, economyText, marketText, shopLines } from './life.ts';
+import { CALENDAR, CONGESTION, ECONOMY, PAGE, TABS, crumbLabel, population, tabEntities, type Crumb, type Memory, type TownMemory } from './crumbs.ts';
 
 const REFRESH_MS = 250;
 /** What a service vehicle's called in its focus heading (sim's ServiceKind). */
@@ -255,7 +255,7 @@ function TownView({
   const change = (patch: Partial<TownMemory>) => setM(memory.set(townKey, patch));
   const toggle = (id: string) => change({ open: m.open === id ? null : id });
   const counts = new Map(TABS.map((t) => [t.id, tabEntities(life, t.id).length]));
-  const all = m.open && m.open !== CONGESTION ? tabEntities(life, m.open) : [];
+  const all = m.open && m.open !== CONGESTION && m.open !== ECONOMY ? tabEntities(life, m.open) : [];
   const listed = all.slice(0, m.shown);
   const lines = useBriefs(townKey, listed);
   const picked = useRef<HTMLLIElement>(null);
@@ -280,6 +280,11 @@ function TownView({
       {life.calendar && life.calendar.length > 0 && (
         <Section title="Calendar" open={m.open === CALENDAR} onToggle={() => toggle(CALENDAR)}>
           <CalendarView life={life} />
+        </Section>
+      )}
+      {life.summary.economy && (
+        <Section title="Economy" open={m.open === ECONOMY} onToggle={() => toggle(ECONOMY)}>
+          <EconomyView economy={life.summary.economy} />
         </Section>
       )}
       <Section title="Congestion" open={m.open === CONGESTION} onToggle={() => toggle(CONGESTION)}>
@@ -315,6 +320,33 @@ function TownView({
           )}
         </Section>
       ))}
+    </div>
+  );
+}
+
+/** The town's money, goods and prices: today's so far against yesterday's whole day. */
+function EconomyView({ economy }: { economy: TownEconomy }) {
+  return (
+    <div className="economy">
+      <p className="sub">{economyText(economy)}</p>
+      <table>
+        <thead>
+          <tr>
+            <td />
+            <th scope="col">Today</th>
+            <th scope="col">Yesterday</th>
+          </tr>
+        </thead>
+        <tbody>
+          {economyRows(economy).map((r) => (
+            <tr key={r.label}>
+              <th scope="row">{r.label}</th>
+              <td>{r.now}</td>
+              <td className="sub">{r.before ?? '–'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -667,6 +699,9 @@ function Building({ building: b, onFocus }: { building: BuildingLife; onFocus: (
       <p className="sub line">{buildingFacts(b)}</p>
       {hours && <p className={`line ${b.hours?.open ? 'open' : 'shut'}`}>{hours}</p>}
       {b.display && b.display !== 'General' && <p className="sub line">In the window: {b.display.toLowerCase()}</p>}
+      {shopLines(b.business).map((line) => (
+        <p key={line} className="sub">{line}</p>
+      ))}
       <People label="Works here" people={b.staff ?? []} count={b.staffCount ?? 0} town={b.town} onFocus={onFocus} />
       <People label="Lives here" people={b.residents ?? []} count={b.residentCount ?? 0} town={b.town} onFocus={onFocus} />
       <h3 className="day-head">{b.inside.length === 0 ? 'Nobody in' : `${b.inside.length}${b.inside.length >= 50 ? '+' : ''} inside`}</h3>

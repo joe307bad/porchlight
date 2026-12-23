@@ -13,6 +13,7 @@
 //   Walking.cs    on foot, crossing at junctions
 //   Calendar.cs   what each day is: weekdays, weekends, holidays, school, market day
 //   Buses.cs      the bus loop
+//   Economy.cs    pay, shopping, stock, deliveries and prices
 //   Analytics.cs  counts for Manage and the checks
 //
 // docs/town-life.md explains it all. Pure, and the same from the same town on
@@ -33,6 +34,8 @@ namespace Porchlight.Life
         public bool buses = true;
         /// <summary>Vans on their rounds (Rounds.cs).</summary>
         public bool vans = true;
+        /// <summary>Money, goods and prices (Economy.cs): people paid and shopping, shops restocked by the vans.</summary>
+        public bool economy = true;
         /// <summary>Routes by the traffic as measured, and drivers held up thinking again (Congestion.cs).</summary>
         public bool liveRoutes = true;
         /// <summary>Drivers keep to the ways they know, and one in ten a day works theirs out afresh (Congestion.HabitualRoute).</summary>
@@ -75,7 +78,7 @@ namespace Porchlight.Life
 
     public sealed partial class TownLife
     {
-        const long K_CAR = 1, K_CLEAR = 2, K_TRIP = 3, K_WALK = 4, K_BUS = 5, K_VAN = 6, K_SWEEP = 7, K_RETIME = 8, K_SERVICE = 9, K_SIREN = 10, K_RIDE = 11;
+        const long K_CAR = 1, K_CLEAR = 2, K_TRIP = 3, K_WALK = 4, K_BUS = 5, K_VAN = 6, K_SWEEP = 7, K_RETIME = 8, K_SERVICE = 9, K_SIREN = 10, K_RIDE = 11, K_BOOKS = 12;
 
         public readonly TownModel model;
         public readonly TownZoning zoning;
@@ -238,6 +241,11 @@ namespace Porchlight.Life
             Started = true;
             long from = moment - options.warmup;
             Now = from;
+            if (options.economy)
+            {
+                OpenBooks(TownClock.DayOf(from));
+                yield return "books";
+            }
             foreach (var part in SettleSteps(from)) yield return part;
             StartBuses(from);
             StartVans(from);
@@ -245,6 +253,30 @@ namespace Porchlight.Life
             Schedule(K_SWEEP, 0, from + TownClock.MINUTE);
             countedSince = from;
             Schedule(K_RETIME, 0, NextQuarter(from));
+            if (economy != null) Schedule(K_BOOKS, 0, DayStart(TownClock.DayOf(from) + 1) - 1);
+        }
+
+        /// <summary>The town's money, goods and prices; null till its life is begun (a town followed from the server never is), or without them.</summary>
+        public Economy economy { get; private set; }
+
+        /// <summary>Carry on `was`'s books (this same town's life, before it was started again), not open new ones. Before Begin.</summary>
+        public void KeepBooks(TownLife was)
+        {
+            if (!Started && was?.economy != null && was.seed == seed && was.people.Count == people.Count) economy = was.economy;
+        }
+
+        void OpenBooks(long day)
+        {
+            if (economy == null) economy = new Economy(this, shops, ShareOut, day);
+            else economy.Resume(day);
+        }
+
+        /// <summary>The day's end: the books are closed, and tomorrow's end is when next.</summary>
+        void CloseBooks()
+        {
+            long day = TownClock.DayOf(Now);
+            economy.Close(this, Day(day), Now);
+            Schedule(K_BOOKS, 0, DayStart(day + 2) - 1);
         }
 
         /// <summary>Everything that happens up to `moment`, in order.</summary>
@@ -300,6 +332,7 @@ namespace Porchlight.Life
                 case K_SERVICE: OnServiceDue(id); break;
                 case K_SIREN: SirenTick(id); break;
                 case K_RIDE: OnRideWait(people[id]); break;
+                case K_BOOKS: CloseBooks(); break;
             }
         }
 
@@ -479,6 +512,7 @@ namespace Porchlight.Life
             if (c.spot >= 0 && spotHolder[c.spot] == c.id) spotHolder[c.spot] = -1;
             c.spot = -1;
             stats.taken++;
+            PutBackOrder(c);
             // A van: another comes out on its rounds a little later.
             if (c.van >= 0) Schedule(K_VAN, c.van, Now + 10 * TownClock.MINUTE);
             if (c.owner >= 0)

@@ -216,6 +216,11 @@ test('the town has a life: a clock, people indoors, a day\'s figures, and the wo
     assert.ok(table.length > 0, 'a population table');
     assert.equal(table.reduce((n, r) => n + (r[1] as number), 0), people, 'its rows add up to the town');
     for (const r of table) assert.equal((r.slice(2, 9) as number[]).reduce((n, k) => n + k, 0), r[1], `${r[0]}: home, work, elsewhere, walking, driving, bus and off the map add up`);
+    // Its economy (docs/economy.md): people paid by mid-morning, shops with something to sell.
+    const economy = life.summary.economy as { priceIndex: number; householdMoney: number; shops: number; emptyShelves: number; today: { wages: number }; yesterday: unknown };
+    assert.ok(economy.shops > 0 && economy.emptyShelves < economy.shops, 'shops, not all sold out');
+    assert.ok(economy.today.wages > 0 && economy.householdMoney > 0, 'people are paid, and have money');
+    assert.ok(economy.priceIndex > 85 && economy.priceIndex < 115, `prices about where they opened (${economy.priceIndex})`);
     // What each record is, a letter each: as many as there are records, and a letter for every one drawn.
     await until(pool, (t) => t[0].life?.kinds !== undefined);
     const now = pool.town(key)!;
@@ -236,6 +241,7 @@ test('the town has a life: a clock, people indoors, a day\'s figures, and the wo
       what?: string;
       display?: string;
       hours?: { open: boolean; opens?: string; closes?: string; shut?: string };
+      business?: { price: number; stock: number; fullShelf: number };
       residents: { id: number; name: string }[];
       residentCount: number;
       staff: { id: number; name: string }[];
@@ -259,6 +265,7 @@ test('the town has a life: a clock, people indoors, a day\'s figures, and the wo
     }
     assert.ok(shops.length > 0, 'the town has shops');
     for (const s of shops) {
+      assert.ok(s.business && s.business.price > 0 && s.business.stock >= 0 && s.business.fullShelf > 0, `${s.name}'s books: a price and a shelf`);
       assert.ok(s.name && s.what && s.display, `a shop's name, trade and window (${s.name}: ${s.what}, ${s.display})`);
       assert.ok(s.hours && (s.hours.shut || (s.hours.opens && s.hours.closes)), `its hours today (${JSON.stringify(s.hours)})`);
       for (const p of [...s.staff, ...s.residents]) assert.ok(p.name && Number.isInteger(p.id), 'each by name, to click');

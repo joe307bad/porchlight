@@ -438,13 +438,16 @@ namespace Porchlight.Life
             return $"{NameOf(p.id)} · {doing} · {where}";
         }
 
+        /// <summary>A van on its way to a workshop for a shop's order (Economy.cs), not with it yet.</summary>
+        static bool Collecting(Car c) => c.order != null && c.order.from != null && !c.order.collected;
+
         /// <summary>A line for the map's hover: the car, what it's doing, and whose errand.</summary>
         public string BriefCar(int id)
         {
             if (id < 0 || id >= cars.Count) return null;
             var c = cars[id];
             if (c.bus >= 0) return $"The bus · {CarDoing(c, null)}";
-            if (c.van >= 0) return $"Van #{c.van} · {CarDoing(c, null)} · on its rounds";
+            if (c.van >= 0) return $"Van #{c.van} · {CarDoing(c, null)} · {(c.order == null ? "on its rounds" : Collecting(c) ? "collecting a shop's order" : "bringing a shop its order")}";
             if (c.service >= 0) return $"{ServiceText(c)} · {CarDoing(c, null)}";
             string doing = CarDoing(c, null);
             if (c.owner < 0) return $"Car #{c.id} · {doing}";
@@ -625,7 +628,7 @@ namespace Porchlight.Life
         Why StopWhy(Car c, Func<int, int> building)
         {
             if (c.dest.border) return Why.Info("Where will it stop?", "It won't: it leaves the map by the gate");
-            if (c.van >= 0) return Why.Info("Where will it stop?", $"It won't park: it drops off at {PlaceText(c.dest, building)} and goes on to its next call");
+            if (c.van >= 0) return Why.Info("Where will it stop?", $"It won't park: it {(Collecting(c) ? "collects a shop's order" : "drops off")} at {PlaceText(c.dest, building)} and goes on to its next call");
             if (options.infiniteParking) return Why.Info("Where will it stop?", $"By the door of {PlaceText(c.dest, building)}", "Parking's endless in this town (a check's setting).");
             if (c.target >= 0)
             {
@@ -700,7 +703,7 @@ namespace Porchlight.Life
                 return;
             }
             string end = c.dest.border ? "Leave the map by the gate"
-                : c.van >= 0 ? $"Drop off at {PlaceText(c.dest, building)}, then on to its next call"
+                : c.van >= 0 ? $"{(Collecting(c) ? "Collect a shop's order" : "Drop off")} at {PlaceText(c.dest, building)}, then on to its next call"
                 : c.target >= 0 ? $"Park: {(net.spots[c.target].kind == SpotKind.Driveway ? "the driveway" : $"the {SpotText(c.target)} it holds")} at {PlaceText(c.dest, building)}"
                 : $"Park near {PlaceText(c.dest, building)} (the free spot nearest the door, or hunt)";
             queue.Add(Item((long)(t * 1000), end, false));

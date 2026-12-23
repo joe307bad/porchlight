@@ -35,6 +35,7 @@ run the same code.
 | `Life/Signals.cs` | Signal timing by Webster's method, every quarter hour. |
 | `Life/Population.cs` | Households, and who works where (a gravity model). |
 | `Life/Gridlock.cs` | Giving up in the traffic: a car that hasn't moved in 10 minutes. |
+| `Life/Economy.cs` | Pay, shopping, stock, deliveries and prices ([economy.md](economy.md)). |
 | `Life/Congestion.cs` | Routing by the traffic: each lane's hold-up measured, and held-up drivers taking a quicker way. |
 | `Life/Focus.cs` | Manage's focus on one car or person: its decision tree, its queue, and its way ahead. |
 | `Life/TownKey.cs` | Parses a town's key (shared with the server worker). |
@@ -1820,6 +1821,8 @@ contributors, Apache-2.0) describes in its design documents:
 - routing by measured travel times, and rerouting drivers held up;
 - generating trips from building capacities;
 - a jittered hunt for parking.
+
+The town's economy has credits of its own: [economy.md](economy.md#the-projects).
 
 [abstreet.md](abstreet.md) is our study of it. Porchlight's code is its own
 implementation of those ideas, written for our towns, wire and game. No
