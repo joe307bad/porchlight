@@ -27,7 +27,7 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LEAD_IN, LEAD_OUT = 1.0, 1.5  # seconds kept before the first caption and after the tour's end
+LEAD_IN, LEAD_OUT = 1.0, 0.0  # seconds kept before the first caption and after the tour's end (the app quits at the end)
 HOLD = 2.5  # the longest the screen stays still in the video (the tour's own pauses); waits beyond it are cut
 HUES = 9  # the app's sync mark cycles through this many hues (DemoMode.swift, syncHue)
 FPS = 60
@@ -109,9 +109,10 @@ def marks(video, count, scale, fix):
 
 def changes(video, fix):
     """When the screen visibly changes: the frames left once ffmpeg's mpdecimate drops each that looks the same as the
-    one before (a blinking caret or a fading dot can keep frames coming while nothing really happens)."""
+    one before (a blinking caret or a fading dot can keep frames coming while nothing really happens). At a twelfth
+    of the size, a text cursor's blink is too small to count."""
     run = subprocess.run([
-        "ffmpeg", "-v", "info", "-i", video, "-an", "-vf", f"setpts='{fix}',scale=iw/4:-2,mpdecimate,showinfo",
+        "ffmpeg", "-v", "info", "-i", video, "-an", "-vf", f"setpts='{fix}',scale=iw/12:-2,mpdecimate,showinfo",
         "-fps_mode", "passthrough", "-f", "null", "-",
     ], capture_output=True)
     return [float(m) for m in re.findall(rb"pts_time:\s*([0-9.]+)", run.stderr)]
