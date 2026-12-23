@@ -277,6 +277,40 @@ namespace Porchlight.Life
             "Zita", "Zoe", "Zoey", "Zoie", "Zoila", "Zola", "Zora", "Zula",
         };
 
+        /// <summary>FIRST's genders, one letter each in its order: f (only in faker's female list), m (only its male), n.</summary>
+        static readonly string FIRST_GENDERS =
+            "nmnnnnnnnnnmnnnnnmfnnnmnnnnnnnnnnnnnnnnnnmnnnnfnnfnnnnnnnnnnnnmnmnnnnnmfnmnnnnnnnnnnnnnnnmnmfnnnnnnn" +
+            "nfnnnmnnmnmnnffnnfnnnnnmmnnfnnnnnnnnnnnnnnnnnnfnnnnfnfnnnnnnnnnmnfnfnnnnnnnmnnmmmnfffnnmfnnnnfnnnfnn" +
+            "nnnnfnffnnmfnnnfnnmnnnfnnnnnnnnnnnnnnnnfnnnmnnnnmnnnnmmnnnnnnnnfnnnnnnnnnmnnnfnnnnnnnnnmnnnnnnnnnnnn" +
+            "nfnnnmnnnnfnnnnnmnmnmmnnfnmnnnfnnnnmnfnnnfffnfnnfnffnmfmnnnmffnnfmnfnmmnmmnnnnfnmnfnnnnnnnnnnfmnnnnn" +
+            "mnmnmnnnfnnnnnnnfnnnnfnnnmnnnnnnnnnnnnnnnnnnmnnnnnmnnfnnnnfnfnnnnnnnnnnnmnnnnnfnfnfnffnfmnnmnnnnnfnn" +
+            "nnnnfnnfnnfmnfnnnfnmmnnnnnnnnfmnmfnnnnnfnnnmnnnnmnnnmnffnnmfnnnnnfnnffnnnmnmfnnmnnnnnnnnnnnmmmmnnnmn" +
+            "mnnnmfnnnnnnnfnnmfnnnfnnnnnnnnmnnnnmnnnmnnnnfnnnfnnnmnfnnnnnnnfnmmnnnnnnnmmnnnnnnnfnnmnnnnnnnnnnnnnf" +
+            "nmmmnmnnmnmnnmmnnnnfnnnnnnmnffnnnnnnnnnnmnfnnfnfnnnnnnnnnnnnmnnnnnmnnmnnfnnnnnnnnnnnmnnnnnmnffnnnnnn" +
+            "nfnnfnnnnmmnmmnnfnmnfnnfnfnnnmmnmnmmnnnnmnmnmnnmnnnnfmnnmnmnnmmfmmnmnnnnnnfnnnnmnnnnnnnnnfnnnnnnnmnm" +
+            "nnfnnnnnnfffnnnmnmnnnnnnnfnnnfnfnnnnnnnnnnnmnnnnnnnnnnnnmffnnnnmnnnnnnnnnnmnnnmfnmnmffnnmnfmnmnnnnnn" +
+            "nnnnfnfnnnfnnnnmnfnnnfnfnmnnnnfnmnnnnnnnnnnnfnnnnnnfnfnnnmmnnnmnnnnnnnnnnnfnnnnnnmnnmnfnnnnmnmmnmfmn" +
+            "nmnnmnnnnnnnnnnmnnnnfnnnnnnnmnnmnnnfmnnfnnnmmnnnnnnmfmmnnnnnnfnnnmmnnnfnnnnnnnnfmfnnfnnnnmfnnmnmnnnn" +
+            "mmnnmnfnnnnnnmnnnnnnnmffnnnnnnnnnnnnfnnnnnmnmmnnnfnnnnnfnnfnnmffnnnnnnnnnmmmnnnnnnnnnnnfnnnnnnnnnnnf" +
+            "fmnnnnmnnmnmnnnnmnnfnnmnnnnnnnnnnnfmnmfnnnnnnnnnmnnmnnnnnnnnnnnnnmnnnnnnfnnnnnnnnnnnnnnmnnnnnnnnnnnn" +
+            "nnnnnnfnfnnffnffnnnnnnmnnnnnnnnnnnmnnmnnmnnnnnnnnnnnnnnnnnnfnfnnnmnmmnnnffnnnnmnnnnmnmnnmnnnnmnmfnnn" +
+            "nmnnnnnnmmffnnfnnnnnnnmmnnmnnfnmmnnmnnnmnnmmmnnnnnmmnfmfmmnnnnnnnnnnffffnnnnnfnfmnnfnnmmfnnnnnnnnnnn" +
+            "nnnnnnnnnnnnnnnnnnnnnnnnnnfnnffnnnnmnnnnnnnnnnnnnnfnfnfnnnfnnnfnnnfnnnnnnnnnnnnnnnnmnfffnnnnmmnfnnnn" +
+            "mnmnnnnnnnnmnnnnnnnnnnnnnnnfnnnmnnnnnnnnnnnnnfnffnnmffnnmnnmnnnnnnnnnnnmnnmnnnnnmnfnfmnnnfnnnnnnfnnn" +
+            "nmnnnnnnnnnnnnnnfnmnnnnnnnnmnmmnnnnnnnnnnnnnnmnnnmnmnnnnnnnnfnnnnfnfnnnnnfffnnnmfnnnnnnnmnffnnnnnmnn" +
+            "fnmfnnmfnnnnnnnnmnnnmnnnnnnnnfnnnnnmnnfnnnnnmfnfnnnnfnfnnnnmnnnnnfnnnnnnnnnnfnnnnnnfnnnnnnnnnnmnnnnn" +
+            "fnmnnmnnnfnnnfmmmfnnnnfnfnnffnnfnnnfnnfnnnnnnnmnnnnnfnmnnnfnnmnnnmfmnnmmfnnnnnmnnnnmnfnnnfmnnnnmnnnn" +
+            "nnnfnfnnnnnnnnnnnnnnnnfnnfnfnfmnnnffnmnnnnnnnnmnnmnffmnmnnnnnnnmnnfnnnnnfnmnnnnnnnnffffnnnnnnnnmnnnm" +
+            "nnnnnfnnnnnnnnfnnnmnnnfnnnnfnnnnnnnffmnnmnnmnnnmnnnfnmnnfnnnnmnfmnnnnmfnnnnnnnnfmnnmnnnnnnnfnnnfnnnn" +
+            "nnnnnnnnnnnnnnnnnnnfnmfnnnnnfnfnnnnnnnmnnnnmnnmnnnnnnmnnnnmnmnnfnnnnnnnnfmfnmffnnfnnmnnnmmmmnnmnfnnn" +
+            "nnnnnnnmnnnfnnnnnnnnnffnnnmnnnnnnmmmfmmnmnnnnfnnnmnmmnnnnnfnnnnnnnmnnnnnmfnnnnnnmnnnnnnnnnnmmnnmmnmn" +
+            "nnfnnnmfmnfnnnmnmnnnmmnmnnnmmnnmnfnnnnnnnnnfnnffnnfnnmnnnnnfmnnnmnfnmmnnnmnfnnmnnnnnnnfnfnnnnfnmmmnf" +
+            "nnnmnfnfnnmnnmfnnnmnnnnnnnnnnmnnnnnnnmnnnnmnnnnnnnnnnfmmfnnnnfmnnmnfnnnnmnnnnnnnnnnnnnnnnnfnfffmffnn" +
+            "mnnnfnnfnmnnmnmnmnnfnnffnnnnnnnmffnnnfnnnffnnnnnnnmnmnmfmmmnnnnnnnnnfnnmfnnnmnnnnnnnfnnmmfnnnmnmmnmn" +
+            "fmnnnnnfnmnnnnnnnnnnnmnnnnnnmnnnnnmnnnnnnnnnnnnnnnnnnnnnnfnmnfnnnnfnnnnnnnnfnnnmnfnnnffmfnnnnmnnnffn" +
+            "nmfnnnnfnnnnnmnnnmmnfnmnnnmnnnmfnnnfnmnnnmnnnnnnmmnmnnfnmnnfnnmmnnnnnnnnnnnnfnffnmnnnnnnnnnnnnnnnnnn" +
+            "nnnnn";
+
         static readonly string[] LAST =
         {
             "Abbott", "Abernathy", "Abshire", "Adams", "Altenwerth", "Anderson", "Ankunding", "Armstrong", "Auer", "Aufderhar",

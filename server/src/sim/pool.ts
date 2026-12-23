@@ -231,6 +231,8 @@ export class SimPool {
   private readonly asks = new Map<number, (answer: unknown) => void>();
   /** Called after each tick with the towns it moved on. */
   onTick: (towns: SimTown[]) => void = () => {};
+  /** A town's running (again): made, or its worker started again. */
+  onReady: (town: SimTown) => void = () => {};
   log: (line: string) => void = (line) => console.log(line);
 
   constructor(cmd: SimCommand, workers = 1) {
@@ -359,6 +361,33 @@ export class SimPool {
         resolve(answer);
       });
       this.workers[this.workerOf(town.id)].send(IN_ASK, json({ ask, town: town.id, kind, i, by }));
+    });
+  }
+
+  /**
+   * Extraction (sim/src/SimTown.cs Minds, docs/extraction-contract.md): 'people', a search of a town's residents;
+   * 'mind', what one person's mind can draw on; 'order', one act done for them. Null if the town isn't running or
+   * there's no answer.
+   */
+  minds(
+    key: string,
+    kind: 'people' | 'mind' | 'order',
+    body: { i?: number; query?: Record<string, unknown>; act?: string; place?: number; value?: Record<string, number> },
+  ): Promise<unknown> {
+    const town = this.byKey.get(key);
+    if (!town || !town.ready) return Promise.resolve(null);
+    const ask = this.nextAsk++;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.asks.delete(ask);
+        resolve(null);
+      }, ASK_MS);
+      timer.unref?.();
+      this.asks.set(ask, (answer) => {
+        clearTimeout(timer);
+        resolve(answer);
+      });
+      this.workers[this.workerOf(town.id)].send(IN_ASK, json({ ask, town: town.id, kind, i: body.i ?? -1, query: body.query, act: body.act, place: body.place ?? -1, value: body.value }));
     });
   }
 
@@ -492,7 +521,10 @@ export class SimPool {
       town.people = peopleBytes;
       town.delta = delta;
       town.at = at;
+      // Running again (made, or its worker started again): whatever was kept outside the sim goes back in.
+      const fresh = !town.ready;
       town.ready = true;
+      if (fresh) this.onReady(town);
       moved.push(town);
     }
     this.onTick(moved);

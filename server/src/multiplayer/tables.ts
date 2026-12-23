@@ -228,3 +228,25 @@ export const notices = pgTable(
   },
   (t) => [index('notices_character').on(t.characterId)],
 );
+
+/**
+ * A townsperson an account has woken (docs/extraction.md): at most three an account, one account a townsperson
+ * (the unique town and person). `data` is the bond: where the revelation's got to, the goal, trust, what's
+ * changed in the sim for them (restored if the sim starts again), and the conversation.
+ */
+export const partners = pgTable(
+  'partners',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    playerId: uuid('player_id')
+      .notNull()
+      .references(() => players.id, { onDelete: 'cascade' }),
+    townKey: text('town_key').notNull(),
+    person: integer('person').notNull(),
+    name: text('name').notNull(),
+    data: jsonb('data').notNull().default({}),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [unique('partners_town_person').on(t.townKey, t.person), index('partners_player').on(t.playerId)],
+);

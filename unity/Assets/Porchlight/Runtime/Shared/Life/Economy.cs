@@ -237,6 +237,8 @@ namespace Porchlight.Life
             purse = new long[h];
             shopping = new long[h];
             income = new long[h];
+            spendFactor = new double[h];
+            for (int i = 0; i < h; i++) spendFactor[i] = 1;
             foreach (var p in life.people)
             {
                 paid[p.id] = -1;
@@ -564,11 +566,44 @@ namespace Porchlight.Life
                 // Nobody earning: helped. (Its income's what it was reckoned as, so it's exactly these.)
                 if (income[h] <= SUPPORT) Pay(ref beyond, ref purse[h], SUPPORT);
                 // What comes in goes out again, more of it the more they've put by over what they like to have.
-                double spend = income[h] * Math.Max(SPEND_LEAST, Math.Min(SPEND_MOST, purse[h] / (income[h] * PUT_BY_DAYS)));
+                double spend = income[h] * spendFactor[h] * Math.Max(SPEND_LEAST, Math.Min(SPEND_MOST, purse[h] / (income[h] * PUT_BY_DAYS)));
                 long out_ = Cents(income[h] * HOUSING + spend * (1 - HOUSING - SHOPS));
                 Pay(ref purse[h], ref beyond, Math.Max(0, Math.Min(purse[h], out_)));
                 shopping[h] = Math.Min(shopping[h] + Cents(spend * SHOPS), Cents(income[h] * SHOPS * SHOPPING_DAYS));
             }
+        }
+
+        // --- Partners (Minds.cs): what an awake townsperson and their player change ---------------
+
+        /// <summary>How much of its usual a household spends (1; saving harder, less). Its purse grows by the rest.</summary>
+        public readonly double[] spendFactor;
+
+        /// <summary>`person`'s pay for a working day (or a day's pension), in cents; 0: none.</summary>
+        public long PayOf(int person) => person >= 0 && person < pay.Length ? pay[person] : 0;
+
+        /// <summary>What household `h` reckons on having coming in a day, after tax (cents).</summary>
+        public long IncomeOf(int h) => h >= 0 && h < income.Length ? income[h] : 0;
+
+        /// <summary>A working day's pay at `building` for `person`, as the books would have set it (cents).</summary>
+        public long DayPayAt(int building, int person) =>
+            Cents(YearsPay(Of(building), person) * (1 + PAY_SPREAD * (2 * Layout.Hash(person + 401, 53) - 1)) * 100 / WORKDAYS);
+
+        /// <summary>Working days a year.</summary>
+        public static double WorkDays => WORKDAYS;
+
+        /// <summary>
+        /// `p`'s pay for a working day is now `cents` (longer hours, a raise, another job): the payroll of the business
+        /// they leave (`from`) and join (`to`) and their household's reckoned income follow. No money moves now: it's
+        /// paid as before, day by day, so the books still sum to nothing.
+        /// </summary>
+        public void SetPay(Person p, long cents, Business from, Business to)
+        {
+            if (p.id < 0 || p.id >= pay.Length) return;
+            long old = pay[p.id];
+            if (from != null) from.payroll = Math.Max(0, from.payroll - old);
+            if (to != null) to.payroll += cents;
+            pay[p.id] = cents;
+            if (p.household >= 0) income[p.household] = Math.Max(SUPPORT, income[p.household] + Cents((cents - old) * (1 - TAX) * 5 / 7));
         }
 
         /// <summary>Weeks of pay and a full shelf's worth.</summary>

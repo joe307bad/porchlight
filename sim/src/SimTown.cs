@@ -350,6 +350,21 @@ namespace Porchlight.Sim
             return o;
         }
 
+        /// <summary>
+        /// Extraction (docs/extraction-contract.md): "people", a search of the town's residents; "mind", everything one
+        /// person's mind can draw on; "order", one act done (`place`: a building by zoning's index, as Manage knows it).
+        /// </summary>
+        public object Minds(string kind, int i, PeopleQuery query, string act, int place, Dictionary<string, double> value)
+        {
+            var life = traffic.life;
+            var index = BuildingIndex();
+            Func<int, int> building = b => index.TryGetValue(b, out int k) ? k : -1;
+            if (kind == "people") return life.People(query ?? new PeopleQuery(), building);
+            if (kind == "mind") return life.Mind(i, building);
+            int id = place >= 0 && place < zoning.buildings.Count ? zoning.buildings[place].buildingId : -1;
+            return life.Order(i, act, id, building, value);
+        }
+
         /// <summary>What a wanderer in a player's company is doing (null: they're not).</summary>
         string HeldDoing(int record)
         {
