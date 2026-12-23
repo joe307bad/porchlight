@@ -20,7 +20,7 @@ import { foreignOrigin, readJson, readSession, type GameDeps } from '../multipla
 import { MAX_PARTNERS, PartnerError, starterOf, type PartnerRow } from '../multiplayer/persistence.ts';
 import type { SimLink } from '../sim/link.ts';
 import type { Llm } from './llm.ts';
-import { band, DONE, placeWords, cardAnswered, cardDone, COOLDOWN_MS, happiness, moneyBand, newBond, opening, pronouns, reply, shown, type Bond, type Mind } from './mind.ts';
+import { band, DONE, placeWords, prefix, cardAnswered, cardDone, COOLDOWN_MS, happiness, moneyBand, newBond, opening, pronouns, reply, shown, type Bond, type Mind } from './mind.ts';
 
 const PREFIX = '/mp/minds';
 const PAGE = 50;
@@ -56,6 +56,15 @@ export function createMindRoutes(deps: GameDeps, sim: SimLink | null, llm: Llm |
   }
 
   /** A partner as the app has it. */
+  /** Has the model read this conversation ahead of the player's next turn (llm.warm): after a reply, and when the chat opens. */
+  function ahead(row: PartnerRow, accountId: string, bond: Bond, mind?: Mind | null): void {
+    if (!llm) return;
+    void (async () => {
+      const m = mind ?? (await mindOf(row.townKey, row.person));
+      if (m) llm.warm(prefix(m, bond, await townName(accountId, row.townKey)));
+    })().catch(() => {});
+  }
+
   async function partnerJson(row: PartnerRow, accountId: string, mind?: Mind | null): Promise<Record<string, unknown>> {
     const bond = row.data as unknown as Bond;
     const m = mind === undefined ? await mindOf(row.townKey, row.person) : mind;
@@ -155,6 +164,8 @@ export function createMindRoutes(deps: GameDeps, sim: SimLink | null, llm: Llm |
           const m = await mindOf(key, id);
           if (!m || m.householdKind === null) return send(404, { error: 'No such person.' });
           const { happiness: _h, shops: _s, openings: _o, standing: _st, ...rest } = m;
+          // Looked at, perhaps to be woken: the model reads who they are now, so their first words come quickly.
+          if (llm && m.role !== 'child') void townName(account.id, key).then((town) => llm.warm(prefix(m, newBond(key, id), town))).catch(() => {});
           return send(200, { ...mark(rest as unknown as Record<string, unknown>), today: m.today.filter((e) => !e.tomorrow).map((e) => ({ clock: e.time, what: placeWords(m, e.what), done: DONE.has(e.status) })) });
         }
         const age = (q.get('age') ?? '').match(/^(\d+)-(\d*)$/);
@@ -213,6 +224,7 @@ export function createMindRoutes(deps: GameDeps, sim: SimLink | null, llm: Llm |
             const messages = await opening(llm, m, bond, town);
             await deps.persistence.savePartner(row.id, bond as unknown as Record<string, unknown>);
             row.data = bond as unknown as Record<string, unknown>;
+            ahead(row, account.id, bond, m);
             return send(201, { partner: await partnerJson(row, account.id, m), messages: messages.map(shown) });
           } finally {
             busy.delete(account.id);
@@ -228,7 +240,10 @@ export function createMindRoutes(deps: GameDeps, sim: SimLink | null, llm: Llm |
           return send(204, null);
         }
         if (parts.length === 3 && parts[2] === 'messages') {
-          if (req.method === 'GET') return send(200, { messages: bond.messages.map(shown), partner: await partnerJson(row, account.id) });
+          if (req.method === 'GET') {
+            ahead(row, account.id, bond);
+            return send(200, { messages: bond.messages.map(shown), partner: await partnerJson(row, account.id) });
+          }
           if (req.method !== 'POST') return send(405, { error: 'Method not allowed.' });
           const b = await body();
           const text = typeof b.text === 'string' ? b.text : undefined;
@@ -241,6 +256,7 @@ export function createMindRoutes(deps: GameDeps, sim: SimLink | null, llm: Llm |
           try {
             const messages = await reply(llm, m, bond, await townName(account.id, row.townKey), { text, choice });
             await deps.persistence.savePartner(row.id, bond as unknown as Record<string, unknown>);
+            ahead(row, account.id, bond, m);
             return send(200, { messages: messages.map(shown), partner: await partnerJson(row, account.id, m) });
           } finally {
             busy.delete(account.id);
@@ -267,10 +283,12 @@ export function createMindRoutes(deps: GameDeps, sim: SimLink | null, llm: Llm |
               const after = (await mindOf(row.townKey, row.person)) ?? m;
               messages = await cardDone(llm, after, bond, town, answered.card, result, true);
               await deps.persistence.savePartner(row.id, bond as unknown as Record<string, unknown>);
+              ahead(row, account.id, bond, after);
               return send(200, { messages: messages.map(shown), card: answered.card, partner: await partnerJson(row, account.id, after) });
             }
             if (answered.ask) messages = await cardDone(llm, m, bond, town, answered.card, null, false);
             await deps.persistence.savePartner(row.id, bond as unknown as Record<string, unknown>);
+            ahead(row, account.id, bond, m);
             return send(200, { messages: messages.map(shown), card: answered.card, partner: await partnerJson(row, account.id, m) });
           } finally {
             busy.delete(account.id);
