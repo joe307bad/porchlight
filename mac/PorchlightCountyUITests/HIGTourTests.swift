@@ -101,6 +101,8 @@ final class HIGTourTests: XCTestCase {
         composer.typeText("How could you earn more?")
         pause(0.8)
         tap(element("send"))
+        // Done above the keyboard puts it away (and lets the app go back to slow motion).
+        putKeyboardAway()
         let approve = element("card-approve")
         XCTAssert(approve.waitForExistence(timeout: 60), "no proposal came")
         caption("Proposals", "Plans come as cards with what the sim expects: each effect has a word, not just a colour.")
@@ -119,10 +121,7 @@ final class HIGTourTests: XCTestCase {
 
         // The county's map, as before.
         // Put the keyboard away (the chat's field keeps focus after sending), so the tab bar shows.
-        if app.keyboards.firstMatch.exists {
-            app.scrollViews.firstMatch.swipeDown()
-            pause(1)
-        }
+        putKeyboardAway()
         let barTab = app.tabBars.buttons["County"]
         let countyTab = barTab.waitForExistence(timeout: 10) ? barTab : app.buttons["County"].firstMatch
         tap(countyTab)
@@ -158,6 +157,15 @@ final class HIGTourTests: XCTestCase {
         pause(2.5)
 
         log(["kind": "end"])
+    }
+
+    /// The keyboard's Done, if the keyboard's up; a swipe down the conversation if Done isn't there.
+    private func putKeyboardAway() {
+        guard app.keyboards.firstMatch.exists else { return }
+        let done = app.buttons["keyboard-done"]
+        if done.exists { tap(done) } else { app.scrollViews.firstMatch.swipeDown() }
+        _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5 * slow)
+        pause(1)
     }
 
     // MARK: Logging each step
