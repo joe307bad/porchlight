@@ -21,6 +21,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(process.argv[2] ?? path.join(here, '..', 'Builds', 'WebGL'));
 // Manage Porchlight as `npm run build` in manage/ last made it (the game's next build carries the same).
 const manage = path.join(here, '..', 'Assets', 'StreamingAssets', 'manage');
+// Porchlight in Three.js (three/, its `npm run build`), at /three/: the county live, held to 60 frames a second.
+const three = path.join(here, '..', '..', 'three', 'dist');
 const port = Number(process.env.PORT ?? 5173);
 const upstream = { host: '127.0.0.1', port: Number(process.env.SERVER_PORT ?? 3017) };
 const keycloak = { host: '127.0.0.1', port: Number(process.env.KEYCLOAK_PORT ?? 8080) };
@@ -72,14 +74,15 @@ function proxy(req, res) {
 function serveFile(req, res) {
   let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   // Manage Porchlight (manage/, built into the game's StreamingAssets), at /manage/ as Caddy serves it.
-  if (rel === '/manage') {
-    res.writeHead(302, { location: '/manage/' });
+  if (rel === '/manage' || rel === '/three') {
+    res.writeHead(302, { location: `${rel}/` });
     return res.end();
   }
   let base = root;
-  if (rel.startsWith('/manage/')) {
-    base = manage;
-    rel = rel.slice('/manage'.length);
+  if (rel.startsWith('/manage/') || rel.startsWith('/three/')) {
+    const app = rel.startsWith('/manage/') ? '/manage' : '/three';
+    base = app === '/manage' ? manage : three;
+    rel = rel.slice(app.length);
     let found = false;
     try {
       found = statSync(path.join(base, rel)).isFile();
