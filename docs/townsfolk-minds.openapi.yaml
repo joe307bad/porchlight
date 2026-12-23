@@ -1,0 +1,440 @@
+openapi: 3.2.0
+info:
+  title: Porchlight minds
+  version: 0.1.0
+  summary: Sessions with the mind of anyone in town.
+  description: |
+    Proposed; not built. The reasons are in townsfolk-minds.md.
+
+    A session is a line to one person. Questions never change the town. Commands do, and each keeps a
+    record of what it went on to cause.
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: https://porchlight.joebad.com
+security:
+  - session: []
+tags:
+  - name: sessions
+    description: Opening and closing a line to one person.
+  - name: questions
+    description: Reading a mind. Never changes the town.
+  - name: commands
+    description: Changing what someone does.
+  - name: ripples
+    description: What a command went on to cause.
+paths:
+  /mp/sim/minds:
+    post:
+      tags: [sessions]
+      operationId: openMind
+      summary: Open a session with one person
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [town, person]
+              properties:
+                town: { type: string, description: The town's key. }
+                person: { type: integer, minimum: 0, description: 'The id /mp/sim/focus gives.' }
+            example: { town: 'seed=porchlight&width=256&height=256...', person: 812 }
+      responses:
+        '201':
+          description: Open. Closes itself after 10 minutes with nothing said.
+          headers:
+            Location: { schema: { type: string }, description: The session's URL. }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Mind' }
+        '400': { $ref: '#/components/responses/Bad' }
+        '401': { $ref: '#/components/responses/SignedOut' }
+        '403': { $ref: '#/components/responses/NotYours' }
+        '404': { $ref: '#/components/responses/NoSuch' }
+        '409': { $ref: '#/components/responses/Busy' }
+        '429': { $ref: '#/components/responses/TooMany' }
+    get:
+      tags: [sessions]
+      operationId: listMinds
+      summary: Your open sessions
+      responses:
+        '200':
+          description: At most three.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/Mind' } }
+        '401': { $ref: '#/components/responses/SignedOut' }
+  /mp/sim/minds/{session}:
+    parameters:
+      - $ref: '#/components/parameters/Session'
+    get:
+      tags: [sessions]
+      operationId: getMind
+      summary: The session, what they know now, and what's been said
+      responses:
+        '200':
+          description: The session.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Mind' }
+        '401': { $ref: '#/components/responses/SignedOut' }
+        '404': { $ref: '#/components/responses/NoSuch' }
+    delete:
+      tags: [sessions]
+      operationId: closeMind
+      summary: Close it
+      description: Commands already given carry on. Cancel them first to stop them.
+      responses:
+        '204': { description: Closed. }
+        '401': { $ref: '#/components/responses/SignedOut' }
+        '404': { $ref: '#/components/responses/NoSuch' }
+  /mp/sim/minds/{session}/questions:
+    parameters:
+      - $ref: '#/components/parameters/Session'
+    post:
+      tags: [questions]
+      operationId: askMind
+      summary: Ask them something
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, minLength: 1, maxLength: 300 }
+            example: { text: 'Why did you leave work early?' }
+      responses:
+        '200':
+          description: What they said, and the facts it rests on.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Answer' }
+        '400': { $ref: '#/components/responses/Bad' }
+        '401': { $ref: '#/components/responses/SignedOut' }
+        '404': { $ref: '#/components/responses/NoSuch' }
+        '429': { $ref: '#/components/responses/TooMany' }
+        '503': { $ref: '#/components/responses/NoModel' }
+  /mp/sim/minds/{session}/commands:
+    parameters:
+      - $ref: '#/components/parameters/Session'
+    post:
+      tags: [commands]
+      operationId: commandMind
+      summary: Tell them to do something
+      description: |
+        Send `text` for the model to read, or `do` to name the act yourself, which needs no model.
+        Sending the same Idempotency-Key again returns the first command; it's never carried out twice.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: A fresh UUID for each new command.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text: { type: string, minLength: 1, maxLength: 300 }
+                do: { $ref: '#/components/schemas/Act' }
+                manner:
+                  type: string
+                  enum: [ask, order]
+                  default: ask
+                  description: '`ask`: they may say no. `order`: they do it if it can be done. Admins and the town''s owner only.'
+              oneOf:
+                - required: [text]
+                - required: [do]
+            examples:
+              words: { value: { text: 'Forget lunch, go to the market.', manner: order } }
+              exact: { value: { do: { act: go_to, place: 'building:41' }, manner: order } }
+      responses:
+        '202':
+          description: Taken in. `state` says whether they agreed; follow the rest at Location or in the events.
+          headers:
+            Location: { schema: { type: string }, description: The command's URL. }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Command' }
+        '400': { $ref: '#/components/responses/Bad' }
+        '401': { $ref: '#/components/responses/SignedOut' }
+        '403': { $ref: '#/components/responses/NotYours' }
+        '404': { $ref: '#/components/responses/NoSuch' }
+        '409': { $ref: '#/components/responses/Busy' }
+        '422': { $ref: '#/components/responses/KeyReused' }
+        '429': { $ref: '#/components/responses/TooMany' }
+        '503': { $ref: '#/components/responses/NoModel' }
+  /mp/sim/commands/{command}:
+    parameters:
+      - $ref: '#/components/parameters/Command'
+    get:
+      tags: [commands]
+      operationId: getCommand
+      summary: How a command is going
+      description: Outlives its session, for seven days.
+      responses:
+        '200':
+          description: The command.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Command' }
+        '401': { $ref: '#/components/responses/SignedOut' }
+        '404': { $ref: '#/components/responses/NoSuch' }
+    delete:
+      tags: [commands]
+      operationId: cancelCommand
+      summary: Call it off
+      description: They pick their day back up from where they stand. What it already caused stays caused.
+      responses:
+        '200':
+          description: Cancelled, or already over.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Command' }
+        '401': { $ref: '#/components/responses/SignedOut' }
+        '404': { $ref: '#/components/responses/NoSuch' }
+  /mp/sim/commands/{command}/ripples:
+    parameters:
+      - $ref: '#/components/parameters/Command'
+    get:
+      tags: [ripples]
+      operationId: getRipples
+      summary: What it went on to cause, so far
+      description: The live trace. Each ripple names the one that caused it.
+      responses:
+        '200':
+          description: The trace.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Trace' }
+        '401': { $ref: '#/components/responses/SignedOut' }
+        '404': { $ref: '#/components/responses/NoSuch' }
+  /mp/sim/commands/{command}/twin:
+    parameters:
+      - $ref: '#/components/parameters/Command'
+    post:
+      tags: [ripples]
+      operationId: runTwin
+      summary: Run the day again without it, and compare
+      description: Slow, and one at a time on a server. Asking again returns the same run.
+      responses:
+        '202':
+          description: Queued or running. Poll Location, or wait for the `twin` event.
+          headers:
+            Location: { schema: { type: string }, description: This same URL. }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Twin' }
+        '401': { $ref: '#/components/responses/SignedOut' }
+        '403': { $ref: '#/components/responses/NotYours' }
+        '404': { $ref: '#/components/responses/NoSuch' }
+        '429': { $ref: '#/components/responses/TooMany' }
+    get:
+      tags: [ripples]
+      operationId: getTwin
+      summary: The comparison
+      responses:
+        '200':
+          description: The run, finished or not.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Twin' }
+        '401': { $ref: '#/components/responses/SignedOut' }
+        '404': { $ref: '#/components/responses/NoSuch' }
+  /mp/sim/minds/{session}/events:
+    parameters:
+      - $ref: '#/components/parameters/Session'
+    get:
+      tags: [sessions]
+      operationId: mindEvents
+      summary: Everything that happens in the session, as it happens
+      description: |
+        Server-sent events. A comment every 15 s keeps the line open. After a drop, the browser sends
+        Last-Event-ID and gets what it missed, from the last 200 events. Older than that, it gets `reset`: fetch the
+        session and its commands again.
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          schema: { type: string }
+      responses:
+        '200':
+          description: The stream.
+          content:
+            text/event-stream:
+              itemSchema: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/SignedOut' }
+        '404': { $ref: '#/components/responses/NoSuch' }
+        '429': { $ref: '#/components/responses/TooMany' }
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: pl_session
+      description: The signed-in account's cookie. Scripts may send the same value as a bearer token.
+  parameters:
+    Session: { name: session, in: path, required: true, schema: { type: string } }
+    Command: { name: command, in: path, required: true, schema: { type: string } }
+  responses:
+    Bad: { description: The request is malformed., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    SignedOut: { description: Not signed in., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    NotYours: { description: 'Not allowed: another account''s town, or an order without the right to give one.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    NoSuch: { description: 'No such person, session or command, or the simulation isn''t running that town.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Busy: { description: 'Someone else has a session with them, or the first request with this Idempotency-Key is still being worked on.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    KeyReused: { description: That Idempotency-Key was used for a different command., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    TooMany:
+      description: Too many, too fast.
+      headers:
+        Retry-After: { schema: { type: integer }, description: Seconds to wait. }
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NoModel: { description: No model is running. Commands sent as `do` still work., content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, description: 'A sentence for a person, as on every other route.' }
+        code: { type: string, description: 'For a program: busy, key_reused, no_model, not_running...' }
+    Fact:
+      type: object
+      description: One thing this person knows.
+      required: [id, says, how, at]
+      properties:
+        id: { type: string, examples: ['f12'] }
+        says: { type: string, examples: [Rosa's café is shut today.] }
+        how:
+          type: string
+          enum: [self, saw, told]
+          description: Their own life, seen for themselves, or heard from someone.
+        from: { type: [integer, 'null'], description: Who told them. }
+        at: { type: integer, description: 'When they learned it (unix ms, town clock).' }
+        true_now: { type: boolean, description: 'Whether it''s still so. They don''t know this. Admins and the town''s owner only.' }
+    Mind:
+      type: object
+      required: [id, town, person, name, doing, can, facts, turns, commands, opened, expires]
+      properties:
+        id: { type: string }
+        town: { type: string }
+        person: { type: integer }
+        name: { type: string }
+        doing: { type: string, examples: [Walking to lunch] }
+        mood: { type: string, enum: [low, flat, fine, good] }
+        can:
+          type: object
+          description: What this session may do. A child can be asked but takes no commands.
+          required: [ask, order, acts, places]
+          properties:
+            ask: { type: boolean }
+            order: { type: boolean }
+            acts: { type: array, items: { $ref: '#/components/schemas/ActName' } }
+            places:
+              type: array
+              items:
+                type: object
+                required: [id, name]
+                properties:
+                  id: { type: string, examples: ['building:41'] }
+                  name: { type: string }
+        facts: { type: array, items: { $ref: '#/components/schemas/Fact' } }
+        turns: { type: array, items: { $ref: '#/components/schemas/Turn' } }
+        commands: { type: array, items: { type: string }, description: Command ids. }
+        opened: { type: integer }
+        expires: { type: integer }
+    Turn:
+      type: object
+      required: [who, text, at]
+      properties:
+        who: { type: string, enum: [you, them] }
+        text: { type: string }
+        at: { type: integer }
+    Answer:
+      type: object
+      required: [say, facts, source]
+      properties:
+        say: { type: string, examples: ["Rosa told me the café was shut, so I went home for lunch."] }
+        facts: { type: array, items: { $ref: '#/components/schemas/Fact' }, description: The facts put in front of the model for this answer. }
+        source:
+          type: string
+          enum: [model, sim]
+          description: '`sim`: the plain sentence used when the model was too slow or got a fact wrong.'
+    ActName: { type: string, enum: [go_to, go_home, wait_here, skip_next, resume_day, tell, surprise_me] }
+    Act:
+      type: object
+      required: [act]
+      properties:
+        act: { $ref: '#/components/schemas/ActName' }
+        place: { type: string, description: 'For go_to: an id from `can.places`.' }
+        to: { type: integer, description: 'For tell: who.' }
+        fact: { type: string, description: 'For tell: a fact id they know. They can''t be made to spread something made up.' }
+    Command:
+      type: object
+      required: [id, person, manner, state, say, given]
+      properties:
+        id: { type: string }
+        person: { type: integer }
+        manner: { type: string, enum: [ask, order] }
+        do: { anyOf: [{ $ref: '#/components/schemas/Act' }, { type: 'null' }], description: What it was taken to mean. Null if nothing on the list. }
+        state:
+          type: string
+          enum: [refused, impossible, doing, done, failed, cancelled]
+        why: { type: [string, 'null'], examples: [They're due back at work.] }
+        say: { type: string }
+        given: { type: integer }
+        ended: { type: [integer, 'null'] }
+    Ripple:
+      type: object
+      required: [id, cause, depth, person, kind, what, at]
+      properties:
+        id: { type: string }
+        cause: { type: string, description: The ripple or command that led to it. }
+        depth: { type: integer, minimum: 1, description: Steps from the command. }
+        person: { type: integer }
+        kind: { type: string, enum: [heard, changed_plan, joined, stood_up, went_without, mood] }
+        what: { type: string, examples: ['Heard from Nora that the café is shut; went to the bakery.'] }
+        at: { type: integer }
+    Trace:
+      type: object
+      required: [command, people, deepest, capped, ripples]
+      properties:
+        command: { type: string }
+        people: { type: integer, description: People touched so far. }
+        deepest: { type: integer }
+        capped: { type: boolean, description: True if it reached the limit and was stopped from spreading. }
+        ripples: { type: array, items: { $ref: '#/components/schemas/Ripple' } }
+    Twin:
+      type: object
+      required: [command, state]
+      properties:
+        command: { type: string }
+        state: { type: string, enum: [queued, running, done, failed] }
+        until: { type: integer, description: The town clock both runs were compared to. }
+        control_ok: { type: boolean, description: 'Whether the replay with the command matched the real town. If not, the figures are void.' }
+        residents: { type: integer }
+        late_or_early: { type: integer, description: 'People with a trip at least a minute different.' }
+        elsewhere: { type: integer, description: People who went somewhere different. }
+        by_hour:
+          type: array
+          items:
+            type: object
+            required: [at, late_or_early, elsewhere]
+            properties:
+              at: { type: integer }
+              late_or_early: { type: integer }
+              elsewhere: { type: integer }
+    Event:
+      type: object
+      required: [event, data]
+      properties:
+        id: { type: string }
+        event: { type: string, enum: [said, command, ripple, twin, reset, closed] }
+        data: { type: string, description: 'JSON: a Turn, Command, Ripple, Twin, or {}.', contentMediaType: application/json }

@@ -183,21 +183,17 @@ A surprise nobody can explain looks like a bug. Each whim carries a short reason
 A new `variety` check would print §1's table and fail if it leaves these ranges, so later changes can't quietly
 undo it.
 
-**Where it goes in the chat plan:** A and B can come before or beside chat phase 1. `go_to` in chat phase 2 and whims
-share the same code for dropping a trip and picking the day back up (`Life/Orders.cs`), so build that once. C comes
-after both.
+**Where it goes:** A comes first of everything. B to D come after commands, as whims share their code for dropping a trip
+and picking the day back up (`Life/Orders.cs`). [townsfolk-minds.md](townsfolk-minds.md#7-the-plan) has the whole order.
 
 **The main risk is traffic.** Signals, parking and the buses were tuned on today's days. Phase A changes everyone's,
 so it goes behind a `LifeOptions` switch (`habits` is taken; call it `regulars`) and is compared with today on the
 `traffic-day` check before it's turned on.
 
-## 6. For you to decide
+## 6. Decided
 
-1. **How odd should people get?** We suggest gentle and believable: a change of plan, not chaos. A setting could turn
-   it up for a town you made.
-2. **Should happenings favour places with players?** We suggest yes, a little. Otherwise most go unseen.
-3. **Start with A and B, before chat?** We suggest yes. They need no model and no new server, and give people more
-   to talk about.
+The open questions are settled in [townsfolk-minds.md](townsfolk-minds.md#6-decisions): gentle oddness with a dial for town
+owners, happenings slightly favour places with players, and habits come first.
 
 ## Sources
 

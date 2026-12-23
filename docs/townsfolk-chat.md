@@ -160,6 +160,9 @@ townsperson lets them remember you.
 
 ### The API
 
+This was the first sketch. [townsfolk-minds.md](townsfolk-minds.md#5-the-api-contract) replaces it with sessions: separate
+calls for questions and commands.
+
 ```
 POST /mp/sim/chat
 { "town": "<key>", "id": 812, "text": "Forget lunch, come to the market!" }
@@ -229,6 +232,8 @@ a handful of players talking at once, not a hundred.
 
 ## 7. The plan
 
+[townsfolk-minds.md](townsfolk-minds.md#7-the-plan) has the order across all three docs. This is the detail for chat.
+
 Each phase works on its own and can ship alone.
 
 **Phase 1: talk (API and Manage).**
@@ -255,14 +260,10 @@ Each phase works on its own and can ship alone.
 **Phase 5: more life.** Memory of you, parks as places, calling to someone indoors, picnics and hugs by asking, and
 a fine-tune if the logs call for one.
 
-## 8. For you to decide
+## 8. Decided
 
-1. **Should people ever say no?** We suggest yes, now and then, by character and by how busy they are. Someone who
-   obeys every time stops feeling like a person. [townsfolk-variety.md](townsfolk-variety.md) §4 has how.
-2. **Who can give orders in a shared town?** We suggest anyone standing beside them, with a 10-minute rest per
-   person, so nobody can empty the shops.
-3. **Is a second box at $53–58 a month all right for going live?** Phases 1–3 don't need it.
-4. **Is one line in Settings about AI all right?** We recommend it (§4).
+The open questions are settled in [townsfolk-minds.md](townsfolk-minds.md#6-decisions): people can say no when asked,
+anyone beside them can ask, the second box waits until this goes live, and Settings has a line about AI.
 
 ## Sources
 
