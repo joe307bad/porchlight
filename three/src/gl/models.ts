@@ -111,10 +111,11 @@ export function carModel(far = false): THREE.BufferGeometry {
     return b.build();
   }
   b.shadow(0.66, 0.31);
-  // Body: sills to shoulders, a little narrower at the bottom; the bonnet and boot on it.
-  b.hull([-0.55, 0.55, -0.215, 0.215], [-0.56, 0.56, -0.225, 0.225], 0.055, 0.19, 0, 0);
-  b.hull([0.16, 0.56, -0.225, 0.225], [0.2, 0.54, -0.215, 0.215], 0.19, 0.235, 0, 0);
-  b.hull([-0.56, -0.36, -0.225, 0.225], [-0.55, -0.38, -0.215, 0.215], 0.19, 0.245, 0, 0);
+  // Body: sills flaring out to the waist, then in to the shoulders; the bonnet and boot on it, their edges eased.
+  b.hull([-0.53, 0.53, -0.2, 0.2], [-0.56, 0.565, -0.225, 0.225], 0.055, 0.13, 0, 0);
+  b.hull([-0.56, 0.565, -0.225, 0.225], [-0.555, 0.555, -0.218, 0.218], 0.13, 0.19, 0, 0);
+  b.hull([0.15, 0.555, -0.218, 0.218], [0.19, 0.53, -0.2, 0.2], 0.19, 0.232, 0, 0);
+  b.hull([-0.555, -0.36, -0.218, 0.218], [-0.54, -0.38, -0.2, 0.2], 0.19, 0.242, 0, 0);
   // The glasshouse, raked front and back, and its roof.
   b.hull([-0.37, 0.17, -0.215, 0.215], [-0.27, 0.0, -0.18, 0.18], 0.19, 0.355, 1, 0);
   b.hull([-0.27, 0.0, -0.18, 0.18], [-0.255, -0.01, -0.172, 0.172], 0.355, 0.37, 0, 0);
@@ -215,6 +216,24 @@ export function firModel(far = false): THREE.BufferGeometry {
   return b.build();
 }
 
+/** A tuft of grass: four fine blades, crossed, about 0.045 tiles (18 cm) tall (paint), their tips lighter. */
+export function grassModel(): THREE.BufferGeometry {
+  const b = new ModelBuilder();
+  for (let k = 0; k < 4; k++) {
+    const a = (k / 4) * Math.PI + 0.3;
+    const c = Math.cos(a) * 0.012, s = Math.sin(a) * 0.012;
+    const ox = Math.cos(a * 3.1) * 0.02, oz = Math.sin(a * 2.3) * 0.02;
+    // One blade a triangle, two-sided by the material (normals up, so they light as the lawn does).
+    b.pos.push(ox - c, 0, oz - s, ox + c, 0, oz + s, ox + 0.012 * (k - 1.5), 0.035 + 0.008 * k, oz);
+    for (let i = 0; i < 3; i++) {
+      b.nrm.push(0, 1, 0);
+      b.part.push(0);
+      b.limb.push(i === 2 ? 1 : 0);
+    }
+  }
+  return b.build();
+}
+
 /** A street lamp, 2 tiles tall, its arm reaching +x over the road: post (metal), lamp (3). */
 export function lampModel(): THREE.BufferGeometry {
   const b = new ModelBuilder();
@@ -285,6 +304,8 @@ export interface StreetOpts {
   shiny?: boolean;
   /** Signals: aInst is x, y, r, height; the bulb (6) is uBulb, glowing. */
   post?: boolean;
+  /** Grass: tips (aLimb 1) sway; shrinks to nothing toward uCenter's radius (x, y, r), so the patch has no edge. */
+  grass?: boolean;
   y?: number;
 }
 
@@ -297,6 +318,7 @@ export function streetMaterial(o: StreetOpts): THREE.ShaderMaterial {
   if (o.tree) defines.TREE = '';
   if (o.shiny) defines.SHINY = '';
   if (o.post) defines.POST = '';
+  if (o.grass) defines.GRASS = '';
   if (o.vary) defines.VARY = '';
   defines.PAINT = o.paint === 'palette' ? '0' : o.paint === 'hash' ? '1' : '2';
   return new THREE.ShaderMaterial({
@@ -319,7 +341,9 @@ export function streetMaterial(o: StreetOpts): THREE.ShaderMaterial {
       uSkin: { value: new THREE.Vector4(0, 0, 0, 0) },
       uBulb: { value: C('#ffffff') },
       uTreeSize: { value: new THREE.Vector2(...(o.tree ?? [1, 1])) },
+      uCenter: { value: new THREE.Vector3(0, 0, 1) },
     },
+    side: o.grass ? THREE.DoubleSide : THREE.FrontSide,
     vertexShader: /* glsl */ `
       ${GLSL_COMMON}
       attribute vec4 aInst;
@@ -333,6 +357,7 @@ export function streetMaterial(o: StreetOpts): THREE.ShaderMaterial {
       uniform float uY;
       uniform float uRate;
       uniform vec2 uTreeSize;
+      uniform vec3 uCenter;
       varying vec3 vAlb;
       varying vec3 vN;
       varying vec3 vW;
@@ -365,6 +390,11 @@ export function streetMaterial(o: StreetOpts): THREE.ShaderMaterial {
           float sc = mix(uTreeSize.x, uTreeSize.y, hash11(seed * 91.7));
           p *= sc;
           if (aPart < 0.5) p.x += sin(uTime * 1.1 + aInst.x * 0.37 + aInst.y * 0.23) * 0.025 * p.y;
+        #endif
+        #ifdef GRASS
+          float edge = length(aInst.xy - uCenter.xy) / uCenter.z;
+          p *= (0.7 + 0.6 * hash11(seed * 5.1)) * (1.0 - smoothstep(0.6, 1.0, edge));
+          if (aLimb > 0.5) p.xz += vec2(sin(uTime * 1.7 + aInst.x * 1.3), cos(uTime * 1.3 + aInst.y * 1.1)) * 0.006;
         #endif
         #ifdef WALK
           if (abs(aLimb) > 0.5) {
@@ -467,6 +497,9 @@ export function streetMaterial(o: StreetOpts): THREE.ShaderMaterial {
           #endif
           #ifdef POST
             if (part == 6) col = uBulb * 2.6;
+          #endif
+          #ifdef GRASS
+            col *= 0.7 + 0.45 * smoothstep(0.0, 0.05, vLocal.y);
           #endif
           #ifdef TREE
             if (part == 0) {

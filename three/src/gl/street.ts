@@ -14,7 +14,7 @@ import type { CountyMap } from '../api.ts';
 import { buildingIndexAt } from '../geo.ts';
 import { ENV, GLSL_COMMON, GLSL_OUT, SUN, fogUniforms, makeSky } from './env.ts';
 import { InstancedLayer, RibbonBuilder } from './layers.ts';
-import { CAR_PAINTS, FIRS, LEAVES, carModel, firModel, lampModel, streetMaterial, treeModel } from './models.ts';
+import { CAR_PAINTS, FIRS, LEAVES, carModel, firModel, grassModel, lampModel, streetMaterial, treeModel } from './models.ts';
 import type { Still } from './still.ts';
 
 const C = (hex: string) => new THREE.Color(hex);
@@ -37,6 +37,7 @@ const OFFICE = ['#5d6f7d', '#6b7680', '#4f6070', '#707a84'];
 const SHED = ['#a3a6a3', '#8f9a9e', '#b5ae9c', '#9aa39a', '#a89f90'];
 const STONE = ['#b8b0a0', '#c4bba8', '#a9a291'];
 const ROOF_PITCHED = ['#4a4b50', '#5b3f33', '#8a4b34', '#4f5865', '#3d3d40', '#6a5a4c', '#7a4030'];
+const FASCIA = new THREE.Color('#e9e7e0');
 const AWNINGS = ['#2f5d3a', '#7a2230', '#24395e', '#a0522d', '#3a3a3a', '#8a6d1f'];
 const DOORS = ['#5a2e22', '#2e3f5a', '#3d5a3a', '#e8e4da', '#7a2a2a', '#2a2a2a', '#8a6a3a'];
 const ROOF_FLAT = ['#7a7873', '#8a8780', '#6c6a66', '#5f5e5b'];
@@ -446,6 +447,9 @@ class Walls {
       const n2 = new THREE.Vector3(0, half, rise).normalize().toArray();
       this.quad([ax - o, ye, az - o], [bx + o, ye, az - o], [bx + o, h + rise, mz], [ax - o, h + rise, mz], n1, roof, S.pitched);
       this.quad([bx + o, ye, bz + o], [ax - o, ye, bz + o], [ax - o, h + rise, mz], [bx + o, h + rise, mz], n2, roof, S.pitched);
+      // Fascia boards along the eaves.
+      this.quad([ax - o, ye - 0.06, az - o], [bx + o, ye - 0.06, az - o], [bx + o, ye, az - o], [ax - o, ye, az - o], [0, 0, -1], FASCIA, S.plain);
+      this.quad([bx + o, ye - 0.06, bz + o], [ax - o, ye - 0.06, bz + o], [ax - o, ye, bz + o], [bx + o, ye, bz + o], [0, 0, 1], FASCIA, S.plain);
       const l = bz - az;
       this.tri([ax, h, bz], [ax, h, az], [ax, h + rise, mz], [-1, 0, 0], wall, s, l, 0, l / 2, l, h);
       this.tri([bx, h, az], [bx, h, bz], [bx, h + rise, mz], [1, 0, 0], wall, s, 0, l, l / 2, l, h);
@@ -455,6 +459,8 @@ class Walls {
       const n2 = new THREE.Vector3(rise, half, 0).normalize().toArray();
       this.quad([ax - o, ye, bz + o], [ax - o, ye, az - o], [mx, h + rise, az - o], [mx, h + rise, bz + o], n1, roof, S.pitched);
       this.quad([bx + o, ye, az - o], [bx + o, ye, bz + o], [mx, h + rise, bz + o], [mx, h + rise, az - o], n2, roof, S.pitched);
+      this.quad([ax - o, ye - 0.06, bz + o], [ax - o, ye - 0.06, az - o], [ax - o, ye, az - o], [ax - o, ye, bz + o], [-1, 0, 0], FASCIA, S.plain);
+      this.quad([bx + o, ye - 0.06, az - o], [bx + o, ye - 0.06, bz + o], [bx + o, ye, bz + o], [bx + o, ye, az - o], [1, 0, 0], FASCIA, S.plain);
       const l = bx - ax;
       this.tri([ax, h, az], [bx, h, az], [mx, h + rise, az], [0, 0, -1], wall, s, l, 0, l / 2, l, h);
       this.tri([bx, h, bz], [ax, h, bz], [mx, h + rise, bz], [0, 0, 1], wall, s, 0, l, l / 2, l, h);
@@ -1227,12 +1233,46 @@ export function buildStreet(map: CountyMap, still: Still): Street {
   }
 
   if (typeof process !== 'undefined' && process.env?.STREET_STATS) console.error('street', { fences: fences.length / 4, trees: trees.length / 4, firs: firs.length / 4, lamps: lamps.length / 4, parked: parked.length / 4, cells: cells.length });
+  // Grass blades on the lawns round the player: a patch regrown as they go (on a fixed lattice, so it doesn't shift).
+  const GRASS_R = 7, GRASS_STEP = 0.11;
+  const grassMat = streetMaterial({ paint: 'hash', paints: ['#567f33', '#5c8636', '#527a30', '#608a3a', '#5a8234', '#55802f', '#5e8737', '#64893c', '#537c31', '#5b8436', '#577f32', '#618838'], grass: true });
+  const grassLayer = new InstancedLayer(grassModel(), grassMat, 16384);
+  group.add(grassLayer.mesh);
+  disposers.push(() => {
+    grassLayer.dispose();
+    grassMat.dispose();
+  });
+  const towns = map.towns;
+  const lawnAt = (x: number, y: number) => (grid.get(x, y) & (G.road | G.building | G.rail | G.verge)) === 0 && towns.some((t) => x > t.x0 && y > t.y0 && x < t.x0 + t.width && y < t.y0 + t.height);
+  const grassAt = { x: Infinity, y: Infinity };
+  const regrow = (cx: number, cy: number) => {
+    grassAt.x = cx;
+    grassAt.y = cy;
+    grassLayer.begin();
+    const i0 = Math.floor((cx - GRASS_R) / GRASS_STEP), i1 = Math.ceil((cx + GRASS_R) / GRASS_STEP);
+    const j0 = Math.floor((cy - GRASS_R) / GRASS_STEP), j1 = Math.ceil((cy + GRASS_R) / GRASS_STEP);
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const h = hashOf(i, j, 3);
+        const x = (i + h) * GRASS_STEP, y = (j + hashOf(j, i, 5)) * GRASS_STEP;
+        if ((x - cx) * (x - cx) + (y - cy) * (y - cy) > GRASS_R * GRASS_R) continue;
+        if (!lawnAt(x, y)) continue;
+        grassLayer.push(x, y, h * 6.28, (h * 1e5) | 0);
+      }
+    grassLayer.end();
+    grassMat.uniforms.uCenter.value.set(cx, cy, GRASS_R);
+  };
+
   return {
     group,
     quality: 2,
     update(camera, x, y, fx, fy) {
       const q = this.quality;
       const scale = [0.4, 0.65, 1][q];
+      // The camera's patch of grass (none at the lowest quality).
+      if (q === 0) grassLayer.mesh.visible = false;
+      else if (Math.hypot(x - grassAt.x, y - grassAt.y) > 0.8) regrow(x, y);
+      else grassLayer.mesh.visible = grassLayer.count > 0;
       sky.position.copy(camera.position);
       for (const { list, layer, far, near, reach } of layers) {
         layer.begin();
