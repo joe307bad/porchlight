@@ -5,6 +5,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { LOOKS, characters, lookOf, makeCharacter, moveTo, towns, type Character, type TownChoice } from '../play/account.ts';
 import type { Controls } from '../play/controls.ts';
 import type { Game, Hud } from '../play/game.ts';
+import type { CountyMap } from '../api.ts';
+import type { World } from '../world.ts';
+import { BigMap, MiniMap } from './PlayMap.tsx';
 
 export function CharacterScreen({ onPlay, onClose }: { onPlay: (c: Character, account: string) => void; onClose: () => void }) {
   const [list, setList] = useState<Character[] | null>(null);
@@ -174,9 +177,18 @@ function TownPicker({ onPick }: { onPick: (t: TownChoice) => void }) {
 }
 
 /** Over the map while playing: where, how fast, and the buttons for what can be done now. */
-export function PlayHud({ game, controls, onLeave }: { game: Game; controls: Controls | null; onLeave: () => void }) {
+export function PlayHud({ game, controls, world, map, onLeave }: { game: Game; controls: Controls | null; world: World; map: CountyMap; onLeave: () => void }) {
   const [hud, setHud] = useState<Hud>(game.hudNow);
+  const [mapOpen, setMapOpen] = useState(false);
+  const closeMap = useCallback(() => setMapOpen(false), []);
   const touch = matchMedia('(pointer: coarse)').matches;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.code === 'KeyM' && !e.repeat && !(e.target as HTMLElement).closest?.('input, textarea')) setMapOpen(true);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
   useEffect(() => {
     const t = setInterval(() => setHud(game.hudNow), 200);
     return () => clearInterval(t);
@@ -233,7 +245,9 @@ export function PlayHud({ game, controls, onLeave }: { game: Game; controls: Con
           </>
         )}
       </div>
-      {!touch && <p className="play-keys">WASD move · Shift run · Space jump · G car · T train · drag to look · wheel to zoom · Esc map</p>}
+      {!mapOpen && <MiniMap game={game} world={world} map={map} onOpen={() => setMapOpen(true)} />}
+      {mapOpen && <BigMap game={game} world={world} map={map} onClose={closeMap} />}
+      {!touch && <p className="play-keys">WASD move · Shift run · Space jump · G car · T train · M map · drag to look · wheel to zoom · Esc leave</p>}
     </div>
   );
 }

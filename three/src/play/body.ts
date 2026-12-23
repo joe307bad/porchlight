@@ -78,6 +78,11 @@ export class Body {
   }
 
   /** How fast they're going, either way. */
+  /** Going up (tiles a second; negative falling). */
+  get rise(): number {
+    return this.vz;
+  }
+
   get pace(): number {
     return this.mode === 'car' ? Math.abs(this.speed) : Math.hypot(this.vx, this.vy);
   }

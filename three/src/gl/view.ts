@@ -26,6 +26,7 @@ import { discMaterial, flatShape, frameUniforms, instancedMaterial, ribbonMateri
 import { COLORS, H, buildStill, type Still } from './still.ts';
 import { ENV, makeFog } from './env.ts';
 import { CAR_PAINTS, HAIRS, SHIRTS, SKINS, TROUSERS, carModel, carriageModel, personModel, signalModel, stopModel, streetMaterial } from './models.ts';
+import { Gait, PERSON_HEIGHT, loadPeople, type People } from './people.ts';
 import { buildStreet, type Street } from './street.ts';
 import type { Game } from '../play/game.ts';
 import { lookOf } from '../play/account.ts';
@@ -203,6 +204,14 @@ export class MapView {
   /** Playing: traffic and townspeople far off, in their lighter models. */
   private readonly carsFar: InstancedLayer;
   private readonly peopleFar: InstancedLayer;
+  /** Playing: the game's own people (once loaded), and how each near one is moving. */
+  private crowd: People | null = null;
+  private readonly myGait = new Gait();
+  private myYaw = 0;
+  private readonly playerGaits = new Map<string, { gait: Gait; at: number; z: number; yaw: number }>();
+  private readonly townGaits = new WeakMap<Layer, { gaits: (Gait | undefined)[]; at: Float64Array }>();
+  private stepDt = 0;
+  private stepAt = 0;
   /** Playing: where the camera is and which way it looks, on the ground (for drawing only what's ahead). */
   private readonly eyeAt = { x: 0, y: 0, fx: 0, fy: 1 };
   private lastStep = 0;
@@ -286,7 +295,8 @@ export class MapView {
     this.others = new InstancedLayer(person3, streetMaterial(peopleOpts), 64);
     this.othersCars = new InstancedLayer(car3, streetMaterial({ paint: 'rgb', shiny: true, parts: carParts }), 64);
     this.carsFar = new InstancedLayer(carModel(true), this.carMat, 2048);
-    this.peopleFar = new InstancedLayer(personModel(true), this.personMat, 2048);
+    // Far off: in their light model, the game's people's height.
+    this.peopleFar = new InstancedLayer(personModel(true).scale(PERSON_HEIGHT / 0.46, PERSON_HEIGHT / 0.46, PERSON_HEIGHT / 0.46), this.personMat, 2048);
     for (const l of [this.me, this.myCars, this.others, this.othersCars, this.carsFar, this.peopleFar]) l.mesh.visible = false;
     this.people.mesh.layers.enable(1);
 
@@ -386,6 +396,7 @@ export class MapView {
     this.still.dispose();
     for (const l of [this.cars, this.people, this.trains, this.housings, this.indoors, ...this.lamps, ...this.stopSigns, this.me, this.myCars, this.others, this.othersCars, this.carsFar, this.peopleFar]) l.dispose();
     this.street?.dispose();
+    this.crowd?.dispose();
     for (const p of this.playLooks ?? []) {
       p.geo.dispose();
       p.mat.dispose();
@@ -515,6 +526,18 @@ export class MapView {
     } else if (this.street) this.stillScene.remove(this.street.group);
     this.still.group.visible = !game;
     this.swapLooks(!!game);
+    if (game && !this.crowd)
+      void loadPeople().then((people) => {
+        if (!people || this.crowd) return;
+        this.crowd = people;
+        this.dynScene.add(people.group);
+        if (this.game) {
+          for (const m of people.group.children) m.visible = true;
+          this.renderer.compile(this.dynScene, this.pcam);
+          for (const m of people.group.children) m.visible = false;
+        }
+      });
+    if (this.crowd) this.crowd.group.visible = !!game;
     if (game) {
       const look = lookOf(game.character.look);
       const skin = new THREE.Color(look.skin);
@@ -593,7 +616,7 @@ export class MapView {
   private aimPlay(g: Game): void {
     const b = g.body;
     const c = g.cam;
-    const tx = b.x, ty = b.y, th = b.lift + (b.mode === 'foot' ? 0.42 : b.mode === 'train' ? 1.4 : 0.5);
+    const tx = b.x, ty = b.y, th = b.lift + (b.mode === 'foot' ? 0.3 : b.mode === 'train' ? 1.4 : 0.5);
     const fx = Math.sin(c.yaw), fy = Math.cos(c.yaw);
     let dist = c.dist;
     const pitch = c.pitch;
@@ -633,12 +656,26 @@ export class MapView {
     this.eyeAt.fy = fy;
   }
 
-  private placeAvatar(g: Game): void {
+  private placeAvatar(g0: Game): void {
+    const g = g0;
     const b = g.body;
     const look = lookOf(g.character.look);
     const coat = new THREE.Color(look.coat).getHex();
     this.me.begin();
-    if (b.mode === 'foot') {
+    const crowd = this.crowd;
+    if (b.mode === 'foot' && crowd) {
+      // As themselves: their own character, blending idle, walk and run by their pace, in the air when they jump.
+      const dt = this.stepDt;
+      let turn = 0;
+      if (dt > 0) {
+        let d = b.yaw - this.myYaw;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        turn = -d / dt;
+      }
+      this.myYaw = b.yaw;
+      const g = this.myGait.update(dt, b.pace, turn, b.lift > 0.01, b.rise, crowd.durations);
+      crowd.push(Math.max(0, crowd.indexOf(g0.character.look)), b.x, b.y, Math.PI / 2 - b.yaw, b.lift, g);
+    } else if (b.mode === 'foot') {
       const walking = b.pace > 0.05 && b.lift < 0.01;
       this.me.push(b.x, b.y, Math.PI / 2 - b.yaw + (walking ? 100 : 0), coat);
       const m = this.me.mesh.material as THREE.ShaderMaterial;
@@ -1188,7 +1225,10 @@ export class MapView {
       this.lastStep = now;
       ENV.uTime.value = now / 1000;
       g.step(now, dt);
+      this.stepDt = dt;
+      this.stepAt = now / 1000;
       this.aimPlay(g);
+      this.crowd?.begin();
       this.placeAvatar(g);
       this.draw();
       this.govern(now, performance.now() - t0);
@@ -1292,6 +1332,7 @@ export class MapView {
     this.fillTrains();
     this.fillIndoors();
     this.fillPlayers(scale);
+    if (play) this.crowd?.end();
     if (this.congestionMesh) this.congestionMesh.visible = !play;
     if (play) {
       // The map's marks that aren't things in the street: the lamp housings (the signals stand on posts), people indoors.
@@ -1310,7 +1351,7 @@ export class MapView {
     r.render(this.dynScene, camera);
     this.perf.drawCalls = r.info.render.calls;
     this.perf.triangles = r.info.render.triangles;
-    this.perf.instances = this.cars.count + this.people.count + this.carsFar.count + this.peopleFar.count;
+    this.perf.instances = this.cars.count + this.people.count + this.carsFar.count + this.peopleFar.count + (play && this.crowd ? this.crowd.drawn : 0);
 
     if (play) this.drawPlayMarks();
     else {
@@ -1386,6 +1427,9 @@ export class MapView {
     const e = this.eyeAt;
     const reach = this.view.x1 - (this.view.x0 + this.view.x1) / 2;
     const r2 = reach * reach, n2 = near * near;
+    const crowd = people ? this.crowd : null;
+    const now = this.stepAt;
+    const seed = l.x.length;
     for (let i = 0; i < n; i++) {
       if (!shown[i]) continue;
       const dx = x[i] - e.x, dy = y[i] - e.y;
@@ -1398,6 +1442,22 @@ export class MapView {
         word = i;
         if (ts[i] > 0.05 && dd < n2) turn += 100;
       } else word = i * 2 + (ts[i] < SPEEDS[0].under ? 1 : 0);
+      if (people && crowd && dd < n2) {
+        // Near: one of the game's people (the same one for this slot), moving as they go.
+        let gs = this.townGaits.get(l);
+        if (!gs) this.townGaits.set(l, (gs = { gaits: [], at: new Float64Array(0) }));
+        if (gs.at.length < n) {
+          const at = new Float64Array(Math.max(n, gs.at.length * 2));
+          at.set(gs.at);
+          gs.at = at;
+        }
+        const gait = gs.gaits[i] ?? (gs.gaits[i] = new Gait());
+        const dt = gs.at[i] > 0 ? Math.min(0.1, now - gs.at[i]) : 0;
+        gs.at[i] = now;
+        const out3 = gait.update(dt, ts[i], 0, false, 0, crowd.durations);
+        crowd.push((Math.imul(i + seed, 2654435761) >>> 0) % crowd.count, x[i], y[i], Math.PI / 2 - h[i], 0, out3);
+        continue;
+      }
       (dd < n2 ? out : far).push(x[i], y[i], turn, word);
     }
   }
@@ -1530,7 +1590,23 @@ export class MapView {
           const turn = Math.PI / 2 - p.yaw;
           if (driving) this.othersCars.push(p.x, p.y, turn, p.rgb);
           else if (!p.ride) {
-            this.others.push(p.x, p.y, turn + (p.anim >= 1 && p.anim < 3 ? 100 : 0), p.rgb);
+            const crowd = this.crowd;
+            if (crowd) {
+              // Their own character; how fast they go from what they're doing (as the game guesses a remote's pace).
+              let st = this.playerGaits.get(p.sid);
+              if (!st) this.playerGaits.set(p.sid, (st = { gait: new Gait(), at: 0, z: p.z, yaw: p.yaw }));
+              const now = this.stepAt;
+              const dt = st.at > 0 ? Math.min(0.1, now - st.at) : 0;
+              const rise = dt > 0 ? (p.z - st.z) / dt : 0;
+              let dy = p.yaw - st.yaw;
+              dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+              st.at = now;
+              st.z = p.z;
+              st.yaw = p.yaw;
+              const pace = p.anim === 2 ? 4 : p.anim === 1 ? 2 : 0;
+              const out3 = st.gait.update(dt, pace, dt > 0 ? -dy / dt : 0, p.z > 0.01, rise, crowd.durations);
+              crowd.push(Math.max(0, crowd.indexOf(p.look)), p.x, p.y, turn, Math.max(0, p.z), out3);
+            } else this.others.push(p.x, p.y, turn + (p.anim >= 1 && p.anim < 3 ? 100 : 0), p.rgb);
           }
           continue;
         }

@@ -1,0 +1,266 @@
+{
+ "headY": 1.1442729234695435,
+ "bones": 21,
+ "boneNames": [
+  "Hips",
+  "Torso",
+  "Head",
+  "Shoulder.R",
+  "Arm.R",
+  "ForeArm.R",
+  "Hand.R",
+  "IteamSlot.R",
+  "Shoulder.L",
+  "Arm.L",
+  "ForeArm.L",
+  "Hand.L",
+  "IteamSlot.L",
+  "UpperLeg.L",
+  "Leg.L",
+  "Foot.L",
+  "Toes.L",
+  "UpperLeg.R",
+  "Leg.R",
+  "Foot.R",
+  "Toes.R"
+ ],
+ "anim": 1108592,
+ "animRows": 678,
+ "clips": [
+  {
+   "name": "idle",
+   "start": 0,
+   "frames": 38,
+   "fps": 60,
+   "speed": 2.2351741790771484e-07,
+   "stride": 1.4156103067541892e-07
+  },
+  {
+   "name": "walk",
+   "start": 38,
+   "frames": 62,
+   "fps": 60,
+   "speed": 1.0223963856697083,
+   "stride": 1.0564763596483706
+  },
+  {
+   "name": "run",
+   "start": 100,
+   "frames": 48,
+   "fps": 60,
+   "speed": 3.167790323495865,
+   "stride": 2.534232249355941
+  },
+  {
+   "name": "jump",
+   "start": 148,
+   "frames": 54,
+   "fps": 60,
+   "speed": 0.00036770012229681015,
+   "stride": 0.00033093010312686133
+  },
+  {
+   "name": "fall",
+   "start": 202,
+   "frames": 38,
+   "fps": 60,
+   "speed": 1.7881393432617188e-06,
+   "stride": 1.1324882454033514e-06
+  },
+  {
+   "name": "land",
+   "start": 240,
+   "frames": 62,
+   "fps": 60,
+   "speed": 0.002790503203868866,
+   "stride": 0.0028835202351379374
+  },
+  {
+   "name": "wrist",
+   "start": 302,
+   "frames": 178,
+   "fps": 60,
+   "speed": -8.940696716308594e-07,
+   "stride": -2.6524066898403476e-06
+  },
+  {
+   "name": "look",
+   "start": 480,
+   "frames": 198,
+   "fps": 60,
+   "speed": -4.330649971961975e-07,
+   "stride": -1.4291144894568175e-06
+  }
+ ],
+ "meshes": [
+  {
+   "id": "people/character-1-2-2",
+   "vertices": 2051,
+   "indices": 4878,
+   "height": 1.6131938695907593,
+   "position": 0,
+   "normal": 24612,
+   "color": 30768,
+   "bones": 36924,
+   "weights": 45128,
+   "index": 53332
+  },
+  {
+   "id": "people/character-2-1-3",
+   "vertices": 2577,
+   "indices": 5748,
+   "height": 1.7132703065872192,
+   "position": 63088,
+   "normal": 94012,
+   "color": 101744,
+   "bones": 109476,
+   "weights": 119784,
+   "index": 130092
+  },
+  {
+   "id": "people/character-3-2-3",
+   "vertices": 1963,
+   "indices": 5037,
+   "height": 1.7864428758621216,
+   "position": 141588,
+   "normal": 165144,
+   "color": 171036,
+   "bones": 176928,
+   "weights": 184780,
+   "index": 192632
+  },
+  {
+   "id": "people/character-4-1-1",
+   "vertices": 2068,
+   "indices": 4935,
+   "height": 1.6933592557907104,
+   "position": 202708,
+   "normal": 227524,
+   "color": 233728,
+   "bones": 239932,
+   "weights": 248204,
+   "index": 256476
+  },
+  {
+   "id": "people/character-5-2-3",
+   "vertices": 2590,
+   "indices": 5586,
+   "height": 1.720418930053711,
+   "position": 266348,
+   "normal": 297428,
+   "color": 305200,
+   "bones": 312972,
+   "weights": 323332,
+   "index": 333692
+  },
+  {
+   "id": "people/character-5-3-1",
+   "vertices": 2442,
+   "indices": 5382,
+   "height": 1.790468692779541,
+   "position": 344864,
+   "normal": 374168,
+   "color": 381496,
+   "bones": 388824,
+   "weights": 398592,
+   "index": 408360
+  },
+  {
+   "id": "people/character-6-2-2",
+   "vertices": 3510,
+   "indices": 5823,
+   "height": 1.9092916250228882,
+   "position": 419124,
+   "normal": 461244,
+   "color": 471776,
+   "bones": 482308,
+   "weights": 496348,
+   "index": 510388
+  },
+  {
+   "id": "people/character-8-3-1",
+   "vertices": 2569,
+   "indices": 5622,
+   "height": 1.7407543659210205,
+   "position": 522036,
+   "normal": 552864,
+   "color": 560572,
+   "bones": 568280,
+   "weights": 578556,
+   "index": 588832
+  },
+  {
+   "id": "people/character-9-3-4",
+   "vertices": 2874,
+   "indices": 5922,
+   "height": 1.7624943256378174,
+   "position": 600076,
+   "normal": 634564,
+   "color": 643188,
+   "bones": 651812,
+   "weights": 663308,
+   "index": 674804
+  },
+  {
+   "id": "people/character-9-5-7",
+   "vertices": 2993,
+   "indices": 5601,
+   "height": 1.7624943256378174,
+   "position": 686648,
+   "normal": 722564,
+   "color": 731544,
+   "bones": 740524,
+   "weights": 752496,
+   "index": 764468
+  },
+  {
+   "id": "people/character-10-4-3",
+   "vertices": 2198,
+   "indices": 5193,
+   "height": 1.775310754776001,
+   "position": 775672,
+   "normal": 802048,
+   "color": 808644,
+   "bones": 815240,
+   "weights": 824032,
+   "index": 832824
+  },
+  {
+   "id": "people/character-11-3-1",
+   "vertices": 1961,
+   "indices": 5778,
+   "height": 1.7247865200042725,
+   "position": 843212,
+   "normal": 866744,
+   "color": 872628,
+   "bones": 878512,
+   "weights": 886356,
+   "index": 894200
+  },
+  {
+   "id": "people/character-b-1",
+   "vertices": 3471,
+   "indices": 5553,
+   "height": 2.0547173023223877,
+   "position": 905756,
+   "normal": 947408,
+   "color": 957824,
+   "bones": 968240,
+   "weights": 982124,
+   "index": 996008
+  },
+  {
+   "id": "people/policeman-a-4-1",
+   "vertices": 3422,
+   "indices": 6249,
+   "height": 1.8063125610351562,
+   "position": 1007116,
+   "normal": 1048180,
+   "color": 1058448,
+   "bones": 1068716,
+   "weights": 1082404,
+   "index": 1096092
+  }
+ ],
+ "ratio": 0.5
+}

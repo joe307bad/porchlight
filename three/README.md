@@ -112,9 +112,42 @@ How it stays at 60:
   0: nearer, in a thicker haze) and climbs back when it can. `?quality=0`–`2` pins it.
 - The vignette is CSS over the canvas, not a pass of the GPU's.
 
+### People
+
+You, other players and the townspeople near you are the game's own characters (RG Poly's Cartoon City pack, CC0, in
+`unity/Assets/Porchlight/Models/people`), each player as their look. `tools/bake_people.py` bakes them in headless
+Blender into `public/people/` (1.45 MB, 0.7 MB gzipped):
+
+- each mesh at half its triangles (1.6–2.1k), coloured per face from the shared atlas (no texture), its four
+  strongest bones a vertex, turned to face +x;
+- the clips the game plays (idle, walk, run, jump, fall, land) and two fidgets for standing about (a glance at the
+  wrist, a look round), sampled 60 times a second as bone matrices in half floats, once for all of them (they share
+  one skeleton);
+- a check of its own skinning against Blender's on every clip, and each clip's stride.
+
+`gl/people.ts` skins them on the GPU, instanced: one draw a character in view, each instance blending two clips (a
+vertex reads 2 × 4 bones of 3 texels). `Gait` holds how each moves, after the game's Avatar: idle, walk and run
+blended by pace at the game's points (0.4, 1.7, 2.5 tiles a second), stepped quicker the faster they go (pace over
+the clip's natural pace, to the power 0.55, so short legs don't whirr); leaning into a run and banking into turns;
+the take-off from its spring and the landing from its touch-down (their clips' first parts are a crouch and still
+in the air, and the body's already off the ground or down); stretched leaving the ground and squashed landing by how
+hard. Stood still a while, someone now and then fidgets, once through. People are the game's 0.36 tiles tall (sized
+by where the head starts); past 30 tiles they're the light boxes, scaled to match.
+
+`blender -b --python tools/render_people.py -- sheet.png character-1-2-2 Idle_A,Walk_A,Runing_A 2` renders contact
+sheets of the clips (Cycles on the CPU; side and front) to look them over.
+
+### The map while playing
+
+A round map in the corner turned with the camera (you an arrow, other players dots, N on the rim), wider the faster
+you go; tap it or press M for the county, dragged, zoomed about the pointer or a pinch, with towns, stations and
+players named (M or Esc closes it; Esc doesn't leave the game while it's open). Both are Canvas 2D drawings of the
+county's data, not another WebGL pass: the corner map keeps a north-up picture of the ground round you, redrawn only
+when you've gone a fair way, and each frame (at most 30 a second) turns it and adds the marks; the county map draws
+the streets again only when it's moved.
+
 What the game has that this doesn't: interiors (houses are solid here), missions, picnics, hugs and high fives,
-planes and boats, your own car (as opposed to one taken from the traffic), and character models (a figure in your
-look's colours stands in).
+planes and boats, the firefighter and Santa, and your own car (as opposed to one taken from the traffic).
 
 ## Parity with Manage
 
@@ -164,7 +197,12 @@ src/
   gl/street.ts    playing: the county at street level, built once (ground, streets, rail, buildings, trees)
   gl/models.ts    playing: cars, people, carriages, trees, lamps and signals, and the shader they share
   gl/env.ts       playing: the sun, sky, haze and the GLSL every street material shares
+  gl/people.ts    playing: the game's people, skinned on the GPU and instanced, and how each moves (Gait)
+  ui/PlayMap.tsx  playing: the corner map and the county map
   ui/             React: the app, the panel, the right-click menu, the fps badge, the character screen and the HUD
+tools/
+  bake_people.py   headless Blender: the game's people and their clips into public/people/
+  render_people.py headless Blender: contact sheets of the clips
 test/
   feed.test.ts    the feed and the smoothing
   play.test.ts    the body's speeds and walls, rooms, the train's doors

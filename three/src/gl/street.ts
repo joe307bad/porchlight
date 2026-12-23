@@ -1301,7 +1301,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
 
   if (typeof process !== 'undefined' && process.env?.STREET_STATS) console.error('street', { fences: fences.length / 4, trees: trees.length / 4, firs: firs.length / 4, lamps: lamps.length / 4, parked: parked.length / 4, cells: cells.length });
   // Grass blades on the lawns round the player: a patch regrown as they go (on a fixed lattice, so it doesn't shift).
-  const GRASS_R = 7, GRASS_STEP = 0.11;
+  const GRASS_R = 5, GRASS_STEP = 0.08;
   const grassMat = streetMaterial({ paint: 'hash', paints: ['#567f33', '#5c8636', '#527a30', '#608a3a', '#5a8234', '#55802f', '#5e8737', '#64893c', '#537c31', '#5b8436', '#577f32', '#618838'], grass: true });
   const grassLayer = new InstancedLayer(grassModel(), grassMat, 16384);
   group.add(grassLayer.mesh);
@@ -1344,7 +1344,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
       const scale = [0.4, 0.65, 1][q];
       // The camera's patch of grass (none at the lowest quality).
       if (q === 0) grassLayer.mesh.visible = false;
-      else if (Math.hypot(x - grassAt.x, y - grassAt.y) > 1.6) regrow(x, y);
+      else if (Math.hypot(x - grassAt.x, y - grassAt.y) > 1.2) regrow(x, y);
       else grassLayer.mesh.visible = grassLayer.count > 0;
       sky.position.copy(camera.position);
       for (const { list, layer, far, near, reach } of layers) {

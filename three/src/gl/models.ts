@@ -224,15 +224,15 @@ export function firModel(far = false): THREE.BufferGeometry {
   return b.build();
 }
 
-/** A tuft of grass: four fine blades, crossed, about 0.045 tiles (18 cm) tall (paint), their tips lighter. */
+/** A tuft of grass: four fine blades, crossed, about 0.025 tiles (a hand's height to a person) tall (paint), tips lighter. */
 export function grassModel(): THREE.BufferGeometry {
   const b = new ModelBuilder();
   for (let k = 0; k < 4; k++) {
     const a = (k / 4) * Math.PI + 0.3;
-    const c = Math.cos(a) * 0.012, s = Math.sin(a) * 0.012;
-    const ox = Math.cos(a * 3.1) * 0.02, oz = Math.sin(a * 2.3) * 0.02;
+    const c = Math.cos(a) * 0.006, s = Math.sin(a) * 0.006;
+    const ox = Math.cos(a * 3.1) * 0.016, oz = Math.sin(a * 2.3) * 0.016;
     // One blade a triangle, two-sided by the material (normals up, so they light as the lawn does).
-    b.pos.push(ox - c, 0, oz - s, ox + c, 0, oz + s, ox + 0.012 * (k - 1.5), 0.035 + 0.008 * k, oz);
+    b.pos.push(ox - c, 0, oz - s, ox + c, 0, oz + s, ox + 0.008 * (k - 1.5), 0.018 + 0.005 * k, oz);
     for (let i = 0; i < 3; i++) {
       b.nrm.push(0, 1, 0);
       b.part.push(0);
@@ -427,7 +427,7 @@ export function streetMaterial(o: StreetOpts): THREE.ShaderMaterial {
         #ifdef GRASS
           float edge = length(aInst.xy - uCenter.xy) / uCenter.z;
           p *= (0.7 + 0.6 * hash11(seed * 5.1)) * (1.0 - smoothstep(0.6, 1.0, edge));
-          if (aLimb > 0.5) p.xz += vec2(sin(uTime * 1.7 + aInst.x * 1.3), cos(uTime * 1.3 + aInst.y * 1.1)) * 0.006;
+          if (aLimb > 0.5) p.xz += vec2(sin(uTime * 1.7 + aInst.x * 1.3), cos(uTime * 1.3 + aInst.y * 1.1)) * 0.004;
         #endif
         #ifdef WALK
           if (abs(aLimb) > 0.5) {
@@ -507,7 +507,7 @@ export function streetMaterial(o: StreetOpts): THREE.ShaderMaterial {
         #ifdef TREE
           // Close to the camera (it's in among the leaves): thinned away, a dither, not a wall of green.
           float near = length(cameraPosition - vW);
-          if (near < 1.6 && hash12(gl_FragCoord.xy) > (near - 0.5) / 1.1) discard;
+          if (near < 1.8 && (near < 1.2 || hash12(floor(gl_FragCoord.xy * 0.5)) > (near - 1.2) / 0.6)) discard;
         #endif
         if (part == 7) {
           // The shadow: darkest under the middle, gone at the quad's edge.
@@ -532,7 +532,7 @@ export function streetMaterial(o: StreetOpts): THREE.ShaderMaterial {
             if (part == 6) col = uBulb * 2.6;
           #endif
           #ifdef GRASS
-            col *= 0.7 + 0.45 * smoothstep(0.0, 0.05, vLocal.y);
+            col *= 0.7 + 0.45 * smoothstep(0.0, 0.03, vLocal.y);
           #endif
           #ifdef TREE
             if (part == 0) {

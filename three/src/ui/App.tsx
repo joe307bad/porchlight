@@ -486,7 +486,7 @@ function Live({ who, map: firstMap, onSignedOut }: { who: Me; map: CountyMap; on
       <div className="map-wrap" ref={host}>
         {hover && <Tip hover={hover} onGone={clearHover} />}
         {spot && <SpotMenu at={spot} map={map} onClose={closeSpot} />}
-        {play && <PlayHud game={play.game} controls={play.controls} onLeave={stopPlay} />}
+        {play && <PlayHud game={play.game} controls={play.controls} world={world} map={map} onLeave={stopPlay} />}
         {choosing && <CharacterScreen onPlay={startPlay} onClose={() => setChoosing(false)} />}
         <div className="map-buttons" hidden={!!play}>
           <button className="btn btn-primary" onClick={() => setChoosing(true)} title="Play as one of your characters, in the county">
