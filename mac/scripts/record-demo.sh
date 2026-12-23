@@ -88,13 +88,20 @@ for _ in $(seq 1 100); do
 done
 [ -n "$synced" ] || echo "record-demo: recordVideo never said it started; timing from when it stops instead" >&2
 
-# Act on the tour's requests as they come.
-tail -n +1 -F "$work/events.jsonl" 2>/dev/null | while read -r line; do
-  case "$line" in
-    *'"kind":"appearance"'*'"value":"dark"'*) xcrun simctl ui "$udid" appearance dark ;;
-    *'"kind":"appearance"'*'"value":"light"'*) xcrun simctl ui "$udid" appearance light ;;
-  esac
-done &
+# Act on the tour's requests as they come: a plain polling loop, one process to stop (with no pipe left holding
+# the terminal open after it).
+watch_events() {
+  local handled=0 wanted value
+  while sleep 0.25; do
+    wanted=$(grep -c '"kind":"appearance"' "$work/events.jsonl" || true)
+    while [ "$handled" -lt "$wanted" ]; do
+      handled=$((handled + 1))
+      value=$(grep '"kind":"appearance"' "$work/events.jsonl" | sed -n "${handled}p" | grep -o '"value":"[a-z]*"' | cut -d'"' -f4)
+      [ -n "$value" ] && xcrun simctl ui "$udid" appearance "$value"
+    done
+  done
+}
+watch_events </dev/null >/dev/null 2>&1 &
 watcher=$!
 
 set +e
@@ -108,8 +115,8 @@ set -e
 stopped=$(python3 -c 'import time; print(time.time())')
 kill -INT "$recorder" 2>/dev/null || true
 wait "$recorder" 2>/dev/null || true
-pkill -P "$watcher" 2>/dev/null || true
 kill "$watcher" 2>/dev/null || true
+wait "$watcher" 2>/dev/null || true
 xcrun simctl ui "$udid" appearance light || true
 xcrun simctl status_bar "$udid" clear || true
 
