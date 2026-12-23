@@ -91,6 +91,18 @@ function serveFile(req, res) {
     } catch {}
     if (!found) rel = '/index.html';
   }
+  // A folder named without its slash (/docs/blog/a-post): to the slash, as Caddy does, so its index.html is found.
+  if (!rel.endsWith('/') && base === root) {
+    let folder = false;
+    try {
+      folder = statSync(path.join(base, rel, 'index.html')).isFile();
+    } catch {}
+    if (folder) {
+      const u = new URL(req.url, 'http://x');
+      res.writeHead(301, { location: `${u.pathname}/${u.search}` });
+      return res.end();
+    }
+  }
   if (rel.endsWith('/')) rel += 'index.html';
   const file = path.join(base, rel);
   if (!file.startsWith(base)) {
