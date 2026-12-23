@@ -15,10 +15,10 @@
 # the test runs, to switch the simulator to Dark Mode when the tour asks (only simctl can).
 #
 # Slow motion: a Mac without a GPU (a CI runner) renders the simulator at a few frames a second, so the tour runs the
-# app SLOW times slower than life (4 unless set: its animations, its pauses and its drags), and overlay.py speeds the
+# app SLOW times slower than life (5 unless set: its animations, its pauses and its drags), and overlay.py speeds the
 # recording back up as many times, into a 60 fps video. Each animation then gets SLOW times the frames.
 set -euo pipefail
-slow="${SLOW:-4}"
+slow="${SLOW:-5}"
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 out="${1:-$here/build/demo/porchlight-county-hig.mp4}"

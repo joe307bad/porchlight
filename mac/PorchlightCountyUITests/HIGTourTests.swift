@@ -112,8 +112,9 @@ final class HIGTourTests: XCTestCase {
     private func drag(_ from: XCUICoordinate, to: XCUICoordinate) {
         let a = from.screenPoint, b = to.screenPoint
         log(["kind": "drag", "x": Double(a.x), "y": Double(a.y), "x1": Double(b.x), "y1": Double(b.y), "duration": 0.5 * slow])
-        // XCUITest's slow drag, slowed again to the app's pace.
-        let velocity = XCUIGestureVelocity(rawValue: XCUIGestureVelocity.slow.rawValue / CGFloat(slow))
+        // 600 points a second at full speed (a deliberate pull), slowed to the app's pace. (XCUITest's own .slow and
+        // .fast are placeholders below zero, not speeds, so they can't be divided.)
+        let velocity = XCUIGestureVelocity(rawValue: 600 / CGFloat(slow))
         from.press(forDuration: 0.05 * slow, thenDragTo: to, withVelocity: velocity,
                    thenHoldForDuration: 0.2 * slow)
     }
