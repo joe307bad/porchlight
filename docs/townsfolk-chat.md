@@ -5,7 +5,8 @@ family, their job and how their day has gone. Ask them to go to the market, walk
 they really do it. Behind each of them is one small language model that we run ourselves. Nothing on screen
 says so.
 
-**Nothing here is built yet.** This is the research, a benchmark run for this doc, and a plan.
+**Nothing here is built yet.** This is the research, a benchmark run for this doc, and a plan. How people come to do
+surprising things of their own accord is in [townsfolk-variety.md](townsfolk-variety.md).
 
 ## The short version
 
@@ -13,7 +14,7 @@ says so.
   record of it (`TownLife.FocusPerson`). The model doesn't have to invent a life, only speak for one.
 - **The model proposes, the sim disposes.** It fills in a short form: what I say, and which of eight things I do.
   The sim checks that and does it with the town's own walking, driving and planning code. The model never
-  steers anyone, and it only runs when a player speaks. 5,500 residents cost nothing until one is spoken to.
+  steers anyone, and it only runs when a player speaks. A big town's 15,000 residents cost nothing until one is spoken to.
 - **Model: Granite 4.0 H 1B** (Apache 2.0, a 0.9 GB file), in llama.cpp's `llama-server`, on CPU. It chose the
   right action on 36 of 40 test lines, level with a model three times its size, in 3.4 s a reply on a
   busy 2015 desktop CPU.
@@ -257,7 +258,7 @@ a fine-tune if the logs call for one.
 ## 8. For you to decide
 
 1. **Should people ever say no?** We suggest yes, now and then, by character and by how busy they are. Someone who
-   obeys every time stops feeling like a person.
+   obeys every time stops feeling like a person. [townsfolk-variety.md](townsfolk-variety.md) §4 has how.
 2. **Who can give orders in a shared town?** We suggest anyone standing beside them, with a 10-minute rest per
    person, so nobody can empty the shops.
 3. **Is a second box at $53–58 a month all right for going live?** Phases 1–3 don't need it.
