@@ -449,7 +449,8 @@ function Live({ who, map: firstMap, onSignedOut }: { who: Me; map: CountyMap; on
     const controls = new Controls(host.current, game);
     game.start();
     // The perf test drives the game (test/perf.mjs).
-    if (isMock()) (window as unknown as { __game: Game }).__game = game;
+    // For tests (and ?debug): the game, to drive and look at.
+    if (isMock() || new URLSearchParams(location.search).has('debug')) (window as unknown as { __game: Game }).__game = game;
     setPlay({ game, controls });
   };
 

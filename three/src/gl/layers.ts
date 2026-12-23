@@ -72,6 +72,14 @@ export class InstancedLayer {
     this.mesh.visible = this.count > 0;
   }
 
+  /** Draw with another base shape and material (playing: the street's models), keeping the instances. */
+  swap(base: THREE.BufferGeometry, material: THREE.Material): void {
+    for (const name of Object.keys(this.geo.attributes)) if (name !== 'aInst') this.geo.deleteAttribute(name);
+    this.geo.index = base.index;
+    for (const [name, a] of Object.entries(base.attributes)) this.geo.setAttribute(name, a);
+    this.mesh.material = material;
+  }
+
   dispose(): void {
     this.geo.dispose();
   }

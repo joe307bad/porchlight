@@ -1678,3 +1678,12 @@ body {
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.55);
 }
+
+/* A little darker toward the corners, as a lens sees it (free: the page draws it, not the GPU's frame). */
+.play-hud::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(10, 14, 20, 0.32) 100%);
+}

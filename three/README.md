@@ -77,11 +77,31 @@ the wheel to come in or go out, **Esc** back to the map. On a touch screen: a th
 drag on the right half to look round (pinch to come in or go out), and buttons for Run/Boost, Jump/Brake, Drive/Get
 out and Board/Get off as they apply.
 
-At street level everything is drawn at its true size (on the map, cars and people are drawn bigger to be seen from far
-up), with a perspective camera 2.4 tiles behind on foot (4.1 driving, 9 on the train), as the game's chase camera.
-What keeps it at 60 is the map's: the same instanced traffic and still meshes, with only what's within 330 tiles
-filled and drawn, the far end faded into a haze (fog in every shader) so nothing pops in, and the same resolution
-governor. The body, the room and the camera are a few hundred lines of arithmetic a frame with no allocation.
+### Street level
+
+Playing draws the county as it would stand (`gl/street.ts`, `gl/models.ts`, `gl/env.ts`), not the map's flat look:
+a sky with clouds and a low sun, a haze the far towns melt into, farmland and woods between the towns and lawns in
+them; streets with pavements (slabs), kerbs, lane markings and zebra crossings at junctions; the railway on ballast and
+sleepers, platforms and shelters; houses with pitched roofs, chimneys, front doors facing the street, driveways with a
+car on some, brick flats, shop fronts, glass offices, sheds and stone civic buildings, each wall with its windows; the
+sun's shadows of every building laid on the ground, and the ground darkened where it meets a wall. Traffic, people,
+trains and signals swap to street models: cars with glass, wheels, plates and tail lamps that light when they stop,
+people whose legs and arms swing as they walk, carriages with windows, signals with three lenses, the lit one glowing.
+
+How it stays at 60:
+
+- No textures: every surface's detail (bricks, siding, windows and the room behind them, slabs, asphalt grain,
+  crops in rows, leaves) is worked out per pixel from where it is, and fades to its average colour when a pixel covers
+  more than the pattern (no shimmer, nothing to download).
+- The sun doesn't move, so building shadows are polygons laid on the ground once (overlapping ones drawn once a
+  pixel, by depth), and each moving thing carries a soft shadow quad in its own draw call.
+- Buildings are merged into 64-tile cells, so whatever's behind the camera or past the haze isn't drawn; trees, firs,
+  lamps and driveway cars are instanced, refilled each frame with only those near and ahead, and past 60 tiles drawn
+  with a lighter model.
+- Every street shader is compiled when play starts, so nothing stalls the first time it's seen.
+- The governor first drops pixels (as on the map); if a GPU is still slow at the fewest, the street draws less (2 to
+  0: nearer, in a thicker haze) and climbs back when it can. `?quality=0`–`2` pins it.
+- The vignette is CSS over the canvas, not a pass of the GPU's.
 
 What the game has that this doesn't: interiors (houses are solid here), missions, picnics, hugs and high fives,
 planes and boats, your own car (as opposed to one taken from the traffic), and character models (a figure in your
@@ -132,6 +152,9 @@ src/
   play/rooms.ts   which room's ground a county point is
   play/game.ts    all of it a frame, and the camera behind them
   play/controls.ts keys, mouse, thumbstick
+  gl/street.ts    playing: the county at street level, built once (ground, streets, rail, buildings, trees)
+  gl/models.ts    playing: cars, people, carriages, trees, lamps and signals, and the shader they share
+  gl/env.ts       playing: the sun, sky, haze and the GLSL every street material shares
   ui/             React: the app, the panel, the right-click menu, the fps badge, the character screen and the HUD
 test/
   feed.test.ts    the feed and the smoothing

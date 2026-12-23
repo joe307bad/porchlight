@@ -236,7 +236,9 @@ export class Game {
       const p = this.trains.pose(this.aboard.k, ms, this.aboard.u, this.aboard.v);
       if (p) {
         // Its speed, for the HUD (the body's own is for walking).
-        if (dt > 0) this.trainSpeed += (Math.hypot(p[0] - b.x, p[1] - b.y) / dt - this.trainSpeed) * Math.min(1, dt * 4);
+        const moved = Math.hypot(p[0] - b.x, p[1] - b.y);
+        // (A jump, boarding: not a speed.)
+        if (dt > 0 && moved < 3) this.trainSpeed += (moved / dt - this.trainSpeed) * Math.min(1, dt * 4);
         b.x = p[0];
         b.y = p[1];
         b.heading = p[2];
