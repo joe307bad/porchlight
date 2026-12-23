@@ -21,7 +21,7 @@ enum DemoMode {
 
     /// Starts it, if the tour asked; call once the app's scene is up.
     static func start() {
-        guard let log, overlay == nil,
+        guard log != nil, overlay == nil,
               let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
         let window = PassthroughWindow(windowScene: scene)
         window.windowLevel = .alert + 1
