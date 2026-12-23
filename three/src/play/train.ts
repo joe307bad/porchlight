@@ -18,6 +18,8 @@ import { measuredAlong, railPointAt, trainAt } from '../geo.ts';
 
 const DOORS_OPEN = 1.5;
 const DOORS_SHUT_BEFORE = 3.5;
+/** How hard a train brakes (tiles/s²): Timetable.BRAKE. */
+const BRAKE = 2.8;
 
 // The carriages (Carriage.cs).
 export const CARS = 3;
@@ -140,7 +142,32 @@ export interface StationShape {
   /** Which end of the platform is its town's: +1 the clockwise way along, -1 the other. */
   townEnd: number;
   box: [number, number, number, number];
+  /** Its distance along the line. */
+  s: number;
 }
+
+/** One line of a departures board (RailBoards.Row): which train, where it goes on to, and when it's in. */
+export interface BoardRow {
+  name: string;
+  to: string;
+  /** "2:14", "Due", "Boarding" or "Departing". */
+  when: string;
+  /** Seconds till then (0: standing there now), for ordering. */
+  seconds: number;
+}
+
+/** A train's call at a station in its lap: which station, and the seconds into the lap it pulls in and leaves. */
+interface Stop {
+  st: number;
+  arrive: number;
+  leave: number;
+}
+
+/** Seconds as m:ss ("0:42", "3:05"): RailBoards.Clock. */
+export const boardClock = (seconds: number): string => {
+  const s = Math.max(0, Math.round(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
 
 export interface CarPose {
   x: number;
@@ -156,6 +183,7 @@ export class Trains {
   readonly stations: StationShape[];
   private readonly tables: [Float64Array | null, Float64Array | null] = [null, null];
   private readonly car: CarPose = { x: 0, y: 0, fx: 1, fy: 0 };
+  private calls: Stop[][] | null = null;
 
   constructor(rail: RailMap) {
     this.rail = rail;
@@ -318,6 +346,77 @@ export class Trains {
   }
 
   /**
+   * Each train's calls round its lap, from its timetable's samples (a second apart): wherever it stands still near a
+   * station. Its pulling in is put between samples, as if it slowed evenly to a stop, so the boards say what the game's
+   * (which has the runs themselves) say to the second.
+   */
+  private stops(): Stop[][] {
+    if (this.calls) return this.calls;
+    const L = this.rail.length;
+    this.calls = this.rail.trains.map((t) => {
+      const n = t.s.length;
+      const out: Stop[] = [];
+      if (!(t.lap > 0) || n < 3) return out;
+      const still = (i: number) => Math.abs(t.s[(i + 1) % n] - t.s[i]) < 1e-3;
+      for (let i = 0; i < n; i++) {
+        if (!still(i) || still((i - 1 + n) % n)) continue;
+        // A stand starts at sample i: how long since it got there.
+        let j = i;
+        while (still(j % n) && j - i < n) j++;
+        // The sample before (the one at the lap's end, if this is its first) and how far short of the stop it was:
+        // braking evenly (Timetable.BRAKE), it covers that in √(2d / BRAKE).
+        const prev = i === 0 ? n - 1 - t.lap : i - 1;
+        let d = Math.abs(t.s[i] - t.s[(i - 1 + n) % n]);
+        if (d > L / 2) d = L - d;
+        const arrive = Math.min(i, prev + Math.sqrt((2 * d) / BRAKE));
+        let st = -1, best = PLATFORM;
+        this.stations.forEach((x, idx) => {
+          let gap = Math.abs(x.s - t.s[i]);
+          if (gap > L / 2) gap = L - gap;
+          if (gap < best) {
+            best = gap;
+            st = idx;
+          }
+        });
+        // It stands a whole number of seconds (DWELL, or HOLD at the junction): it leaves as far past its last still sample.
+        if (st >= 0) out.push({ st, arrive, leave: j + arrive - Math.floor(arrive) });
+      }
+      return out.sort((p, q) => p.arrive - q.arrive);
+    });
+    return this.calls;
+  }
+
+  /**
+   * Station `st`'s departures at `ms` (RailBoards.Departures): each train, the station it calls at next after this one,
+   * and when it's in ("Boarding" / "Departing" while it stands here), soonest first.
+   */
+  departures(st: number, ms: number): BoardRow[] {
+    const rows: BoardRow[] = [];
+    const calls = this.stops();
+    this.rail.trains.forEach((t, k) => {
+      const list = calls[k];
+      if (!list.length) return;
+      const phase = (((ms / 1000 + (t.offset ?? 0)) % t.lap) + t.lap) % t.lap;
+      let wait = Infinity, at = -1;
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        if (c.st !== st) continue;
+        const since = (((phase - c.arrive) % t.lap) + t.lap) % t.lap;
+        const w = since <= c.leave - c.arrive ? 0 : t.lap - since;
+        if (w < wait) {
+          wait = w;
+          at = i;
+        }
+      }
+      if (at < 0) return;
+      const to = this.stations[list[(at + 1) % list.length].st]?.name ?? '';
+      const when = wait === 0 ? (this.doorsOpen(k, ms) ? 'Boarding' : 'Departing') : wait < 1 ? 'Due' : boardClock(wait);
+      rows.push({ name: t.name, to: `to ${to}`, when, seconds: wait });
+    });
+    return rows.sort((a, b) => a.seconds - b.seconds || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  }
+
+  /**
    * A train someone at (x, y) can board now: standing at a station, doors open, one of its left doors (the platform's
    * side) beside them. Where aboard that puts them: just inside the door, facing in.
    */
@@ -438,6 +537,6 @@ export class Trains {
       l0 = Math.min(l0, l);
       l1 = Math.max(l1, l);
     }
-    return { name: st.name, x: p[0], y: p[1], ax, ay, near: l1 > -l0 ? 1 : -1, townEnd: t1 > -t0 ? 1 : -1, box: st.box };
+    return { name: st.name, x: p[0], y: p[1], ax, ay, near: l1 > -l0 ? 1 : -1, townEnd: t1 > -t0 ? 1 : -1, box: st.box, s: bestS };
   }
 }

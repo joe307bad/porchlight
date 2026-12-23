@@ -660,6 +660,7 @@ export class MapView {
     this.view = { x0: tx - R, y0: ty - R, x1: tx + R, y1: ty + R };
     this.camKey = 'play';
     this.street?.update(this.pcam, tx, ty, fx, fy);
+    this.street?.boards(Date.now(), tx, ty);
     this.eyeAt.x = this.pcam.position.x;
     this.eyeAt.y = this.pcam.position.z;
     this.eyeAt.fx = fx;

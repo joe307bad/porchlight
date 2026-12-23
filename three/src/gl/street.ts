@@ -9,7 +9,7 @@
 // those near and ahead (`update`). Every material is a small ShaderMaterial: lit by env.ts's sun and sky, its detail
 // (bricks, windows, grain) worked out per pixel from where it is, not from textures, and faded out with distance.
 
-import { CROSSING, CROSSING_OUT, HALF_WIDTH, PLATFORM, TRACK, Trains } from '../play/train.ts';
+import { CROSSING, CROSSING_OUT, HALF_WIDTH, PLATFORM, TRACK, Trains, type BoardRow } from '../play/train.ts';
 import * as THREE from 'three';
 import type { CountyMap } from '../api.ts';
 import { buildingIndexAt } from '../geo.ts';
@@ -557,10 +557,66 @@ export interface Street {
   quality: number;
   /** How tall what's built at (x, y) is, roof and all (0 on open ground): for keeping the camera out of buildings. */
   heightAt(x: number, y: number): number;
+  /** The stations' departure boards near (x, y) say again what they say at `ms`. */
+  boards(ms: number, x: number, y: number): void;
   dispose(): void;
 }
 
 const CELL = 64;
+
+// The stations' departure boards (Trains.cs: MakeBoard, StationText): on a gantry over each end of the platform,
+// across it, a screen on both faces in amber lettering, saying where you are, the time, and each train's next call
+// here, where it goes on to and when. One canvas per station for its four faces, written again only when what it
+// says changes (once a second, the countdowns), and only near you.
+/** Where along the platform the gantries stand, their screens' width, and the screens' bottom and top (tiles). */
+const BOARD_AT = 7.5, BOARD_W = 2 * HALF_WIDTH - 0.3, BOARD_LO = 0.62, BOARD_HI = 1.02, BOARD_HT = 0.035, BOARD_M = 0.03;
+/** How often a board near you is written (s), and how near (tiles); it's only drawn that near. */
+const BOARD_EVERY = 0.5, BOARD_NEAR = 160;
+const BOARD_PX = [1024, 120] as const;
+const LED = '#ffbd40';
+const countyTime = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+
+interface Board {
+  name: string;
+  x: number;
+  y: number;
+  /** Whose departures it shows: its own line's station, and at the junction the other line's there too. */
+  from: { T: Trains; st: number }[];
+  ctx: CanvasRenderingContext2D;
+  tex: THREE.CanvasTexture;
+  mesh: THREE.Mesh;
+  text: string;
+  /** When it was last written (ms). */
+  wrote: number;
+}
+
+/** A board's screen: the station and time, then a row a train. */
+function drawBoard(b: Board, time: string, rows: BoardRow[]): void {
+  const { ctx } = b;
+  const [W, H] = BOARD_PX;
+  ctx.fillStyle = '#0c0e10';
+  ctx.fillRect(0, 0, W, H);
+  const n = Math.max(3, rows.length + 1);
+  const row = H / n;
+  ctx.fillStyle = LED;
+  ctx.textBaseline = 'middle';
+  const line = (i: number, bold: boolean, parts: [string, number][]) => {
+    ctx.font = `${bold ? 'bold ' : ''}${Math.round(row * 0.74)}px ui-monospace, Menlo, Consolas, monospace`;
+    for (const [t, at] of parts) ctx.fillText(t, 14 + at * (W - 28), row * (i + 0.5));
+  };
+  line(0, true, [
+    [b.name.toUpperCase(), 0],
+    [time, 0.74],
+  ]);
+  rows.forEach((r, i) =>
+    line(i + 1, false, [
+      [r.name, 0],
+      [r.to, 0.36],
+      [r.when, 0.8],
+    ]),
+  );
+  b.tex.needsUpdate = true;
+}
 
 export function buildStreet(map: CountyMap, still: Still): Street {
   const group = new THREE.Group();
@@ -752,6 +808,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
   }
 
   // The railway: ballast, sleepers, two steel rails; a shelter at each station.
+  const boards: Board[] = [];
   const walls = new Map<string, Walls>();
   const wallsAt = (x: number, y: number) => {
     const k = `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`;
@@ -784,7 +841,8 @@ export function buildStreet(map: CountyMap, still: Still): Street {
           }
         }
       }
-      for (const st of new Trains(rail).stations) {
+      const T = new Trains(rail);
+      T.stations.forEach((st, stIdx) => {
         // The island platform between the tracks (RailRide: PLATFORM long, out to HALF_WIDTH each side), its yellow
         // edges, and the crossing over the near track at its town end, out to the forecourt.
         const h = PLATFORM / 2;
@@ -823,8 +881,52 @@ export function buildStreet(map: CountyMap, still: Still): Street {
           w.box(lx - 0.03, ly - 0.03, lx + 0.03, ly + 0.03, 0, 1.2, post, S.plain, null);
           w.box(lx - 0.09, ly - 0.09, lx + 0.09, ly + 0.09, 1.2, 1.26, C('#f3e3b0'), S.plain, C('#f3e3b0'), S.plain);
         }
-      }
+        // The departure boards: a gantry over each end, across the platform, its housing and legs with the buildings,
+        // its screens (both faces of both) one mesh on the station's canvas.
+        const ux = -st.ay, uy = st.ax;
+        const hw = BOARD_W / 2, housing = C('#2b3036'), legs = C('#55595e');
+        const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+        for (const t of [-BOARD_AT, BOARD_AT]) {
+          const [cx, cy] = Trains.by(st, t, 0);
+          const wb = wallsAt(cx, cy);
+          orientedBox(wb, cx, cy, ux, uy, hw, BOARD_HT, BOARD_LO, BOARD_HI, housing);
+          for (const e of [-1, 1]) orientedBox(wb, cx + ux * e * (hw - 0.06), cy + uy * e * (hw - 0.06), ux, uy, 0.035, 0.035, 0, BOARD_LO, legs);
+          for (const face of [-1, 1]) {
+            // Out along the platform on this face; r is its reader's right (across, the other way on the other face).
+            const ox = cx + st.ax * face * (BOARD_HT + 0.004), oy = cy + st.ay * face * (BOARD_HT + 0.004);
+            const rx = st.ay * face, ry = -st.ax * face, sw = hw - BOARD_M;
+            const i0 = pos.length / 3;
+            pos.push(ox - rx * sw, BOARD_LO + BOARD_M, oy - ry * sw, ox + rx * sw, BOARD_LO + BOARD_M, oy + ry * sw, ox + rx * sw, BOARD_HI - BOARD_M, oy + ry * sw, ox - rx * sw, BOARD_HI - BOARD_M, oy - ry * sw);
+            uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+            // Left to right (+r) and up as its reader sees it: wound facing them.
+            idx.push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3);
+          }
+        }
+        if (typeof document !== 'undefined') {
+          const canvas = document.createElement('canvas');
+          [canvas.width, canvas.height] = BOARD_PX;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.anisotropy = 4;
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+            g.setIndex(idx);
+            const mesh = own(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: tex, toneMapped: false })));
+            mesh.visible = false;
+            disposers.push(() => tex.dispose());
+            group.add(mesh);
+            boards.push({ name: st.name, x: st.x, y: st.y, from: [{ T, st: stIdx }], ctx, tex, mesh, text: '', wrote: 0 });
+          }
+        }
+      });
     }
+    // At the junction, the other line's trains too: the change is across the road (StationText).
+    for (const b of boards)
+      for (const o of boards)
+        if (o.from[0].T !== b.from[0].T && Math.hypot(o.x - b.x, o.y - b.y) < 60 && o.from.length === 1) b.from.push(o.from[0]);
     if (!rb.empty) group.add(own(new THREE.Mesh(rb.build(), surfaceMaterial(1.6))));
   }
 
@@ -1399,6 +1501,43 @@ export function buildStreet(map: CountyMap, still: Still): Street {
       }
       return 0;
     },
+    boards(ms, x, y) {
+      let time: string | null = null;
+      for (const b of boards) {
+        const near = Math.hypot(b.x - x, b.y - y) < BOARD_NEAR;
+        b.mesh.visible = near;
+        if (!near) continue;
+        if (b.text && ms - b.wrote < BOARD_EVERY * 1000) continue;
+        b.wrote = ms;
+        time ??= countyTime.format(ms);
+        const rows = b.from.flatMap(({ T, st }) => T.departures(st, ms)).sort((p, q) => p.seconds - q.seconds);
+        const text = time + rows.map((r) => r.name + r.to + r.when).join('|');
+        if (text === b.text) continue;
+        b.text = text;
+        drawBoard(b, time, rows);
+      }
+    },
     dispose: () => disposers.forEach((d) => d()),
   };
+}
+
+/** A box `hu` either way along (ux, uy) and `hv` across it, from y0 to y1, round (cx, cy): for what isn't square to the map. */
+function orientedBox(w: Walls, cx: number, cy: number, ux: number, uy: number, hu: number, hv: number, y0: number, y1: number, k: THREE.Color): void {
+  const vx = -uy, vy = ux;
+  const P = (a: number, b: number, h: number) => [cx + ux * a + vx * b, h, cy + uy * a + vy * b];
+  const sides: [number, number, number, number, number[]][] = [
+    [hu, -hv, hu, hv, [ux, 0, uy]],
+    [-hu, hv, -hu, -hv, [-ux, 0, -uy]],
+    [hu, hv, -hu, hv, [vx, 0, vy]],
+    [-hu, -hv, hu, -hv, [-vx, 0, -vy]],
+  ];
+  for (const [a0, b0, a1, b1, n] of sides) {
+    // Wound so it faces out along n.
+    const A = P(a0, b0, y0), B = P(a1, b1, y0), Cc = P(a1, b1, y1), D = P(a0, b0, y1);
+    const ex = B[0] - A[0], ez = B[2] - A[2];
+    // (B - A) × up points out for a quad wound A, B, C, D seen from outside: its x is -ez, its z ex.
+    if (-ez * n[0] + ex * n[2] > 0) w.quad(A, B, Cc, D, n, k, S.plain);
+    else w.quad(B, A, D, Cc, n, k, S.plain);
+  }
+  w.quad(P(-hu, -hv, y1), P(-hu, hv, y1), P(hu, hv, y1), P(hu, -hv, y1), [0, 1, 0], k, S.plain);
 }

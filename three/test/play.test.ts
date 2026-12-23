@@ -118,3 +118,48 @@ test('the train: doors open only while it stands at a station, and the ride is t
   const off = trains.stepOff(0, 10_000, a!.u)!;
   assert.ok(Math.abs(off[1]) < HALF_WIDTH, `stepped off onto the platform (y ${off[1]})`);
 });
+
+test("a station's board: each train's next call there, where it goes on to and when, soonest first", () => {
+  // A ring 400 long with stations at 100 and 300; one train each way, standing 22 s at each, 78 s between.
+  const lap = 200;
+  const s = (dir: number) =>
+    Array.from({ length: lap }, (_, k) => {
+      const leg = Math.floor(k / 100), t = k % 100;
+      const from = dir > 0 ? 100 + leg * 200 : 300 - leg * 200;
+      return (((from + dir * (t < 22 ? 0 : ((t - 22) / 78) * 200)) % 400) + 400) % 400;
+    });
+  const rail = {
+    length: 400,
+    points: [0, 0, 400, 0],
+    at: [0, 400],
+    stations: [
+      { name: 'East', town: 'a', at: [100, 0], box: [60, -15, 62, 20] },
+      { name: 'West', town: 'b', at: [300, 0], box: [260, -15, 62, 20] },
+    ],
+    trains: [
+      { name: 'Up', dir: 1, lap, s: s(1) },
+      { name: 'Down', dir: -1, lap, s: s(-1) },
+    ],
+  } as unknown as RailMap;
+  const T = new Trains(rail);
+  // 10 s in: Up stands at East (doors open), Down at West, both 90 s from the other.
+  let east = T.departures(0, 10_000);
+  assert.deepEqual(
+    east.map((r) => [r.name, r.to, r.when]),
+    [
+      ['Up', 'to West', 'Boarding'],
+      ['Down', 'to West', '1:30'],
+    ],
+  );
+  // 21 s in: Up's doors have shut; it's still there.
+  assert.equal(T.departures(0, 21_000)[0].when, 'Departing');
+  // 40 s in: both have gone; Down's in at East in 60 s, Up only after its lap round (160 s).
+  east = T.departures(0, 40_000);
+  assert.deepEqual(
+    east.map((r) => [r.name, r.to, r.when]),
+    [
+      ['Down', 'to West', '1:00'],
+      ['Up', 'to West', '2:40'],
+    ],
+  );
+});

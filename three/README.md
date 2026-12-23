@@ -92,6 +92,13 @@ and do things together:
   where that is from its own copy of the train, so riders are where their train is rather than a move behind it.
   Others aboard (in your room) are drawn on its floor from their tag; the train you're in has its roofs off, so you
   can see in.
+- **Departure boards.** Over each end of every platform, a gantry with a screen on both faces says what the game's say
+  (Trains.cs StationText, RailBoards.Departures): the station, the county's time, and each train's next call there,
+  where it goes on to and when ("1:26", "Due", "Boarding", "Departing"), soonest first, the other line's too at the
+  junction. The feed has only each train's position a second; its calls are found where it stands still near a
+  station, its pulling in put between samples as if braking evenly (Timetable.BRAKE), which puts every call within a fraction of a second of the
+  game's (each stand comes out its whole DWELL), so both boards count down together. Each station's screens are one mesh on one
+  canvas, written only near you and only when what it says changes (about 0.03 ms, once a second).
 
 Checked against the game's WebGL build, both in one county: riding along in each other's cars, then boarding
 Sunrise together at Porchlight and riding it through Lanternport and Ember Crossing. At a stop, where `/three/` put
@@ -103,7 +110,7 @@ Playing draws the county as it would stand (`gl/street.ts`, `gl/models.ts`, `gl/
 a sky with clouds and a low sun, a haze the far towns melt into, farmland and woods between the towns and lawns in
 them; streets with pavements (slabs), kerbs, lane markings and zebra crossings at junctions; the railway on ballast and
 sleepers, two tracks with an island platform between them at each station (its crossing at the town end, a
-shelter and lamps on it); houses with pitched roofs, chimneys, front doors facing the street, driveways with a
+shelter, lamps and departure boards on it); houses with pitched roofs, chimneys, front doors facing the street, driveways with a
 car on some, brick flats, shop fronts, glass offices, sheds and stone civic buildings, each wall with its windows; the
 sun's shadows of every building laid on the ground, and the ground darkened where it meets a wall. Clouds' shadows
 drift over everything, and what moves darkens as it passes through a building's shadow. Residential streets have a
@@ -211,7 +218,7 @@ src/
   play/account.ts the account's characters and towns, and the looks
   play/net.ts     the town's room: join, moves, ping, correct, changing rooms
   play/body.ts    on foot and at the wheel, with the game's numbers, against the buildings
-  play/train.ts   the County Loop as the game lays it: tracks, carriages, doors, platforms, walking aboard
+  play/train.ts   the County Loop as the game lays it: tracks, carriages, doors, platforms, walking aboard, departures
   play/rooms.ts   which room's ground a county point is
   play/game.ts    all of it a frame, and the camera behind them
   play/controls.ts keys, mouse, thumbstick
