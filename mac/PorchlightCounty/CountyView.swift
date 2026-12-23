@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// The county's towns in a sidebar and the chosen town beside it. One split view: on a Mac and an iPad both columns
-/// show; on an iPhone it collapses into a stack, with the system's back button and swipe back.
+/// The county's towns, as a list in a navigation stack: choosing one pushes its map, with the system's back button
+/// and swipe back. On a Mac and an iPad it's the County section of the app's sidebar.
 struct CountyView: View {
     @Environment(CountyStore.self) private var store
-    @State private var selection: Town?
     @State private var query = ""
 
     private var towns: [Town] {
@@ -13,16 +12,14 @@ struct CountyView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(towns, selection: $selection) { town in
+        NavigationStack {
+            List(towns) { town in
                 NavigationLink(value: town) { TownRow(town: town) }
                     .accessibilityIdentifier("town-\(town.name)")
             }
             .overlay { placeholder }
             .navigationTitle("County")
-            #if os(macOS)
-            .navigationSplitViewColumnWidth(min: 220, ideal: 260)
-            #endif
+            .navigationDestination(for: Town.self) { town in TownView(town: town) }
             .searchable(text: $query, prompt: "Towns")
             .refreshable { await store.load() }
             .toolbar {
@@ -31,7 +28,7 @@ struct CountyView: View {
                         .disabled(store.loading)
                 }
                 if !store.isFixed {
-                    ToolbarItem { accountMenu }
+                    ToolbarItem { AccountMenu() }
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -40,31 +37,7 @@ struct CountyView: View {
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
             }
-        } detail: {
-            if let selection {
-                TownView(town: selection)
-            } else {
-                ContentUnavailableView("Choose a town", systemImage: "map", description: Text("Its streets and buildings appear here."))
-            }
         }
-    }
-
-    /// Who's signed in, where, and the way out (or in, when looking around with the sample).
-    private var accountMenu: some View {
-        Menu {
-            if let name = store.account.name {
-                Section {
-                    Text(name)
-                    Text(store.account.server.url.host() ?? store.account.server.name)
-                }
-                Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { store.signOut() }
-            } else {
-                Button("Sign In", systemImage: "person.crop.circle.badge.plus") { store.signOut() }
-            }
-        } label: {
-            Label("Account", systemImage: "person.crop.circle")
-        }
-        .accessibilityIdentifier("account")
     }
 
     @ViewBuilder private var placeholder: some View {
@@ -83,6 +56,28 @@ struct CountyView: View {
         } else if towns.isEmpty {
             ContentUnavailableView.search(text: query)
         }
+    }
+}
+
+/// Who's signed in, where, and the way out (or in, when looking around with the sample).
+struct AccountMenu: View {
+    @Environment(CountyStore.self) private var store
+
+    var body: some View {
+        Menu {
+            if let name = store.account.name {
+                Section {
+                    Text(name)
+                    Text(store.account.server.url.host() ?? store.account.server.name)
+                }
+                Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { store.signOut() }
+            } else {
+                Button("Sign In", systemImage: "person.crop.circle.badge.plus") { store.signOut() }
+            }
+        } label: {
+            Label("Account", systemImage: "person.crop.circle")
+        }
+        .accessibilityIdentifier("account")
     }
 }
 
