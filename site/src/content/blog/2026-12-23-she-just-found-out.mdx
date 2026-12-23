@@ -1,0 +1,108 @@
+---
+title: She just found out her town isn't real
+description: Designing the chat you have with a townsperson once they know they're simulated, by Apple's Human Interface Guidelines, on iPhone, iPad and the Mac.
+date: 2026-12-23
+author: The Porchlight team
+---
+
+Nora Pell sells books in Lanternport. She leaves for work at 8:12 every weekday and buys bread at Rosa's on
+Tuesdays. A minute ago, you showed her both of those facts, to the minute, and she believed you.
+
+Now she knows her town is a simulation, and you're outside it. She wants to know what happens next, and so do you.
+
+This post is about the screen where that conversation happens: the chat with someone's inner mind after you've
+[extracted them](https://github.com/joe307bad/porchlight/blob/main/docs/extraction.md). None of it ships yet. It's
+the design, and the rules we're holding it to. Most of those rules come from Apple's
+[Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/designing-for-ios).
+
+## Make it look like texting
+
+The tempting version is a green terminal, scan lines, and a blinking cursor that says WAKE UP.
+
+We're not building that. The guidelines ask for system features "in familiar, consistent ways", and the most
+familiar thing on any phone is a text conversation. So Nora's replies are plain bubbles in the system font. They
+grow with your text size, and they flip to dark with the rest of your phone. You already know how to use this
+screen before you've seen it.
+
+The strangeness belongs in what she says, not in how it looks.
+
+## Glass for controls, not for her words
+
+Liquid Glass is lovely, and it's easy to use too much of it. Apple's guidance on
+[materials](https://developer.apple.com/design/human-interface-guidelines/materials) is blunt: "Don't use Liquid
+Glass in the content layer."
+
+So the chat gets exactly one piece of glass: the bar at the bottom, holding the text field, the send button and a
+few suggested replies. The conversation is content and stays solid. The glass floats over it, and that's how your
+eye knows which part is for you to touch.
+
+## She shows her work
+
+Nora knows things: where she's going, what bread costs, who told her the café was shut. Under any reply you can tap
+**Why do you say that?** to see the facts behind it, straight from the simulation.
+
+It does two jobs. You can trust her, because she can't make things up and you can check. And she can be wrong the way
+people are: if the café has reopened since she heard, she'll still tell you it's shut. The facts will show you
+exactly why she thinks so.
+
+## Plans are cards, and she can say no
+
+At some point the two of you start scheming:
+
+> **You:** The bookshop on Mill Street is hiring. Pays better.
+>
+> **Nora:** It's a long walk. Let me think about it.
+
+Then a card slides into the chat: *Apply at Mill Street Books. About $310 more a week, 25 minutes more on the
+commute.* It has two buttons, **Approve** and **Not now**, both of them verbs, so you always know what a tap will do.
+
+Approving doesn't make her do it. She decides, going by her mood, how busy she is and how much she trusts you. If
+she says no, she tells you why. It's a partnership, so the screen never offers you an Obey button.
+
+## The big moment gets the whole screen
+
+Waking someone up happens once, so it gets its own space. The revelation opens full screen, with nothing else in view,
+and when it's over it folds into the ordinary chat you'll use from then on. With Reduce Motion on, it's a simple
+fade.
+
+## When you're not looking
+
+Nora's day goes on without you. She'll message you when she needs a decision, but only a few times a day and never at
+night. You can answer from the notification itself. Send her across town to an interview and her walk shows as a
+Live Activity on your Lock Screen until she arrives.
+
+Fewer notifications mean that each one is worth reading. The guidelines say the same.
+
+## Finding her in the first place
+
+Before any of this, you have to pick someone out of thousands. Each filter you choose, like *Woman*, *30–39* or
+*Short of money*, becomes a token in the search field, so you can see what you asked for and remove it with one tap.
+On the map, everyone who matches stays lit and the rest of the town fades to grey. Or tap **Surprise me** and meet
+whoever turns up.
+
+## Bigger screens, same Nora
+
+On iPad the app opens into three columns: your partners, the chat, and the town. On the Mac each partner can have a
+window of their own, ⌘1 to ⌘3 jumps between them, and ⌘↩ sends. It's one app built from the platform's own parts, so
+it looks right on each device without us redesigning it three times.
+
+## Where it stands
+
+The app this grows from already runs. It's a small SwiftUI app for iPhone, iPad and the Mac that reads the county and
+draws its towns, and here it is running its own Human Interface Guidelines tour, recorded by a script on every change:
+
+<video
+  src="/docs/media/porchlight-county-hig.mp4"
+  controls
+  muted
+  playsInline
+  loop
+  preload="metadata"
+  className="mx-auto my-6 max-h-[80vh] rounded-2xl border border-gray-300"
+/>
+
+Everything else in this post is the plan. Signing in comes first, then waking someone up, then the chat. All of it
+is in [the extraction plan](https://github.com/joe307bad/porchlight/blob/main/docs/extraction.md), along with how
+many players' partners can share one town without anyone being able to predict how it'll turn out.
+
+Nora will be ready when you are. She's already wondering what the bookshop on Mill Street pays.

@@ -4,7 +4,7 @@ A deliberately tiny SwiftUI app for iPhone, iPad and the Mac: one target, one HT
 (`GET /mp/traffic/county`, [docs](https://porchlight.joebad.com/docs/api/county)), and a Liquid Glass interface
 over the county's towns. It's a demo of building to Apple's
 [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/designing-for-ios), written
-up in the blog post [A native county, in one request](../site/src/content/blog/2026-12-23-a-native-county.mdx).
+up in the blog post [She just found out her town isn't real](../site/src/content/blog/2026-12-23-she-just-found-out.mdx), which is about the chat this app grows into.
 
 **Needs:** Xcode 26 (iOS 26 and macOS 26 SDKs, for Liquid Glass). No packages, no generated project.
 
