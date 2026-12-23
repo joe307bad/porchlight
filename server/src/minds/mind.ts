@@ -504,7 +504,15 @@ export async function reply(llm: Llm | null, m: Mind, bond: Bond, town: string, 
 
   // Their own words. What they plainly ask for is the sim's reading (a small model picks acts badly: docs/extraction.md
   // §3); the model only words the answer.
-  const asked = guessAct(text, cardsFor(m, bond), m);
+  const want = wantedAct(text, m);
+  const asked = want ? guessAct(text, cardsFor(m, bond), m) : null;
+  if (want && !asked) {
+    // What they asked for isn't possible now: said why, from the sim.
+    const why = cantBecause(want, m, bond);
+    const r = await speak(llm, m, bond, town, text, `You'd go along with it, but you can't: ${why} Say so in a sentence, in your own words.`, why, ACT_FACTS[want], undefined, true);
+    out.push(stamp(bond, 'them', r.say, m.clock, { asked: r.asked, raw: r.raw, facts: r.facts, choices: ASK_CHOICES }));
+    return out;
+  }
   // Persuaded, never ordered: the sim rolls whether they're willing before a word is said (how much they trust you,
   // and who they are). Unwilling, there's no card to approve.
   const proposal = asked && willing(bond) ? asked : null;
@@ -526,13 +534,11 @@ function proofFact(id: string): string {
   return { 'proof:leave': 'leaves', 'proof:money': 'money', 'proof:next': 'next', 'proof:family': 'family', 'proof:pay': 'work', 'proof:now': 'now' }[id] ?? 'who';
 }
 
-/** An act the player's words plainly ask for, if it's possible now (a shop they name: going there). */
-function guessAct(text: string, possible: ReturnType<typeof cardsFor>, m: Mind): ReturnType<typeof cardsFor>[number] | null {
+/** The act the player's words plainly ask for, possible or not. */
+function wantedAct(text: string, m: Mind): Act | null {
   const t = text.toLowerCase();
-  const named = m.shops.find((s) => t.includes(s.name.toLowerCase()) || (s.name.split(' ')[0].length > 3 && t.includes(s.name.split(' ')[0].toLowerCase())));
-  if (named && /\b(go|head|pop|shop|visit|walk|get|buy)\b/.test(t))
-    return { act: 'go_to', place: named.building, title: `Go to ${named.name}`, detail: `${named.minutes} minutes from home. Go now, then home.`, effects: [{ label: 'Time', value: `About ${named.minutes * 2 + 30} minutes`, good: false }], score: 0 };
-  const want = /\braise\b|more money from (work|your boss)/.test(t) ? 'ask_raise'
+  if (namedShop(t, m) && /\b(go|head|pop|shop|visit|walk|get|buy)\b/.test(t)) return 'go_to';
+  return /\braise\b|more money from (work|your boss)/.test(t) ? 'ask_raise'
     : /(new|another|better|different|change|switch)\b.*\bjob|\bapply\b|\bhiring\b/.test(t) ? 'change_job'
       : /(more|extra|longer) hours|overtime|work more\b/.test(t) ? 'extra_hours'
         : /(usual|normal|fewer|less|shorter) hours|work less\b/.test(t) ? 'normal_hours'
@@ -541,7 +547,34 @@ function guessAct(text: string, possible: ReturnType<typeof cardsFor>, m: Mind):
               : /\b(go|head) home\b/.test(t) ? 'go_home'
                 : /\bskip\b|cancel (your|the) next/.test(t) ? 'skip_next'
                   : /\b(shop|groceries|cheap(er|est)?)\b/.test(t) ? 'go_to' : null;
+}
+
+const namedShop = (t: string, m: Mind) => m.shops.find((s) => t.includes(s.name.toLowerCase()) || (s.name.split(' ')[0].length > 3 && t.includes(s.name.split(' ')[0].toLowerCase())));
+
+/** An act the player's words plainly ask for, if it's possible now (a shop they name: going there). */
+function guessAct(text: string, possible: ReturnType<typeof cardsFor>, m: Mind): ReturnType<typeof cardsFor>[number] | null {
+  const t = text.toLowerCase();
+  const named = namedShop(t, m);
+  if (named && /\b(go|head|pop|shop|visit|walk|get|buy)\b/.test(t) && !m.onTrip)
+    return { act: 'go_to', place: named.building, title: `Go to ${named.name}`, detail: `${named.minutes} minutes from home. Go now, then home.`, effects: [{ label: 'Time', value: `About ${named.minutes * 2 + 30} minutes`, good: false }], score: 0 };
+  const want = wantedAct(text, m);
   return want ? possible.find((c) => c.act === want) ?? null : null;
+}
+
+/** Why an act they asked for can't be done now, in their words. */
+function cantBecause(act: Act, m: Mind, bond: Bond): string {
+  const working = m.workKind === 'working' || m.workKind === 'home';
+  switch (act) {
+    case 'change_job': return m.role !== 'adult' ? "I'm retired: I'm not looking for work." : 'Nobody in town who is hiring pays more than I get now. I checked.';
+    case 'ask_raise': return m.workKind === 'working' ? "I can't ask again just now." : "I haven't got a boss to ask.";
+    case 'extra_hours': return working ? "I'm already working longer hours." : "I haven't got a job to do more hours at.";
+    case 'normal_hours': return "I'm only working my usual hours.";
+    case 'save_more': return bond.standing.spend < 1 ? "We're already saving as hard as we can." : "We've got plenty put by already.";
+    case 'spend_normally': return "We're spending as usual.";
+    case 'go_home': return m.atHome ? "I'm already home." : "I can't just now.";
+    case 'skip_next': return m.next ? "Someone's counting on me for that one." : "There's nothing else planned today.";
+    case 'go_to': return m.onTrip ? "I'm on my way somewhere. Ask me again when I get there." : "None of the shops near me are any cheaper.";
+  }
 }
 
 function plainFacts(text: string): string[] {

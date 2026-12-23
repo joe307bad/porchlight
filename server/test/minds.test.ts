@@ -44,7 +44,7 @@ test('happiness counts their goal more', () => {
   const parts = mind().happiness;
   const none = happiness(parts, null).score;
   assert.ok(happiness(parts, 'money').score < none, 'money is their weakest part: weighting it lowers the score');
-  assert.ok(happiness(parts, 'work').score > none);
+  assert.ok(happiness(parts, 'people').score > none);
   assert.equal(happiness(parts, null).band, 'Getting by');
 });
 
