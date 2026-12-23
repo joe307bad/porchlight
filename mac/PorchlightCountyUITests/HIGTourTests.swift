@@ -33,11 +33,11 @@ final class HIGTourTests: XCTestCase {
         log(["kind": "screen", "w": Double(frame.width), "h": Double(frame.height)])
 
         // Partners: nobody yet.
-        let empty = element("partners-empty")
-        XCTAssert(empty.waitForExistence(timeout: 30), "the partners never loaded")
+        let wake = app.buttons["wake-someone"]
+        XCTAssert(wake.waitForExistence(timeout: 30), "the partners never loaded")
         caption("Clarity", "Three slots, all free: the system's empty-state view, with one clear action.")
         pause(2.5)
-        tap(element("wake-someone"))
+        tap(wake)
 
         // People: the town's list, then a filter.
         let nora = element("person-Nora")

@@ -120,7 +120,7 @@ final class SampleMinds: MindsService {
             throw noSuchPerson
         }
         // The model's few seconds, so the typing indicator shows.
-        try await beat(1.4)
+        try await beat(1.0)
         let label = choice.flatMap { c in conversations[id]?.last?.choices?.first(where: { $0.id == c })?.label }
         let mine = message("you", label ?? text ?? "")
         var replies: [Message] = []

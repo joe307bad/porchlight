@@ -160,7 +160,6 @@ struct PartnersList: View {
                             .buttonStyle(.borderedProminent)
                             .accessibilityIdentifier("wake-someone")
                     }
-                    .accessibilityIdentifier("partners-empty")
                 } else {
                     ProgressView()
                 }
