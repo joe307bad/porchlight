@@ -11,26 +11,58 @@
 
 import { CROSSING, CROSSING_OUT, HALF_WIDTH, PLATFORM, TRACK, Trains, type BoardRow } from '../play/train.ts';
 import * as THREE from 'three';
-import type { CountyMap } from '../api.ts';
+import type { CountyMap, Town } from '../api.ts';
 import { buildingIndexAt } from '../geo.ts';
 import { ENV, GLSL_COMMON, GLSL_OUT, SUN, fogUniforms, makeSky } from './env.ts';
 import { InstancedLayer, RibbonBuilder } from './layers.ts';
-import { CAR_PAINTS, FIRS, LEAVES, carModel, firModel, grassModel, hydrantModel, lampModel, mailboxModel, streetMaterial, treeModel } from './models.ts';
+import {
+  CAR_PAINTS,
+  FIRS,
+  LEAVES,
+  POLE_ARM,
+  bushModel,
+  carModel,
+  doorModel,
+  poleModel,
+  rockModel,
+  turbineModel,
+  firModel,
+  grassModel,
+  hydrantModel,
+  lampModel,
+  mailboxModel,
+  streetMaterial,
+  treeModel,
+} from './models.ts';
 import type { Still } from './still.ts';
+import { WATER, buildTerrain } from './terrain.ts';
+import { FASCIA, NoWalls, S, Walls, orientedBox } from './walls.ts';
+import { SIGN_GAS, SIGN_KIND, SIGN_SHOPS, buildSigns } from './signs.ts';
 
 const C = (hex: string) => new THREE.Color(hex);
 const pick = <T>(list: readonly T[], h: number): T => list[Math.floor(h * list.length) % list.length];
-const hashOf = (a: number, b: number, c = 0) => ((Math.imul((a * 73856093) ^ (b * 19349663) ^ (c * 83492791), 2654435761) >>> 0) % 100000) / 100000;
+const hashOf = (a: number, b: number, c = 0) =>
+  ((Math.imul((a * 73856093) ^ (b * 19349663) ^ (c * 83492791), 2654435761) >>> 0) % 100000) / 100000;
 
 /** Heights on the ground (tiles): each lies over the one before. */
-const Y = { drive: 0.007, ao: 0.049, pavement: 0.012, verge: 0.013, kerb: 0.014, park: 0.006, pad: 0.008, rail: { ballast: 0.01, sleepers: 0.016, steel: 0.03 }, marks: 0.004, shadow: 0.05 };
+const Y = {
+  drive: 0.007,
+  ao: 0.049,
+  pavement: 0.012,
+  verge: 0.013,
+  kerb: 0.014,
+  park: 0.006,
+  pad: 0.008,
+  rail: { ballast: 0.01, sleepers: 0.016, steel: 0.03 },
+  marks: 0.004,
+  shadow: 0.05,
+};
 
 const ASPHALT = ['#3d3f42', '#47494c', '#8e897d'] as const;
 const PAVEMENT = '#a6a298';
 const KERB = '#c9c5bb';
 
 // --- What a building is made of, by style (aStyle; the building shader's windows and detail follow it) ---
-const S = { flat: 0, pitched: 1, house: 2, brick: 3, shop: 4, office: 5, shed: 6, civic: 7, plain: 8, awning: 9 } as const;
 const SIDING = ['#e8e2d4', '#d9d2c0', '#c9d3d6', '#e6d7b8', '#b9c4b2', '#d8c3a5', '#f0ece2', '#a9b7c2', '#e2cfc0', '#c8c0b0'];
 const BRICK = ['#8a4a36', '#9c5a40', '#7a4434', '#a8644a', '#8f5c48', '#6f4a3c'];
 const STUCCO = ['#d8cdb5', '#e3d8c2', '#cbbfa6', '#e8e0d0', '#c2b59a', '#d6c6b0'];
@@ -38,7 +70,6 @@ const OFFICE = ['#5d6f7d', '#6b7680', '#4f6070', '#707a84'];
 const SHED = ['#a3a6a3', '#8f9a9e', '#b5ae9c', '#9aa39a', '#a89f90'];
 const STONE = ['#b8b0a0', '#c4bba8', '#a9a291'];
 const ROOF_PITCHED = ['#4a4b50', '#5b3f33', '#8a4b34', '#4f5865', '#3d3d40', '#6a5a4c', '#7a4030'];
-const FASCIA = new THREE.Color('#e9e7e0');
 const AWNINGS = ['#2f5d3a', '#7a2230', '#24395e', '#a0522d', '#3a3a3a', '#8a6d1f'];
 const DOORS = ['#5a2e22', '#2e3f5a', '#3d5a3a', '#e8e4da', '#7a2a2a', '#2a2a2a', '#8a6a3a'];
 const ROOF_FLAT = ['#7a7873', '#8a8780', '#6c6a66', '#5f5e5b'];
@@ -348,9 +379,16 @@ function buildingMaterial(): THREE.ShaderMaterial {
           a = mix(vec3(0.85, 0.84, 0.8), a, step(0.5, fract(vWall.x * 3.0)));
           col = lit(a, n, 1.0);
           gl_FragColor = vec4(col, 1.0);
-        } else if (style <= 1 || style == 8) {
-          // Roofs: shingles in rows down the slope; flat ones gravel; plain boxes as they are.
-          if (style == 1) a *= mix(1.0, 0.86 + 0.14 * step(0.22, fract(vW.y * 16.0 + hash12(floor(vW.xz * 6.0)) * 0.3)), detail);
+        } else if (style == 11) {
+          // A doorway: the room behind, dim, a warm light deeper in.
+          float up = clamp(vW.y / max(vWall.z, 0.01), 0.0, 1.0);
+          col = vec3(0.025, 0.02, 0.016) + vec3(0.09, 0.065, 0.035) * smoothstep(0.1, 0.9, up) * (0.6 + 0.4 * hash12(floor(vW.xz * 3.0)));
+          gl_FragColor = vec4(col, 1.0);
+        } else if (style <= 1 || style == 8 || style >= 10) {
+          // Roofs: shingles in rows down the slope; flat ones gravel; plain boxes as they are; shutters in slats.
+          if (style == 1 || style == 12) a *= mix(1.0, 0.86 + 0.14 * step(0.22, fract(vW.y * 16.0 + hash12(floor(vW.xz * 6.0)) * 0.3)), detail);
+          if (style == 12) a *= mix(1.0, 0.9 + 0.2 * hash12(floor(vec2(vW.x + vW.z, vW.y) * vec2(9.0, 16.0))), detail);
+          if (style == 10) a *= mix(1.0, (0.8 + 0.2 * smoothstep(0.1, 0.5, fract(vW.y * 30.0))) * (0.92 + 0.08 * step(0.04, vW.y)), detail);
           if (style == 0) a *= mix(1.0, 0.85 + 0.3 * vnoise(vW.xz * 18.0), detail) * (0.9 + 0.2 * vnoise(vW.xz * 1.3));
           col = lit(a, n, 1.0);
           gl_FragColor = vec4(col, 1.0);
@@ -441,91 +479,6 @@ function buildingMaterial(): THREE.ShaderMaterial {
   });
 }
 
-/** Buildings into geometry, in cells: each a box or a house, its walls marked for the windows. */
-class Walls {
-  pos: number[] = [];
-  nrm: number[] = [];
-  col: number[] = [];
-  style: number[] = [];
-  wall: number[] = [];
-  idx: number[] = [];
-  private n = 0;
-  private v(p: number[], n: number[], c: THREE.Color, s: number, w: number[]) {
-    this.pos.push(p[0], p[1], p[2]);
-    this.nrm.push(n[0], n[1], n[2]);
-    this.col.push(c.r, c.g, c.b);
-    this.style.push(s);
-    this.wall.push(w[0], w[1], w[2]);
-    return this.n++;
-  }
-  /** A quad, with along-the-wall positions ua..ub at its two bottom corners (for windows), the wall's length and height. */
-  quad(a: number[], b: number[], c: number[], d: number[], n: number[], k: THREE.Color, s: number, ua = 0, ub = 0, len = 0, hw = 0) {
-    const i0 = this.v(a, n, k, s, [ua, len, hw]);
-    const i1 = this.v(b, n, k, s, [ub, len, hw]);
-    const i2 = this.v(c, n, k, s, [ub, len, hw]);
-    const i3 = this.v(d, n, k, s, [ua, len, hw]);
-    this.idx.push(i0, i1, i2, i0, i2, i3);
-  }
-  tri(a: number[], b: number[], c: number[], n: number[], k: THREE.Color, s: number, ua: number, ub: number, uc: number, len: number, hw: number) {
-    const i0 = this.v(a, n, k, s, [ua, len, hw]);
-    const i1 = this.v(b, n, k, s, [ub, len, hw]);
-    const i2 = this.v(c, n, k, s, [uc, len, hw]);
-    this.idx.push(i0, i1, i2);
-  }
-  /** Four walls from y0 to h round (ax, az)–(bx, bz), and a flat top unless `open`. */
-  box(ax: number, az: number, bx: number, bz: number, y0: number, h: number, wall: THREE.Color, s: number, top: THREE.Color | null, topStyle: number = S.flat) {
-    const lx = bx - ax, lz = bz - az;
-    if (top) this.quad([ax, h, az], [ax, h, bz], [bx, h, bz], [bx, h, az], [0, 1, 0], top, topStyle);
-    this.quad([ax, y0, bz], [bx, y0, bz], [bx, h, bz], [ax, h, bz], [0, 0, 1], wall, s, 0, lx, lx, h);
-    this.quad([bx, y0, az], [ax, y0, az], [ax, h, az], [bx, h, az], [0, 0, -1], wall, s, 0, lx, lx, h);
-    this.quad([bx, y0, bz], [bx, y0, az], [bx, h, az], [bx, h, bz], [1, 0, 0], wall, s, 0, lz, lz, h);
-    this.quad([ax, y0, az], [ax, y0, bz], [ax, h, bz], [ax, h, az], [-1, 0, 0], wall, s, 0, lz, lz, h);
-  }
-  /** A gabled roof over walls of height h: its ridge along the longer side, eaves overhanging. */
-  gable(ax: number, az: number, bx: number, bz: number, h: number, wall: THREE.Color, s: number, roof: THREE.Color, pitch = 0.36) {
-    const o = 0.1;
-    const alongX = bx - ax >= bz - az;
-    if (alongX) {
-      const mz = (az + bz) / 2, half = (bz - az) / 2, rise = half * pitch * 2, k = rise / half, ye = h - o * k;
-      const n1 = new THREE.Vector3(0, half, -rise).normalize().toArray();
-      const n2 = new THREE.Vector3(0, half, rise).normalize().toArray();
-      this.quad([ax - o, ye, az - o], [bx + o, ye, az - o], [bx + o, h + rise, mz], [ax - o, h + rise, mz], n1, roof, S.pitched);
-      this.quad([bx + o, ye, bz + o], [ax - o, ye, bz + o], [ax - o, h + rise, mz], [bx + o, h + rise, mz], n2, roof, S.pitched);
-      // Fascia boards along the eaves.
-      this.quad([ax - o, ye - 0.06, az - o], [bx + o, ye - 0.06, az - o], [bx + o, ye, az - o], [ax - o, ye, az - o], [0, 0, -1], FASCIA, S.plain);
-      this.quad([bx + o, ye - 0.06, bz + o], [ax - o, ye - 0.06, bz + o], [ax - o, ye, bz + o], [bx + o, ye, bz + o], [0, 0, 1], FASCIA, S.plain);
-      const l = bz - az;
-      this.tri([ax, h, bz], [ax, h, az], [ax, h + rise, mz], [-1, 0, 0], wall, s, l, 0, l / 2, l, h);
-      this.tri([bx, h, az], [bx, h, bz], [bx, h + rise, mz], [1, 0, 0], wall, s, 0, l, l / 2, l, h);
-    } else {
-      const mx = (ax + bx) / 2, half = (bx - ax) / 2, rise = half * pitch * 2, k = rise / half, ye = h - o * k;
-      const n1 = new THREE.Vector3(-rise, half, 0).normalize().toArray();
-      const n2 = new THREE.Vector3(rise, half, 0).normalize().toArray();
-      this.quad([ax - o, ye, bz + o], [ax - o, ye, az - o], [mx, h + rise, az - o], [mx, h + rise, bz + o], n1, roof, S.pitched);
-      this.quad([bx + o, ye, az - o], [bx + o, ye, bz + o], [mx, h + rise, bz + o], [mx, h + rise, az - o], n2, roof, S.pitched);
-      this.quad([ax - o, ye - 0.06, bz + o], [ax - o, ye - 0.06, az - o], [ax - o, ye, az - o], [ax - o, ye, bz + o], [-1, 0, 0], FASCIA, S.plain);
-      this.quad([bx + o, ye - 0.06, az - o], [bx + o, ye - 0.06, bz + o], [bx + o, ye, bz + o], [bx + o, ye, az - o], [1, 0, 0], FASCIA, S.plain);
-      const l = bx - ax;
-      this.tri([ax, h, az], [bx, h, az], [mx, h + rise, az], [0, 0, -1], wall, s, l, 0, l / 2, l, h);
-      this.tri([bx, h, bz], [ax, h, bz], [mx, h + rise, bz], [0, 0, 1], wall, s, 0, l, l / 2, l, h);
-    }
-  }
-  get empty(): boolean {
-    return this.n === 0;
-  }
-  build(): THREE.BufferGeometry {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nrm, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    g.setAttribute('aStyle', new THREE.Float32BufferAttribute(this.style, 1));
-    g.setAttribute('aWall', new THREE.Float32BufferAttribute(this.wall, 3));
-    g.setIndex(this.n > 65535 ? new THREE.Uint32BufferAttribute(this.idx, 1) : new THREE.Uint16BufferAttribute(this.idx, 1));
-    g.computeBoundingSphere();
-    return g;
-  }
-}
-
 /** The convex hull of points (flat x, y, …), anticlockwise. */
 function hull(p: number[]): number[] {
   const pts: [number, number][] = [];
@@ -551,6 +504,10 @@ function heightOf(roofs: Float32Array | undefined, i: number): number {
 
 export interface Street {
   group: THREE.Group;
+  /** The backdrop (the sky, the far hills and the mountains): drawn first, with a camera that sees past the street's. */
+  back: THREE.Group;
+  /** The ground's height at (x, y): 0 in the towns and on the roads, the hills between. */
+  groundAt(x: number, y: number): number;
   /** Trees and lamps near (x, y) and ahead (fx, fy), the sky round the camera. */
   update(camera: THREE.Camera, x: number, y: number, fx: number, fy: number): void;
   /** How much is drawn: 2 everything to the haze, 1 nearer, 0 nearest (a slow GPU; the view thickens the haze to match). */
@@ -559,10 +516,22 @@ export interface Street {
   heightAt(x: number, y: number): number;
   /** The stations' departure boards near (x, y) say again what they say at `ms`. */
   boards(ms: number, x: number, y: number): void;
+  /**
+   * The doors near (x, y) swing open for anyone at them (`folk`: x, y pairs, the first n) and shut behind them; dt
+   * the frame's seconds.
+   */
+  doors(folk: Float32Array, n: number, x: number, y: number, dt: number): void;
   dispose(): void;
 }
 
 const CELL = 64;
+/** How near someone has to come to a door for it to open (tiles from its step). */
+const DOOR_NEAR = 0.75;
+/** The buildings' small parts: their cells (tiles), and how near they're drawn. */
+const DETAIL_CELL = 48,
+  DETAIL_NEAR = 110;
+/** What's kept of each building's surroundings, for its detail (place): its street side (4), a porch's room, a forecourt. */
+const REC = 6;
 
 // The stations' departure boards (Trains.cs: MakeBoard, StationText): on a gantry over each end of the platform,
 // across it, a screen on both faces in amber lettering, saying where you are, the time, and each train's next call
@@ -574,7 +543,11 @@ const BOARD_AT = 7.5, BOARD_W = 2 * HALF_WIDTH - 0.3, BOARD_LO = 0.62, BOARD_HI 
 const BOARD_EVERY = 0.5, BOARD_NEAR = 160;
 const BOARD_PX = [1024, 120] as const;
 const LED = '#ffbd40';
-const countyTime = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+const countyTime = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  hour: 'numeric',
+  minute: '2-digit',
+});
 
 interface Board {
   name: string;
@@ -638,19 +611,29 @@ export function buildStreet(map: CountyMap, still: Still): Street {
   const grid = new Grid(b.x0 - 200, b.y0 - 200, b.x1 + 200, b.y1 + 200);
 
   const sky = makeSky();
-  group.add(own(sky));
+  // Big, for the backdrop's camera (its near plane's 250 out): seen whole, never clipped at the corners.
+  sky.scale.setScalar(12);
+  own(sky);
 
-  // The ground: grass to well past the haze.
+  // The ground: the land (terrain.ts), flat where anything's built, hills between, mountains past the county.
+  const terrain = buildTerrain(
+    map,
+    b,
+    still.rails.map((r) => Array.from(r.rail.points)),
+  );
+  group.add(terrain.group);
+  const back = new THREE.Group();
+  back.add(sky);
+  back.add(terrain.back);
+  disposers.push(() => terrain.dispose());
   {
-    const padding = 900;
-    const plane = new THREE.PlaneGeometry(b.x1 - b.x0 + padding * 2, b.y1 - b.y0 + padding * 2, 1, 1).rotateX(-Math.PI / 2).translate((b.x0 + b.x1) / 2, 0, (b.y0 + b.y1) / 2);
-    const m = own(new THREE.Mesh(plane, grassMaterial('#5d7f3a', 0, true)));
-    m.renderOrder = -10;
-    group.add(m);
     // The towns' ground: lawns.
     const pos: number[] = [];
     for (const t of map.towns) {
-      const x0 = t.x0 - 1, y0 = t.y0 - 1, x1 = t.x0 + t.width + 1, y1 = t.y0 + t.height + 1;
+      const x0 = t.x0 - 1,
+        y0 = t.y0 - 1,
+        x1 = t.x0 + t.width + 1,
+        y1 = t.y0 + t.height + 1;
       pos.push(x0, 0, y0, x1, 0, y1, x1, 0, y0, x0, 0, y0, x0, 0, y1, x1, 0, y1);
     }
     const g = new THREE.BufferGeometry();
@@ -705,7 +688,15 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     const sets = new Map<string, { under: RibbonBuilder; top: RibbonBuilder; marks: RibbonBuilder }>();
     const setFor = (key: string) => {
       let r = sets.get(key);
-      if (!r) sets.set(key, (r = { under: new RibbonBuilder(), top: new RibbonBuilder(), marks: new RibbonBuilder() }));
+      if (!r)
+        sets.set(
+          key,
+          (r = {
+            under: new RibbonBuilder(),
+            top: new RibbonBuilder(),
+            marks: new RibbonBuilder(),
+          }),
+        );
       return r;
     };
     let { under, top, marks } = setFor('');
@@ -816,6 +807,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     if (!w) walls.set(k, (w = new Walls()));
     return w;
   };
+
   {
     const rb = new RibbonBuilder();
     const sleeperC = C('#5b4c3e'), steel = C('#8c8f93'), ballast = C('#857c70');
@@ -918,7 +910,17 @@ export function buildStreet(map: CountyMap, still: Still): Street {
             mesh.visible = false;
             disposers.push(() => tex.dispose());
             group.add(mesh);
-            boards.push({ name: st.name, x: st.x, y: st.y, from: [{ T, st: stIdx }], ctx, tex, mesh, text: '', wrote: 0 });
+            boards.push({
+              name: st.name,
+              x: st.x,
+              y: st.y,
+              from: [{ T, st: stIdx }],
+              ctx,
+              tex,
+              mesh,
+              text: '',
+              wrote: 0,
+            });
           }
         }
       });
@@ -945,10 +947,14 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     }
     return false;
   };
-  const parked: number[] = [], hydrants: number[] = [], mailboxes: number[] = [];
+  const parked: number[] = [],
+    hydrants: number[] = [],
+    mailboxes: number[] = [],
+    bushes: number[] = [];
   /** The side of a footprint facing the nearest street (its middle and outward normal), or null if none is near. */
   const streetSide = (ax: number, az: number, bx: number, bz: number): [number, number, number, number] | null => {
-    const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+    const mx = (ax + bx) / 2,
+      mz = (az + bz) / 2;
     const sides: [number, number, number, number][] = [
       [mx, az, 0, -1],
       [mx, bz, 0, 1],
@@ -962,145 +968,646 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     return null;
   };
   const tops = new Map<string, Float32Array>();
-  for (const t of map.towns) {
-    const roofs = still.roofs.get(t.key);
-    const topsHere = new Float32Array(t.buildings?.length ?? 0);
-    tops.set(t.key, topsHere);
-    (t.buildings ?? []).forEach((bd, i) => {
+  /** Doors that swing (see `doors`): their middle on the wall, the way out, width, kind (0 a panel, 1 glass), colour, double, height. */
+  const doorList: number[] = [];
+  /** Shop signs: their middle (x, z, y), the way out, width, height, which sign. */
+  const signList: number[] = [];
+  /** The front door: a doorway (dark, a room behind it) drawn near, the door itself swinging in it (`doors`); far off a painted door. */
+  const doorway = (
+    w: Walls,
+    dw: Walls,
+    base: boolean,
+    x: number,
+    z: number,
+    nx: number,
+    nz: number,
+    hw: number,
+    ht: number,
+    colour: number,
+    kind: number,
+    double: boolean,
+    k: THREE.Color,
+  ) => {
+    const tx = -nz,
+      tz = nx;
+    const o1 = 0.006,
+      o2 = 0.011;
+    w.quad(
+      [x + nx * o1 - tx * hw, 0.02, z + nz * o1 - tz * hw],
+      [x + nx * o1 + tx * hw, 0.02, z + nz * o1 + tz * hw],
+      [x + nx * o1 + tx * hw, ht, z + nz * o1 + tz * hw],
+      [x + nx * o1 - tx * hw, ht, z + nz * o1 - tz * hw],
+      [nx, 0, nz],
+      k,
+      S.plain,
+    );
+    dw.quad(
+      [x + nx * o2 - tx * hw, 0.02, z + nz * o2 - tz * hw],
+      [x + nx * o2 + tx * hw, 0.02, z + nz * o2 + tz * hw],
+      [x + nx * o2 + tx * hw, ht, z + nz * o2 + tz * hw],
+      [x + nx * o2 - tx * hw, ht, z + nz * o2 - tz * hw],
+      [nx, 0, nz],
+      C('#2b2018'),
+      S.doorway,
+      0,
+      hw * 2,
+      hw * 2,
+      ht,
+    );
+    // Its frame: jambs and a head, a little proud.
+    const fr = C('#ece9e0');
+    if (kind === 0)
+      for (const e of [-1, 1]) {
+        const jx = x + tx * e * (hw + 0.015),
+          jz = z + tz * e * (hw + 0.015);
+        orientedBox(dw, jx + nx * 0.012, jz + nz * 0.012, tx, tz, 0.016, 0.012, 0.02, ht + 0.02, fr);
+      }
+    if (kind === 0) orientedBox(dw, x + nx * 0.012, z + nz * 0.012, tx, tz, hw + 0.03, 0.014, ht, ht + 0.035, fr);
+    // Glass doors' frames: aluminium, or a dark bronze.
+    if (base)
+      doorList.push(
+        x,
+        z,
+        nx,
+        nz,
+        hw * 2,
+        kind,
+        kind === 1 ? (hashOf(Math.round(x * 10), Math.round(z * 10), 3) < 0.6 ? 9 : 8) : colour,
+        double ? 1 : 0,
+        ht,
+      );
+  };
+  /** Window ledges under the windows the building shader draws (its numbers: spacing, storey, width, height, sill). */
+  const WIN: Partial<Record<number, number[]>> = {
+    [S.house]: [0.85, 0.75, 0.26, 0.3, 0.24],
+    [S.brick]: [0.62, 0.7, 0.28, 0.36, 0.18],
+    [S.shop]: [0.7, 0.72, 0.32, 0.34, 0.2],
+    [S.civic]: [0.75, 0.95, 0.22, 0.55, 0.22],
+  };
+  const sills = (
+    dw: Walls,
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    hw: number,
+    style: number,
+    k: THREE.Color,
+    heads: THREE.Color | null,
+    fromY = 0,
+  ) => {
+    const spec = WIN[style];
+    if (!spec) return;
+    const [sp, st, ww, wh, sill] = spec;
+    const sides: number[][] = [
+      [ax, bz, 1, 0, 0, 1, bx - ax],
+      [bx, az, -1, 0, 0, -1, bx - ax],
+      [bx, bz, 0, -1, 1, 0, bz - az],
+      [ax, az, 0, 1, -1, 0, bz - az],
+    ];
+    for (const [x0, z0, dx, dz, nx, nz, len] of sides) {
+      const cells = Math.max(1, Math.floor(len / sp));
+      const off = (len - cells * sp) / 2;
+      for (let c = 0; c < cells; c++) {
+        const u = off + (c + 0.5) * sp;
+        const px = x0 + dx * u,
+          pz = z0 + dz * u;
+        for (let fl = 0; fl * st + sill + wh <= hw - 0.08; fl++) {
+          const y = fl * st + sill;
+          if (y < fromY) continue;
+          // The ledge: its top and its front (its ends and underside too small to see).
+          const hw2 = ww / 2 + 0.03,
+            out = 0.024;
+          const l0 = [px - dx * hw2, y, pz - dz * hw2],
+            l1 = [px + dx * hw2, y, pz + dz * hw2];
+          const f0 = [l0[0] + nx * out, y, l0[2] + nz * out],
+            f1 = [l1[0] + nx * out, y, l1[2] + nz * out];
+          dw.quad(l0, f0, f1, l1, [0, 1, 0], k, S.plain);
+          dw.quad([f0[0], y - 0.028, f0[2]], [f1[0], y - 0.028, f1[2]], f1, f0, [nx, 0, nz], k, S.plain);
+          if (heads) {
+            const g0 = [px - dx * (ww / 2 + 0.02) + nx * 0.008, y + wh, pz - dz * (ww / 2 + 0.02) + nz * 0.008];
+            const g1 = [px + dx * (ww / 2 + 0.02) + nx * 0.008, y + wh, pz + dz * (ww / 2 + 0.02) + nz * 0.008];
+            dw.quad(g0, g1, [g1[0], y + wh + 0.035, g1[2]], [g0[0], y + wh + 0.035, g0[2]], [nx, 0, nz], heads, S.plain);
+          }
+        }
+      }
+    }
+  };
+  /** A band round a footprint, standing out `e` (a cornice, a string course), from y0 to y1. */
+  const band = (dw: Walls, ax: number, az: number, bx: number, bz: number, e: number, y0: number, y1: number, k: THREE.Color) => {
+    // Its face out each way, its top and its underside (it's seen from below too).
+    const X0 = ax - e,
+      X1 = bx + e,
+      Z0 = az - e,
+      Z1 = bz + e;
+    dw.quad([X0, y0, Z1], [X1, y0, Z1], [X1, y1, Z1], [X0, y1, Z1], [0, 0, 1], k, S.plain);
+    dw.quad([X1, y0, Z0], [X0, y0, Z0], [X0, y1, Z0], [X1, y1, Z0], [0, 0, -1], k, S.plain);
+    dw.quad([X1, y0, Z1], [X1, y0, Z0], [X1, y1, Z0], [X1, y1, Z1], [1, 0, 0], k, S.plain);
+    dw.quad([X0, y0, Z0], [X0, y0, Z1], [X0, y1, Z1], [X0, y1, Z0], [-1, 0, 0], k, S.plain);
+    const top = k.clone().multiplyScalar(1.05),
+      under = k.clone().multiplyScalar(0.7);
+    for (const [y, c, ny] of [
+      [y1, top, 1],
+      [y0, under, -1],
+    ] as [number, THREE.Color, number][]) {
+      dw.quad([X0, y, Z0], [X1, y, Z0], [bx, y, az], [ax, y, az], [0, ny, 0], c, S.plain);
+      dw.quad([X1, y, Z1], [X0, y, Z1], [ax, y, bz], [bx, y, bz], [0, ny, 0], c, S.plain);
+      dw.quad([X1, y, Z0], [X1, y, Z1], [bx, y, bz], [bx, y, az], [0, ny, 0], c, S.plain);
+      dw.quad([X0, y, Z1], [X0, y, Z0], [ax, y, az], [ax, y, bz], [0, ny, 0], c, S.plain);
+    }
+  };
+  /** Plant on a flat roof: air conditioners, vents, now and then a water tank. */
+  const roofPlant = (dw: Walls, ax: number, az: number, bx: number, bz: number, h: number, seed: number, tank: boolean) => {
+    const n = 1 + Math.floor(hashOf(seed, 3) * 3);
+    const metal = C('#a7aaad'),
+      dark = C('#6d7175');
+    for (let k = 0; k < n; k++) {
+      const u = 0.2 + 0.6 * hashOf(seed, k * 7 + 1),
+        v = 0.2 + 0.6 * hashOf(seed, k * 7 + 2);
+      const x = ax + (bx - ax) * u,
+        z = az + (bz - az) * v;
+      if (hashOf(seed, k * 7 + 3) < 0.6) {
+        dw.box(x - 0.14, z - 0.1, x + 0.14, z + 0.1, h, h + 0.14, metal, S.plain, dark, S.plain);
+        dw.prism(x + 0.05, z, 0.055, h + 0.14, h + 0.15, 8, C('#3a3d40'));
+      } else dw.prism(x, z, 0.04, h, h + 0.2, 6, dark, S.plain, C('#4a4d50'));
+    }
+    if (tank) {
+      const x = ax + (bx - ax) * 0.7,
+        z = az + (bz - az) * 0.35;
+      const wood = C('#6e5a44');
+      for (const [ox, oz] of [
+        [-0.12, -0.12],
+        [0.12, -0.12],
+        [-0.12, 0.12],
+        [0.12, 0.12],
+      ])
+        dw.box(x + ox - 0.015, z + oz - 0.015, x + ox + 0.015, z + oz + 0.015, h, h + 0.22, C('#3b3b3b'), S.plain, null);
+      dw.prism(x, z, 0.19, h + 0.22, h + 0.55, 10, wood, S.plain, null);
+      dw.spire(x, z, 0.2, h + 0.55, h + 0.66, C('#4a3c30'), 10, 0);
+    }
+  };
+  /**
+   * One building: with `base` its walls, roof and what's seen far off into `w` (its doors, signs, cars, fences, shadow
+   * noted), and the choices that hang on what's round it kept in `rec`; else only its small parts into `dw`, as those
+   * choices were made (so they're the same however many times a cell's detail is made again).
+   */
+  const place = (
+    t: Town,
+    roofs: Float32Array | undefined,
+    topsHere: Float32Array,
+    bd: number[],
+    i: number,
+    base: boolean,
+    w: Walls,
+    dw: Walls,
+    rec: Float32Array,
+  ) => {
+    {
       const [zone, lx0, ly0, lx1, ly1] = bd;
       const homes = bd[5] ?? 0, kind = bd[7] ?? 0;
       const ax = t.x0 + lx0, az = t.y0 + ly0, bx = t.x0 + lx1, bz = t.y0 + ly1;
       const h = heightOf(roofs, i);
       const r1 = hashOf(Math.round(ax * 10), Math.round(az * 10)), r2 = hashOf(Math.round(bz * 10), Math.round(bx * 10), 7);
-      const w = wallsAt((ax + bx) / 2, (az + bz) / 2);
-      grid.rect(ax - 0.3, az - 0.3, bx + 0.3, bz + 0.3, G.building);
+      const r3 = hashOf(Math.round(bx * 10), Math.round(az * 10), 13);
+      const seed = Math.round(ax * 10) * 7919 + Math.round(bz * 10);
+      if (base) grid.rect(ax - 0.3, az - 0.3, bx + 0.3, bz + 0.3, G.building);
       let top = h;
       const area = (bx - ax) * (bz - az);
+      // What's round it, as it was first looked at: the side to the street, room for a porch, a petrol station's forecourt.
+      const R = i * REC;
+      let side: [number, number, number, number] | null;
+      if (base) {
+        side = streetSide(ax, az, bx, bz);
+        if (side) rec.set(side, R);
+        else rec[R] = NaN;
+      } else side = Number.isNaN(rec[R]) ? null : [rec[R], rec[R + 1], rec[R + 2], rec[R + 3]];
       if (kind === 3) {
-        // A church: stone, a steep roof, a tower at one end.
+        // A church: stone, a steep roof, a tower at one end under its spire; its doors at the street.
         const stone = C(pick(STONE, r1));
+        const slate = C('#4a4d55');
+        w.box(ax - 0.03, az - 0.03, bx + 0.03, bz + 0.03, 0, 0.12, stone.clone().multiplyScalar(0.8), S.plain, null);
         w.box(ax, az, bx, bz, 0, h * 0.7, stone, S.civic, null);
-        w.gable(ax, az, bx, bz, h * 0.7, stone, S.civic, C('#4a4d55'), 0.6);
+        w.gable(ax, az, bx, bz, h * 0.7, stone, S.civic, slate, 0.6);
         const tw = Math.min(bx - ax, bz - az) * 0.4;
-        w.box(ax, az, ax + tw, az + tw, 0, h * 1.6, stone, S.civic, C('#4a4d55'));
-        top = h * 1.6;
+        w.box(ax, az, ax + tw, az + tw, 0, h * 1.6, stone, S.civic, slate);
+        // The belfry's parapet, and the spire.
+        w.parapet(ax, az, ax + tw, az + tw, h * 1.6, 0.12, 0.05, stone, S.plain, stone.clone().multiplyScalar(1.1));
+        w.spire(ax + tw / 2, az + tw / 2, tw * 0.42, h * 1.6, h * 1.6 + tw * 2.6, slate);
+        dw.prism(ax + tw / 2, az + tw / 2, 0.012, h * 1.6 + tw * 2.6, h * 1.6 + tw * 2.6 + 0.3, 4, C('#c9a640'));
+        top = h * 1.6 + tw * 2.6;
+        if (side) doorway(w, dw, base, side[0], side[1], side[2], side[3], 0.18, 0.62, 8, 0, true, C('#5a3a26'));
+        sills(dw, ax, az, bx, bz, h * 0.7, S.civic, stone.clone().multiplyScalar(1.12), null);
       } else if (zone === 0 && homes <= 2) {
-        // A house: walls a storey or two, a pitched roof.
-        const wallC = r2 < 0.3 ? C(pick(BRICK, r1)) : C(pick(SIDING, r1));
+        // A house: on its foundation, walls a storey or two, a gabled or hipped roof; a porch on many, gutters, sills.
+        const brick = r2 < 0.3;
+        const wallC = brick ? C(pick(BRICK, r1)) : C(pick(SIDING, r1));
+        const wallS = brick ? S.brick : S.house;
+        const roofC = C(pick(ROOF_PITCHED, r2));
         const wh = Math.min(h, 0.78 * Math.max(1, Math.round(h / 0.9)));
-        w.box(ax, az, bx, bz, 0, wh, wallC, r2 < 0.3 ? S.brick : S.house, null);
-        w.gable(ax, az, bx, bz, wh, wallC, r2 < 0.3 ? S.brick : S.house, C(pick(ROOF_PITCHED, r2)));
-        top = wh + Math.min(bx - ax, bz - az) * 0.36;
-        // The front door, on the side nearest the street, with a step.
-        const door = streetSide(ax, az, bx, bz) ?? ([(ax + bx) / 2, bz, 0, 1] as [number, number, number, number]);
+        w.box(
+          ax - 0.025,
+          az - 0.025,
+          bx + 0.025,
+          bz + 0.025,
+          0,
+          0.075,
+          C(pick(['#8d8a84', '#9a948a', '#7d7a75', '#a39a8c'], r3)),
+          S.plain,
+          null,
+        );
+        w.box(ax, az, bx, bz, 0, wh, wallC, wallS, null);
+        const hipped = r3 < 0.32;
+        if (hipped) top = w.hip(ax, az, bx, bz, wh, roofC, 0.4);
+        else {
+          w.gable(ax, az, bx, bz, wh, wallC, wallS, roofC);
+          top = wh + Math.min(bx - ax, bz - az) * 0.36;
+        }
+        // Gutters along the eaves, a downpipe at the corners.
+        {
+          const o = 0.1,
+            ye = hipped ? wh - o * 0.8 : wh - o * 0.72;
+          const gc = C(pick(['#e9e7e0', '#d8d6d0', '#5a4a3a', '#3a3a3a'], (r1 * 3) % 1));
+          const alongX = bx - ax >= bz - az;
+          const gy0 = ye - 0.085,
+            gy1 = ye - 0.045;
+          if (alongX || hipped) {
+            dw.box(ax - o, az - o - 0.04, bx + o, az - o, gy0, gy1, gc, S.plain, gc, S.plain);
+            dw.box(ax - o, bz + o, bx + o, bz + o + 0.04, gy0, gy1, gc, S.plain, gc, S.plain);
+          }
+          if (!alongX || hipped) {
+            dw.box(ax - o - 0.04, az - o, ax - o, bz + o, gy0, gy1, gc, S.plain, gc, S.plain);
+            dw.box(bx + o, az - o, bx + o + 0.04, bz + o, gy0, gy1, gc, S.plain, gc, S.plain);
+          }
+          for (const [px, pz] of [
+            [ax - 0.02, az - 0.02],
+            [bx + 0.02, bz + 0.02],
+          ])
+            dw.box(px - 0.014, pz - 0.014, px + 0.014, pz + 0.014, 0.05, gy1, gc, S.plain, null);
+        }
+        sills(dw, ax, az, bx, bz, wh, wallS, brick ? C('#c8c2b4') : C('#ecebe6'), brick ? C('#b9b1a2') : null);
+        // The front door, on the side nearest the street, and on many a porch over it.
+        const door = side ?? ([(ax + bx) / 2, bz, 0, 1] as [number, number, number, number]);
         {
           const [x, z, nx, nz] = door;
-          const tx = -nz, tz = nx;
-          const o = 0.006, hw = 0.12, dh = 0.5;
-          const dc = C(pick(DOORS, r2 * 7 % 1));
-          w.quad([x + nx * o - tx * hw, 0.03, z + nz * o - tz * hw], [x + nx * o + tx * hw, 0.03, z + nz * o + tz * hw], [x + nx * o + tx * hw, dh, z + nz * o + tz * hw], [x + nx * o - tx * hw, dh, z + nz * o - tz * hw], [nx, 0, nz], dc, S.plain);
-          const fx0 = x - tx * 0.2, fz0 = z - tz * 0.2, fx1 = x + tx * 0.2 + nx * 0.22, fz1 = z + tz * 0.2 + nz * 0.22;
-          w.box(Math.min(fx0, fx1), Math.min(fz0, fz1), Math.max(fx0, fx1), Math.max(fz0, fz1), 0, 0.05, C('#b5b0a6'), S.plain, C('#b5b0a6'), S.plain);
+          const tx = -nz,
+            tz = nx;
+          const frontLen = Math.abs(tx) > 0.5 ? bx - ax : bz - az;
+          const dcol = Math.floor(((r2 * 7) % 1) * DOORS.length);
+          doorway(w, dw, base, x, z, nx, nz, 0.12, 0.5, dcol, 0, false, C(DOORS[dcol]));
+          if (base)
+            rec[R + 4] =
+              (grid.get(x + nx * 0.7, z + nz * 0.7) & (G.road | G.verge)) === 0 && !buildingAt(x + nx * 0.6, z + nz * 0.6) ? 1 : 0;
+          const roomy = rec[R + 4] === 1;
+          if (r3 > 0.38 && roomy && frontLen > 0.9) {
+            const pw = Math.min(1.35, frontLen * 0.72) / 2,
+              pd = 0.42;
+            const deck = C(pick(['#8a7a66', '#9b958a', '#6f5e4c', '#b8b2a6'], r1));
+            const cx = x + (nx * pd) / 2,
+              cz = z + (nz * pd) / 2;
+            orientedBox(dw, cx, cz, tx, tz, pw, pd / 2, 0, 0.07, deck);
+            const post = C('#efede6');
+            const oy = 0.62,
+              ly = 0.56;
+            for (const e of [-1, 1, ...(pw > 0.55 ? [0] : [])]) {
+              if (e === 0) continue;
+              orientedBox(
+                dw,
+                x + tx * e * (pw - 0.03) + nx * (pd - 0.03),
+                z + tz * e * (pw - 0.03) + nz * (pd - 0.03),
+                tx,
+                tz,
+                0.018,
+                0.018,
+                0.07,
+                ly,
+                post,
+              );
+            }
+            // A rail between the posts and the steps.
+            for (const e of [-1, 1]) {
+              const a = 0.14,
+                b2 = pw - 0.05;
+              const mx = x + tx * e * ((a + b2) / 2) + nx * (pd - 0.03),
+                mz = z + tz * e * ((a + b2) / 2) + nz * (pd - 0.03);
+              orientedBox(dw, mx, mz, tx, tz, (b2 - a) / 2, 0.01, 0.22, 0.245, post);
+              orientedBox(dw, mx, mz, tx, tz, (b2 - a) / 2, 0.006, 0.07, 0.22, post.clone().multiplyScalar(0.92));
+            }
+            // Its roof: a lean-to off the wall, and the fascia at its edge.
+            const p0 = [x - tx * (pw + 0.05), oy, z - tz * (pw + 0.05)],
+              p1 = [x + tx * (pw + 0.05), oy, z + tz * (pw + 0.05)];
+            const q1 = [p1[0] + nx * (pd + 0.06), ly, p1[2] + nz * (pd + 0.06)],
+              q0 = [p0[0] + nx * (pd + 0.06), ly, p0[2] + nz * (pd + 0.06)];
+            dw.quad(p0, p1, q1, q0, [nx * 0.15, 0.99, nz * 0.15], roofC, S.pitched);
+            dw.quad([q0[0], ly - 0.05, q0[2]], [q1[0], ly - 0.05, q1[2]], q1, q0, [nx, 0, nz], FASCIA, S.plain);
+            // A lamp by the door.
+            orientedBox(dw, x + tx * 0.2 + nx * 0.02, z + tz * 0.2 + nz * 0.02, tx, tz, 0.018, 0.02, 0.38, 0.44, C('#f2e2b0'));
+            // The steps down.
+            orientedBox(dw, x + nx * (pd + 0.06), z + nz * (pd + 0.06), tx, tz, 0.15, 0.06, 0, 0.035, C('#a9a49a'));
+          } else {
+            const fx0 = x - tx * 0.2,
+              fz0 = z - tz * 0.2,
+              fx1 = x + tx * 0.2 + nx * 0.22,
+              fz1 = z + tz * 0.2 + nz * 0.22;
+            w.box(
+              Math.min(fx0, fx1),
+              Math.min(fz0, fz1),
+              Math.max(fx0, fx1),
+              Math.max(fz0, fz1),
+              0,
+              0.05,
+              C('#b5b0a6'),
+              S.plain,
+              C('#b5b0a6'),
+              S.plain,
+            );
+            // A little hood over the door.
+            orientedBox(dw, x + nx * 0.07, z + nz * 0.07, tx, tz, 0.17, 0.07, 0.56, 0.58, C('#ecebe6'));
+          }
         }
-        const parkedBefore = parked.length;
-        // A driveway beside it, from the street, with the car on it (on some).
-        if (r1 < 0.6) {
-          const [x, z, nx, nz] = door;
-          const tx = -nz, tz = nx;
-          const halfT = Math.abs(tx) > 0.5 ? (bx - ax) / 2 : (bz - az) / 2;
-          for (const sgn of [1, -1]) {
-            const cx = x + tx * sgn * (halfT + 0.42), cz = z + tz * sgn * (halfT + 0.42);
-            // Room for it: nothing built or paved from the house back to its front, and the street within reach.
-            let ok = true;
-            for (const [u, v] of [
-              [0, -0.3],
-              [0, 0.5],
-              [0.24, 0.1],
-              [-0.24, 0.1],
-            ])
-              if (!free(cx + tx * u + nx * v, cz + tz * u + nz * v, G.road | G.rail) || buildingAt(cx + tx * u + nx * v, cz + tz * u + nz * v)) ok = false;
-            if (!ok) continue;
+        // Its drive and car, mailbox and fence, bushes along its front (once).
+        if (base) {
+          {
+            const [x, z, nx, nz] = door;
+            const tx = -nz,
+              tz = nx;
+            const halfT = (Math.abs(tx) > 0.5 ? bx - ax : bz - az) / 2;
+            const clear = r3 > 0.38 ? Math.min(1.35, halfT * 2 * 0.72) / 2 + 0.12 : 0.3;
+            for (let u = clear; u < halfT - 0.1; u += 0.34)
+              for (const e of [-1, 1]) {
+                if (hashOf(seed, Math.round(u * 10) * e, 11) < 0.35) continue;
+                const px = x + tx * e * u + nx * 0.17,
+                  pz = z + tz * e * u + nz * 0.17;
+                if (free(px, pz, G.road | G.rail))
+                  bushes.push(px, pz, hashOf(seed, u * 7, e) * 6.28, (hashOf(seed, u * 13, e + 5) * 1e5) | 0);
+              }
+          }
+          const parkedBefore = parked.length;
+          // A driveway beside it, from the street, with the car on it (on some).
+          if (r1 < 0.6) {
+            const [x, z, nx, nz] = door;
+            const tx = -nz,
+              tz = nx;
+            const halfT = Math.abs(tx) > 0.5 ? (bx - ax) / 2 : (bz - az) / 2;
+            for (const sgn of [1, -1]) {
+              const cx = x + tx * sgn * (halfT + 0.42),
+                cz = z + tz * sgn * (halfT + 0.42);
+              // Room for it: nothing built or paved from the house back to its front, and the street within reach.
+              let ok = true;
+              for (const [u, v] of [
+                [0, -0.3],
+                [0, 0.5],
+                [0.24, 0.1],
+                [-0.24, 0.1],
+              ])
+                if (
+                  !free(cx + tx * u + nx * v, cz + tz * u + nz * v, G.road | G.rail) ||
+                  buildingAt(cx + tx * u + nx * v, cz + tz * u + nz * v)
+                )
+                  ok = false;
+              if (!ok) continue;
+              let reach = 0;
+              for (let d = 0.6; d < 6; d += 0.3)
+                if ((grid.get(cx + nx * d, cz + nz * d) & G.road) !== 0) {
+                  reach = d;
+                  break;
+                }
+              if (!reach) continue;
+              const d0 = -0.4,
+                d1 = reach;
+              const p0 = [cx + nx * d0, cz + nz * d0],
+                p1 = [cx + nx * d1, cz + nz * d1];
+              const hw = 0.3;
+              w.quad(
+                [p0[0] - tx * hw, Y.drive, p0[1] - tz * hw],
+                [p0[0] + tx * hw, Y.drive, p0[1] + tz * hw],
+                [p1[0] + tx * hw, Y.drive, p1[1] + tz * hw],
+                [p1[0] - tx * hw, Y.drive, p1[1] - tz * hw],
+                [0, 1, 0],
+                C('#7d7a73'),
+                S.flat,
+              );
+              // Nose to the street, or backed in.
+              parked.push(cx + nx * 0.25, cz + nz * 0.25, Math.atan2(nz, nx) + (r2 < 0.5 ? 0 : Math.PI), (r1 * 1e5) | 0);
+              break;
+            }
+          }
+          // A mailbox at the end of the path, by the pavement.
+          {
+            const [x, z, nx, nz] = door;
+            for (let d = 0.3; d < 5; d += 0.15)
+              if ((grid.get(x + nx * d, z + nz * d) & (G.road | G.verge)) !== 0) {
+                const tx = -nz,
+                  tz = nx;
+                if (d > 0.5)
+                  mailboxes.push(x + nx * (d - 0.2) + tx * 0.35, z + nz * (d - 0.2) + tz * 0.35, Math.atan2(nz, nx), (r1 * 1e5) | 0);
+                break;
+              }
+          }
+          // A picket fence along the front, where the lawn meets the pavement: a gap for the path and the drive.
+          if (r2 > 0.15) {
+            const [x, z, nx, nz] = door;
             let reach = 0;
-            for (let d = 0.6; d < 6; d += 0.3)
-              if ((grid.get(cx + nx * d, cz + nz * d) & G.road) !== 0) {
+            for (let d = 0.3; d < 5; d += 0.15)
+              if ((grid.get(x + nx * d, z + nz * d) & (G.road | G.verge)) !== 0) {
                 reach = d;
                 break;
               }
-            if (!reach) continue;
-            const d0 = -0.4, d1 = reach;
-            const p0 = [cx + nx * d0, cz + nz * d0], p1 = [cx + nx * d1, cz + nz * d1];
-            const hw = 0.3;
-            w.quad([p0[0] - tx * hw, Y.drive, p0[1] - tz * hw], [p0[0] + tx * hw, Y.drive, p0[1] + tz * hw], [p1[0] + tx * hw, Y.drive, p1[1] + tz * hw], [p1[0] - tx * hw, Y.drive, p1[1] - tz * hw], [0, 1, 0], C('#7d7a73'), S.flat);
-            // Nose to the street, or backed in.
-            parked.push(cx + nx * 0.25, cz + nz * 0.25, Math.atan2(nz, nx) + (r2 < 0.5 ? 0 : Math.PI), (r1 * 1e5) | 0);
-            break;
-          }
-        }
-        // A mailbox at the end of the path, by the pavement.
-        {
-          const [x, z, nx, nz] = door;
-          for (let d = 0.3; d < 5; d += 0.15)
-            if ((grid.get(x + nx * d, z + nz * d) & (G.road | G.verge)) !== 0) {
-              const tx = -nz, tz = nx;
-              if (d > 0.5) mailboxes.push(x + nx * (d - 0.2) + tx * 0.35, z + nz * (d - 0.2) + tz * 0.35, Math.atan2(nz, nx), (r1 * 1e5) | 0);
-              break;
-            }
-        }
-        // A picket fence along the front, where the lawn meets the pavement: a gap for the path and the drive.
-        if (r2 > 0.15) {
-          const [x, z, nx, nz] = door;
-          let reach = 0;
-          for (let d = 0.3; d < 5; d += 0.15)
-            if ((grid.get(x + nx * d, z + nz * d) & (G.road | G.verge)) !== 0) {
-              reach = d;
-              break;
-            }
-          if (reach > 0.7) {
-            const tx = -nz, tz = nx;
-            const halfT = (Math.abs(tx) > 0.5 ? bx - ax : bz - az) / 2 + 0.9;
-            const fx = x + nx * (reach - 0.15), fz = z + nz * (reach - 0.15);
-            for (const [u0, u1] of [
-              [-halfT, -0.25],
-              [0.25, halfT],
-            ]) {
-              // Not across a driveway (paved there: the grid doesn't know, so look for the car).
-              let a0 = u0, a1 = u1;
-              for (let k = parked.length - 4; k >= parkedBefore; k -= 4) {
-                const pu = (parked[k] - x) * tx + (parked[k + 1] - z) * tz;
-                if (pu > a0 && pu < a1) {
-                  if (pu - a0 > a1 - pu) a1 = Math.min(a1, pu - 0.45);
-                  else a0 = Math.max(a0, pu + 0.45);
+            if (reach > 0.7) {
+              const tx = -nz,
+                tz = nx;
+              const halfT = (Math.abs(tx) > 0.5 ? bx - ax : bz - az) / 2 + 0.9;
+              const fx = x + nx * (reach - 0.15),
+                fz = z + nz * (reach - 0.15);
+              for (const [u0, u1] of [
+                [-halfT, -0.25],
+                [0.25, halfT],
+              ]) {
+                // Not across a driveway (paved there: the grid doesn't know, so look for the car).
+                let a0 = u0,
+                  a1 = u1;
+                for (let k = parked.length - 4; k >= parkedBefore; k -= 4) {
+                  const pu = (parked[k] - x) * tx + (parked[k + 1] - z) * tz;
+                  if (pu > a0 && pu < a1) {
+                    if (pu - a0 > a1 - pu) a1 = Math.min(a1, pu - 0.45);
+                    else a0 = Math.max(a0, pu + 0.45);
+                  }
                 }
+                if (a1 - a0 > 0.3) fences.push(fx + tx * a0, fz + tz * a0, fx + tx * a1, fz + tz * a1);
               }
-              if (a1 - a0 > 0.3) fences.push(fx + tx * a0, fz + tz * a0, fx + tx * a1, fz + tz * a1);
             }
           }
         }
-        // A chimney, on some.
+        // A chimney, on some: brick, its cap, a pot.
         if (r1 > 0.45) {
-          const cx = ax + (bx - ax) * (0.25 + 0.5 * r2), cz = az + (bz - az) * 0.3;
-          w.box(cx - 0.09, cz - 0.09, cx + 0.09, cz + 0.09, wh, top + 0.15, C(pick(BRICK, r2)), S.plain, C('#3a3a3a'), S.plain);
+          const cx = ax + (bx - ax) * (0.25 + 0.5 * r2),
+            cz = az + (bz - az) * 0.3;
+          const bc = C(pick(BRICK, r2));
+          w.box(cx - 0.09, cz - 0.09, cx + 0.09, cz + 0.09, wh, top + 0.15, bc, S.brick, null);
+          w.box(cx - 0.105, cz - 0.105, cx + 0.105, cz + 0.105, top + 0.15, top + 0.19, C('#8a8580'), S.plain, C('#3a3a3a'), S.plain);
+          dw.prism(cx + 0.03, cz, 0.03, top + 0.19, top + 0.27, 6, C('#9a5a3a'), S.plain, C('#222'));
         }
       } else {
         const style = zone === 0 ? S.brick : zone === 1 || zone === 2 ? S.shop : zone === 3 ? S.office : zone === 4 ? S.shed : S.civic;
-        const palette = style === S.brick ? BRICK : style === S.shop ? (r2 < 0.5 ? BRICK : STUCCO) : style === S.office ? OFFICE : style === S.shed ? SHED : kind === 8 ? ['#9a3a2e'] : kind === 9 ? ['#e8e6e0'] : STONE;
+        const palette =
+          style === S.brick
+            ? BRICK
+            : style === S.shop
+              ? r2 < 0.5
+                ? BRICK
+                : STUCCO
+              : style === S.office
+                ? OFFICE
+                : style === S.shed
+                  ? SHED
+                  : kind === 8
+                    ? ['#9a3a2e']
+                    : kind === 9
+                      ? ['#e8e6e0']
+                      : STONE;
         const wallC = C(pick(palette, r1));
         const roofC = C(pick(ROOF_FLAT, r2));
+        const coping = wallC.clone().lerp(C('#d8d4ca'), 0.55);
         if (zone === 4 && area > 12) {
-          // A shed: low-pitched metal roof.
+          // A shed: low-pitched metal roof; a roller door and a door at the street; vents on the ridge.
           w.box(ax, az, bx, bz, 0, h, wallC, style, null);
           w.gable(ax, az, bx, bz, h, wallC, S.plain, C(pick(SHED, r2)).multiplyScalar(0.8), 0.12);
+          if (side) {
+            const [x, z, nx, nz] = side;
+            const tx = -nz,
+              tz = nx;
+            const frontLen = Math.abs(tx) > 0.5 ? bx - ax : bz - az;
+            const sw = Math.min(0.55, frontLen * 0.25);
+            const sx = x + tx * frontLen * 0.18,
+              sz = z + tz * frontLen * 0.18;
+            dw.quad(
+              [sx + nx * 0.008 - tx * sw, 0.02, sz + nz * 0.008 - tz * sw],
+              [sx + nx * 0.008 + tx * sw, 0.02, sz + nz * 0.008 + tz * sw],
+              [sx + nx * 0.008 + tx * sw, 0.85, sz + nz * 0.008 + tz * sw],
+              [sx + nx * 0.008 - tx * sw, 0.85, sz + nz * 0.008 - tz * sw],
+              [nx, 0, nz],
+              C(pick(['#c9cbc8', '#8a3a2e', '#3f5f7a', '#d9c27a'], r3)),
+              S.shutter,
+              0,
+              sw * 2,
+              sw * 2,
+              0.85,
+            );
+            orientedBox(dw, sx + nx * 0.03, sz + nz * 0.03, tx, tz, sw + 0.04, 0.03, 0.85, 0.92, C('#55595e'));
+            doorway(w, dw, base, x - tx * frontLen * 0.22, z - tz * frontLen * 0.22, nx, nz, 0.12, 0.5, 5, 0, false, C('#2a2a2a'));
+          }
+          const n = Math.max(1, Math.floor(Math.max(bx - ax, bz - az) / 3));
+          const alongX = bx - ax >= bz - az;
+          const ridge = h + Math.min(bx - ax, bz - az) * 0.12;
+          for (let k = 0; k < n; k++) {
+            const f = (k + 0.5) / n;
+            const vx = alongX ? ax + (bx - ax) * f : (ax + bx) / 2,
+              vz = alongX ? (az + bz) / 2 : az + (bz - az) * f;
+            dw.prism(vx, vz, 0.09, ridge - 0.05, ridge + 0.12, 8, C('#9a9ea2'), S.plain, C('#55595d'));
+          }
+          top = ridge;
+        } else if (kind === 7) {
+          // A petrol station: the shop at the back, a canopy on posts over the pumps at the front.
+          w.box(ax, az, bx, bz, 0, Math.min(h, 1.0), wallC, S.shop, roofC);
+          w.parapet(ax, az, bx, bz, Math.min(h, 1.0), 0.08, 0.04, wallC, style, coping);
+          top = Math.min(h, 1.0) + 0.08;
+          if (side) {
+            const [x, z, nx, nz] = side;
+            const tx = -nz,
+              tz = nx;
+            const cx = x + nx * 1.5,
+              cz = z + nz * 1.5;
+            if (base) rec[R + 5] = (grid.get(cx, cz) & (G.road | G.building)) === 0 ? 1 : 0;
+            if (rec[R + 5] === 1) {
+              const canopy = C('#e9e8e2'),
+                stripe = C(pick(['#c4302b', '#2a5db0', '#1f8a4c', '#e0a020'], r3));
+              orientedBox(w, cx, cz, tx, tz, 1.1, 0.75, 1.05, 1.18, canopy);
+              orientedBox(w, cx + nx * 0.755, cz + nz * 0.755, tx, tz, 1.1, 0.008, 1.06, 1.17, stripe);
+              orientedBox(w, cx - nx * 0.755, cz - nz * 0.755, tx, tz, 1.1, 0.008, 1.06, 1.17, stripe);
+              for (const e of [-0.6, 0.6]) {
+                orientedBox(w, cx + tx * e, cz + tz * e, tx, tz, 0.04, 0.04, 0, 1.05, C('#d8d8d4'));
+                // A pump each side of the post's island.
+                orientedBox(dw, cx + tx * e, cz + tz * e, tx, tz, 0.07, 0.3, 0, 0.04, C('#b9b6ae'));
+                for (const f of [-0.17, 0.17]) {
+                  orientedBox(dw, cx + tx * e + nx * f, cz + tz * e + nz * f, tx, tz, 0.045, 0.03, 0.04, 0.3, stripe);
+                  orientedBox(dw, cx + tx * e + nx * f, cz + tz * e + nz * f, tx, tz, 0.047, 0.032, 0.2, 0.26, C('#202428'));
+                }
+              }
+              if (base) grid.rect(cx - 1.2, cz - 1.2, cx + 1.2, cz + 1.2, G.building);
+            }
+            if (base)
+              signList.push(
+                x + nx * 0.012,
+                z + nz * 0.012,
+                Math.min(h, 1.0) - 0.16,
+                nx,
+                nz,
+                Math.min(1.4, (Math.abs(tx) > 0.5 ? bx - ax : bz - az) * 0.6),
+                0.13,
+                SIGN_GAS,
+              );
+            doorway(w, dw, base, x, z, nx, nz, 0.14, 0.5, 2, 1, false, C('#222'));
+          }
         } else {
           w.box(ax, az, bx, bz, 0, h, wallC, style, roofC);
-          // Shops: an awning over the windows on the street side.
-          if (style === S.shop) {
-            const side = streetSide(ax, az, bx, bz);
-            if (side) {
-              const [x, z, nx, nz] = side;
-              const tx = -nz, tz = nx;
-              const half = (Math.abs(tx) > 0.5 ? bx - ax : bz - az) / 2 - 0.12;
-              const out = 0.38, y0 = 0.6, y1 = 0.47;
-              const ac = C(pick(AWNINGS, r2));
+          // A parapet round the roof, its coping lighter (offices: their glass goes up to a lip of their own).
+          const lip = style === S.office ? 0.06 : 0.11;
+          w.parapet(
+            ax,
+            az,
+            bx,
+            bz,
+            h,
+            lip,
+            0.05,
+            style === S.office ? C('#5a6066') : wallC,
+            style,
+            style === S.office ? C('#8f969c') : coping,
+          );
+          top = h + lip;
+          const frontLen = side ? (Math.abs(side[3]) > 0.5 ? bx - ax : bz - az) : 0;
+          if (style === S.shop || style === S.brick || style === S.civic) {
+            // A cornice under the parapet; on shops a string course over the shop front.
+            band(dw, ax, az, bx, bz, 0.045, h - 0.1, h - 0.03, coping);
+            if (style === S.shop) band(dw, ax, az, bx, bz, 0.03, 0.6, 0.64, coping);
+            sills(
+              dw,
+              ax,
+              az,
+              bx,
+              bz,
+              h,
+              style,
+              coping,
+              style === S.brick ? coping.clone().multiplyScalar(0.95) : null,
+              style === S.shop ? 0.62 : 0,
+            );
+          }
+          if (style === S.office && area > 8) {
+            // A plant room on the roof, set back; a mast on the tallest.
+            const px = (bx - ax) * 0.27,
+              pz = (bz - az) * 0.27,
+              mx = (ax + bx) / 2,
+              mz = (az + bz) / 2;
+            w.box(mx - px, mz - pz, mx + px, mz + pz, h, h + 0.42, C('#8c9196'), S.plain, C('#6f7479'), S.plain);
+            top = h + 0.42;
+            if (h > 4.5) {
+              dw.prism(mx, mz, 0.02, h + 0.42, h + 1.6, 4, C('#c9ccd0'));
+              top = h + 1.6;
+            }
+          }
+          if (area > 6 && style !== S.office)
+            roofPlant(dw, ax + 0.15, az + 0.15, bx - 0.15, bz - 0.15, h, seed, style === S.brick && h > 2 && r3 > 0.5);
+          // Shops: an awning over the windows on the street side, its cheeks and valance; the sign on the fascia.
+          if (style === S.shop && side) {
+            const [x, z, nx, nz] = side;
+            const tx = -nz,
+              tz = nx;
+            const half = frontLen / 2 - 0.12;
+            const out = 0.38,
+              y0 = 0.6,
+              y1 = 0.47;
+            const ac = C(pick(AWNINGS, r2));
+            if (r3 > 0.25) {
               w.quad(
                 [x - tx * half + nx * 0.01, y0, z - tz * half + nz * 0.01],
                 [x + tx * half + nx * 0.01, y0, z + tz * half + nz * 0.01],
@@ -1114,20 +1621,167 @@ export function buildStreet(map: CountyMap, still: Still): Street {
                 half * 2,
                 1,
               );
+              // The valance hanging at its edge, and its cheeks.
+              dw.quad(
+                [x - tx * half + nx * out, y1 - 0.06, z - tz * half + nz * out],
+                [x + tx * half + nx * out, y1 - 0.06, z + tz * half + nz * out],
+                [x + tx * half + nx * out, y1, z + tz * half + nz * out],
+                [x - tx * half + nx * out, y1, z - tz * half + nz * out],
+                [nx, 0, nz],
+                ac,
+                S.awning,
+                0,
+                half * 2,
+                half * 2,
+                1,
+              );
+              for (const e of [-1, 1]) {
+                const ex = x + tx * e * half,
+                  ez = z + tz * e * half;
+                dw.tri(
+                  [ex + nx * 0.01, y0, ez + nz * 0.01],
+                  [ex + nx * out, y1, ez + nz * out],
+                  [ex + nx * 0.01, y1, ez + nz * 0.01],
+                  [tx * e, 0, tz * e],
+                  ac,
+                  S.plain,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                );
+              }
             }
-          }
-          // A parapet's lip, and plant on bigger roofs.
-          if (area > 20) {
-            const ux = ax + (bx - ax) * (0.2 + 0.3 * r1), uz = az + (bz - az) * (0.25 + 0.3 * r2);
-            w.box(ux, uz, ux + 0.5, uz + 0.35, h, h + 0.2, C('#8f9295'), S.plain, C('#7c7f82'), S.plain);
+            const sw = Math.min(1.5, frontLen * 0.62);
+            if (base) signList.push(x + nx * 0.014, z + nz * 0.014, 0.69, nx, nz, sw, 0.09, Math.floor(r3 * 1e4) % SIGN_SHOPS);
+            doorway(
+              w,
+              dw,
+              base,
+              x + tx * (frontLen > 2 ? frontLen * 0.25 : 0),
+              z + tz * (frontLen > 2 ? frontLen * 0.25 : 0),
+              nx,
+              nz,
+              0.13,
+              0.48,
+              0,
+              1,
+              false,
+              C('#202020'),
+            );
+          } else if (side && (style === S.civic || style === S.office || style === S.brick)) {
+            const [x, z, nx, nz] = side;
+            const tx = -nz,
+              tz = nx;
+            if (style === S.civic && frontLen > 2.2 && h > 1.4 && kind !== 8) {
+              // A portico: columns on steps, an entablature and a pediment over them.
+              const pw = Math.min(frontLen * 0.32, 1.4),
+                pd = 0.5,
+                ch = Math.min(1.15, h - 0.35);
+              const stone = wallC.clone().lerp(C('#efece4'), 0.4);
+              orientedBox(w, x + nx * (pd / 2 + 0.05), z + nz * (pd / 2 + 0.05), tx, tz, pw + 0.15, pd / 2 + 0.05, 0, 0.05, stone);
+              orientedBox(w, x + nx * (pd / 2 + 0.1), z + nz * (pd / 2 + 0.1), tx, tz, pw + 0.1, pd / 2 + 0.03, 0.05, 0.1, stone);
+              const cols = 4;
+              for (let k = 0; k < cols; k++) {
+                const f = -1 + (2 * k) / (cols - 1);
+                w.prism(
+                  x + tx * f * (pw - 0.06) + nx * (pd - 0.04),
+                  z + tz * f * (pw - 0.06) + nz * (pd - 0.04),
+                  0.055,
+                  0.1,
+                  ch,
+                  10,
+                  stone,
+                  S.plain,
+                  null,
+                );
+              }
+              orientedBox(w, x + nx * (pd / 2), z + nz * (pd / 2), tx, tz, pw + 0.05, pd / 2 + 0.03, ch, ch + 0.12, stone);
+              // The pediment: a triangle facing out, its two roof slopes.
+              const fx = x + nx * (pd + 0.03),
+                fz = z + nz * (pd + 0.03),
+                py = ch + 0.12,
+                pt = py + 0.28;
+              const L = [fx - tx * (pw + 0.05), py, fz - tz * (pw + 0.05)],
+                R = [fx + tx * (pw + 0.05), py, fz + tz * (pw + 0.05)],
+                T = [fx, pt, fz];
+              w.tri(L, R, T, [nx, 0, nz], stone, S.plain, 0, 0, 0, 0, 0);
+              const wl = [x - tx * (pw + 0.05), py, z - tz * (pw + 0.05)],
+                wr = [x + tx * (pw + 0.05), py, z + tz * (pw + 0.05)],
+                wt = [x, pt, z];
+              w.quad(L, T, wt, wl, [-tx * 0.7, 0.7, -tz * 0.7], C('#5d6068'), S.slate);
+              w.quad(T, R, wr, wt, [tx * 0.7, 0.7, tz * 0.7], C('#5d6068'), S.slate);
+              doorway(w, dw, base, x, z, nx, nz, 0.2, 0.75, 7, 0, true, C('#4a3220'));
+            } else if (kind === 8) {
+              // A fire station: the engine doors (red shutters), a door beside.
+              for (const e of [-0.32, 0.32]) {
+                const sx = x + tx * e * frontLen,
+                  sz = z + tz * e * frontLen,
+                  sw = Math.min(0.45, frontLen * 0.22);
+                dw.quad(
+                  [sx + nx * 0.008 - tx * sw, 0.02, sz + nz * 0.008 - tz * sw],
+                  [sx + nx * 0.008 + tx * sw, 0.02, sz + nz * 0.008 + tz * sw],
+                  [sx + nx * 0.008 + tx * sw, 0.9, sz + nz * 0.008 + tz * sw],
+                  [sx + nx * 0.008 - tx * sw, 0.9, sz + nz * 0.008 - tz * sw],
+                  [nx, 0, nz],
+                  C('#b8b9b6'),
+                  S.shutter,
+                  0,
+                  sw * 2,
+                  sw * 2,
+                  0.9,
+                );
+              }
+              doorway(w, dw, base, x, z, nx, nz, 0.12, 0.5, 3, 0, false, C('#7a2a2a'));
+            } else {
+              // A canopy over the entrance; glass doors (offices, civic) or a panelled door (flats).
+              const glass = style !== S.brick;
+              orientedBox(dw, x + nx * 0.2, z + nz * 0.2, tx, tz, 0.4, 0.2, 0.68, 0.73, style === S.office ? C('#3c4248') : coping);
+              doorway(
+                w,
+                dw,
+                base,
+                x,
+                z,
+                nx,
+                nz,
+                glass ? 0.17 : 0.13,
+                glass ? 0.62 : 0.55,
+                glass ? 2 : Math.floor(r1 * DOORS.length),
+                glass ? 1 : 0,
+                glass,
+                C(glass ? '#1d2226' : DOORS[Math.floor(r1 * DOORS.length)]),
+              );
+            }
+            if (base && kind >= 4 && kind <= 9 && kind !== 7)
+              signList.push(
+                x + nx * 0.014,
+                z + nz * 0.014,
+                Math.min(h - 0.25, 1.15),
+                nx,
+                nz,
+                Math.min(1.6, frontLen * 0.5),
+                0.12,
+                SIGN_KIND[kind] ?? 0,
+              );
           }
           // A paved lot round shops, offices and works.
           if (zone >= 1) {
             const pad = 0.7;
-            w.quad([ax - pad, Y.pad, az - pad], [ax - pad, Y.pad, bz + pad], [bx + pad, Y.pad, bz + pad], [bx + pad, Y.pad, az - pad], [0, 1, 0], C('#8e8b84'), S.flat);
+            w.quad(
+              [ax - pad, Y.pad, az - pad],
+              [ax - pad, Y.pad, bz + pad],
+              [bx + pad, Y.pad, bz + pad],
+              [bx + pad, Y.pad, az - pad],
+              [0, 1, 0],
+              C('#8e8b84'),
+              S.flat,
+            );
           }
         }
       }
+      if (!base) return;
       topsHere[i] = top + 0.2;
       // The ground darkened where it meets the walls.
       {
@@ -1147,7 +1801,176 @@ export function buildStreet(map: CountyMap, still: Still): Street {
       const hp = hull([ax, az, bx, az, bx, bz, ax, bz, ax + dx, az + dz, bx + dx, az + dz, bx + dx, bz + dz, ax + dx, bz + dz]);
       for (let k = 2; k + 3 < hp.length; k += 2) shadowPos.push(hp[0], Y.shadow, hp[1], hp[k + 2], Y.shadow, hp[k + 3], hp[k], Y.shadow, hp[k + 1]);
       hulls.push(hp);
+    }
+  };
+  /** The buildings whose small parts are in each detail cell (town, building), and each building's kept choices. */
+  const detailRefs = new Map<string, number[]>();
+  const recs: Float32Array[] = [];
+  const nothing = new NoWalls();
+  map.towns.forEach((t, ti) => {
+    const roofs = still.roofs.get(t.key);
+    const topsHere = new Float32Array(t.buildings?.length ?? 0);
+    tops.set(t.key, topsHere);
+    const rec = new Float32Array((t.buildings?.length ?? 0) * REC);
+    recs.push(rec);
+    (t.buildings ?? []).forEach((bd, i) => {
+      const mx = t.x0 + (bd[1] + bd[3]) / 2,
+        my = t.y0 + (bd[2] + bd[4]) / 2;
+      place(t, roofs, topsHere, bd, i, true, wallsAt(mx, my), nothing, rec);
+      const k = `${Math.floor(mx / DETAIL_CELL)},${Math.floor(my / DETAIL_CELL)}`;
+      let list = detailRefs.get(k);
+      if (!list) detailRefs.set(k, (list = []));
+      list.push(ti, i);
     });
+  });
+  // The countryside: farmsteads on the farmland (a barn, a silo, the farmhouse), wind turbines on the hilltops, rocks
+  // on the slopes, telephone poles along the highways with their wires.
+  const turbines: number[] = [],
+    rocks: number[] = [],
+    poles: number[] = [];
+  const wires: number[] = [];
+  {
+    const inTown = (x: number, y: number, m: number) =>
+      map.towns.some((t) => x > t.x0 - m && x < t.x0 + t.width + m && y > t.y0 - m && y < t.y0 + t.height + m);
+    const clearOf = (x: number, y: number, r: number) => {
+      for (let dy = -r; dy <= r; dy += 1)
+        for (let dx = -r; dx <= r; dx += 1) if (!free(x + dx, y + dy, G.road | G.rail | G.building)) return false;
+      return true;
+    };
+    const STEP = 52;
+    for (let gy = b.y0 - 180; gy < b.y1 + 180; gy += STEP)
+      for (let gx = b.x0 - 180; gx < b.x1 + 180; gx += STEP) {
+        const hh = hashOf(Math.round(gx), Math.round(gy), 41);
+        if (hh < 0.45) continue;
+        const x = gx + hashOf(Math.round(gx), Math.round(gy), 42) * STEP * 0.6,
+          y = gy + hashOf(Math.round(gx), Math.round(gy), 43) * STEP * 0.6;
+        if (terrain.farmAt(x, y) < 0.55 || terrain.slopeAt(x, y) > 0.08 || inTown(x, y, 8) || !clearOf(x, y, 5)) continue;
+        const g0 = terrain.heightAt(x, y);
+        if (g0 < WATER + 0.8) continue;
+        const w = wallsAt(x, y);
+        w.lift = g0;
+        const red = C(pick(['#8a2e22', '#7a2a20', '#9a3a2a', '#6f5a48', '#8d8f8a'], (hh * 3) % 1));
+        // The barn: long, tall, a steep roof; its big doors at the end.
+        const bw = 1.7,
+          bl = 2.6;
+        const along = hashOf(Math.round(gx), 7, 44) < 0.5;
+        const [bax, baz, bbx, bbz] = along
+          ? [x - bl / 2, y - bw / 2, x + bl / 2, y + bw / 2]
+          : [x - bw / 2, y - bl / 2, x + bw / 2, y + bl / 2];
+        w.box(bax - 0.03, baz - 0.03, bbx + 0.03, bbz + 0.03, -1, 0.1, C('#8a857c'), S.plain, null);
+        w.box(bax, baz, bbx, bbz, 0, 1.15, red, S.plain, null);
+        w.gable(bax, baz, bbx, bbz, 1.15, red, S.plain, C('#4a4d50'), 0.62);
+        if (along)
+          w.quad(
+            [bbx + 0.006, 0, y - 0.45],
+            [bbx + 0.006, 0, y + 0.45],
+            [bbx + 0.006, 0.95, y + 0.45],
+            [bbx + 0.006, 0.95, y - 0.45],
+            [1, 0, 0],
+            C('#e9e6dc'),
+            S.shutter,
+            0,
+            0.9,
+            0.9,
+            0.95,
+          );
+        else
+          w.quad(
+            [x + 0.45, 0, bbz + 0.006],
+            [x - 0.45, 0, bbz + 0.006],
+            [x - 0.45, 0.95, bbz + 0.006],
+            [x + 0.45, 0.95, bbz + 0.006],
+            [0, 0, 1],
+            C('#e9e6dc'),
+            S.shutter,
+            0,
+            0.9,
+            0.9,
+            0.95,
+          );
+        // The silo beside it, its dome; the farmhouse a way off.
+        const sx = along ? bbx + 0.7 : bbx + 0.6,
+          sz = along ? baz + 0.2 : baz + 0.5;
+        w.prism(sx, sz, 0.42, -1, 2.7, 12, C('#b9b4a8'), S.plain, null);
+        w.spire(sx, sz, 0.44, 2.7, 3.05, C('#9aa0a4'), 12, 0);
+        const fx = along ? x - 1.0 : x - 2.9,
+          fz = along ? y + 3.0 : y - 0.6;
+        const house = C(pick(SIDING, (hh * 7) % 1));
+        w.box(fx - 0.85, fz - 0.6, fx + 0.85, fz + 0.6, -1, 0.07, C('#8d8a84'), S.plain, null);
+        w.box(fx - 0.8, fz - 0.55, fx + 0.8, fz + 0.55, 0, 1.5, house, S.house, null);
+        w.gable(fx - 0.8, fz - 0.55, fx + 0.8, fz + 0.55, 1.5, house, S.house, C(pick(ROOF_PITCHED, (hh * 5) % 1)));
+        w.box(fx + 0.3, fz - 0.1, fx + 0.48, fz + 0.08, 1.5, 2.2, C(pick(BRICK, hh)), S.brick, C('#333'), S.plain);
+        w.lift = 0;
+        for (const [px, py, r] of [
+          [x, y, 2.2],
+          [sx, sz, 0.8],
+          [fx, fz, 1.3],
+        ])
+          grid.rect(px - r, py - r, px + r, py + r, G.building);
+      }
+    // Turbines: on the higher ground away from the towns, a few to a ridge.
+    for (let gy = b.y0 - 300; gy < b.y1 + 300; gy += 40)
+      for (let gx = b.x0 - 300; gx < b.x1 + 300; gx += 40) {
+        const x = gx + hashOf(Math.round(gx), Math.round(gy), 51) * 24,
+          y = gy + hashOf(Math.round(gx), Math.round(gy), 52) * 24;
+        const g0 = terrain.heightAt(x, y);
+        if (g0 < 5 || inTown(x, y, 50) || hashOf(Math.round(gx), Math.round(gy), 53) < 0.55 || terrain.slopeAt(x, y) > 0.35) continue;
+        turbines.push(x, y, 0.4, (hashOf(Math.round(x), Math.round(y), 54) * 1e5) | 0);
+      }
+    // Rocks: on the slopes, and in the rough out past the farms.
+    let rs = 777;
+    const rr = () => ((rs = (Math.imul(rs, 1103515245) + 12345) | 0) >>> 0) / 4294967296;
+    for (let k = 0; k < 9000; k++) {
+      const x = b.x0 - 220 + rr() * (b.x1 - b.x0 + 440),
+        y = b.y0 - 220 + rr() * (b.y1 - b.y0 + 440);
+      const sl = terrain.slopeAt(x, y);
+      if (sl < 0.12 && rr() > 0.08) continue;
+      if (inTown(x, y, 4) || !free(x, y, G.road | G.rail | G.building) || terrain.heightAt(x, y) < WATER + 0.3) continue;
+      rocks.push(x, y, rr() * 6.28, (rr() * 1e5) | 0);
+    }
+    // Telephone poles along each highway (one side), every 11 tiles, and the wires between them, sagging.
+    for (const hw of map.highways) {
+      let carry = 5;
+      let last: number[] | null = null;
+      for (let k = 0; k + 3 < hw.length; k += 2) {
+        const ax = hw[k],
+          ay = hw[k + 1],
+          bx = hw[k + 2],
+          by = hw[k + 3];
+        const len = Math.hypot(bx - ax, by - ay);
+        if (len < 1e-6) continue;
+        const ux = (bx - ax) / len,
+          uy = (by - ay) / len;
+        for (let d = carry; d < len; d += 11) {
+          const px = ax + ux * d - uy * 2.6,
+            py = ay + uy * d + ux * 2.6;
+          carry = d + 11 - len;
+          if (inTown(px, py, 1) || (grid.get(px, py) & (G.road | G.rail | G.building)) !== 0) {
+            last = null;
+            continue;
+          }
+          const ang = Math.atan2(uy, ux);
+          poles.push(px, py, ang, 0);
+          // The arm's ends (across the road: the pole's z, turned with it).
+          const ends = [-POLE_ARM[1], POLE_ARM[1]].map((z) => [px - Math.sin(ang) * z, py + Math.cos(ang) * z]);
+          if (last) {
+            for (let e = 0; e < 2; e++) {
+              const [x0, y0] = last[e] as unknown as number[],
+                [x1, y1] = ends[e];
+              const S2 = 8;
+              for (let q = 0; q < S2; q++) {
+                const f0 = q / S2,
+                  f1 = (q + 1) / S2;
+                const sag = (f: number) => POLE_ARM[0] + 0.02 - 4 * 0.22 * f * (1 - f);
+                wires.push(x0 + (x1 - x0) * f0, sag(f0), y0 + (y1 - y0) * f0, x0 + (x1 - x0) * f1, sag(f1), y0 + (y1 - y0) * f1);
+              }
+            }
+          }
+          last = ends as unknown as number[];
+        }
+        if (carry < 0) carry = 0;
+      }
+    }
   }
   const bmat = buildingMaterial();
   disposers.push(() => bmat.dispose());
@@ -1160,6 +1983,48 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     cells.push(m);
     group.add(m);
   }
+  const signs = buildSigns(signList);
+  if (signs) {
+    group.add(signs.mesh);
+    disposers.push(() => signs.dispose());
+  }
+  // The buildings' small parts (sills, gutters, porches, doorways, roof plant), a cell at a time: made as you come near,
+  // let go when you're well away (they'd be most of the county's triangles, and memory, if all were kept).
+  const detailCells = new Map<string, { mesh: THREE.Mesh | null; done: boolean; cx: number; cy: number }>();
+  for (const k of detailRefs.keys()) {
+    const [i, j] = k.split(',').map(Number);
+    detailCells.set(k, {
+      mesh: null,
+      done: false,
+      cx: (i + 0.5) * DETAIL_CELL,
+      cy: (j + 0.5) * DETAIL_CELL,
+    });
+  }
+  /** The cell being made, a few buildings a frame: its walls so far and how far down its list. */
+  let job: { k: string; dw: Walls; q: number } | null = null;
+  /** Go on with the cell `k`'s detail for up to `ms`: its mesh once it's done (null if it has none), else undefined. */
+  const makeDetail = (k: string, ms: number): THREE.Mesh | null | undefined => {
+    if (!job || job.k !== k) job = { k, dw: new Walls(), q: 0 };
+    const list = detailRefs.get(k)!;
+    const until = performance.now() + ms;
+    while (job.q < list.length) {
+      const t = map.towns[list[job.q]],
+        i = list[job.q + 1];
+      place(t, still.roofs.get(t.key), tops.get(t.key)!, t.buildings![i], i, false, nothing, job.dw, recs[list[job.q]]);
+      job.q += 2;
+      if (performance.now() > until) return undefined;
+    }
+    const dw = job.dw;
+    job = null;
+    if (dw.empty) return null;
+    const c = detailCells.get(k)!;
+    const m = new THREE.Mesh(dw.build(new THREE.Sphere(new THREE.Vector3(c.cx, 3, c.cy), DETAIL_CELL * 0.71 + 8)), bmat);
+    group.add(m);
+    return m;
+  };
+  disposers.push(() => {
+    for (const c of detailCells.values()) c.mesh?.geometry.dispose();
+  });
   if (shadowPos.length) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(shadowPos, 3));
@@ -1219,6 +2084,22 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     group.add(m);
   }
 
+  if (wires.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(wires, 3));
+    const m = own(
+      new THREE.LineSegments(
+        g,
+        new THREE.LineBasicMaterial({
+          color: '#2a2a2a',
+          fog: true,
+          transparent: true,
+          opacity: 0.75,
+        }),
+      ) as unknown as THREE.Mesh,
+    );
+    group.add(m);
+  }
   if (fences.length) {
     // One upright quad a run; the pickets are cut out of it per pixel.
     const pos: number[] = [], uv: number[] = [];
@@ -1354,41 +2235,187 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     // Lawns: a tree here and there on open ground in the town.
     const n = Math.round((t.width * t.height) / 30);
     for (let i = 0; i < n; i++) {
-      const x = t.x0 + rand() * t.width, y = t.y0 + rand() * t.height;
-      if (free(x, y, G.road | G.building | G.rail | G.verge) && free(x + 0.6, y + 0.6, G.road | G.building) && free(x - 0.6, y - 0.6, G.road | G.building))
+      const x = t.x0 + rand() * t.width,
+        y = t.y0 + rand() * t.height;
+      if (
+        free(x, y, G.road | G.building | G.rail | G.verge) &&
+        free(x + 0.6, y + 0.6, G.road | G.building) &&
+        free(x - 0.6, y - 0.6, G.road | G.building)
+      )
         (rand() < 0.3 ? firs : trees).push(x, y, rand() * 6.28, (rand() * 1e5) | 0);
     }
   }
   // Woods in the country round the towns: where a slow noise is high, thick; elsewhere a tree now and then.
   {
-    const inTown = (x: number, y: number) => map.towns.some((t) => x > t.x0 - 2 && x < t.x0 + t.width + 2 && y > t.y0 - 2 && y < t.y0 + t.height + 2);
+    const inTown = (x: number, y: number) =>
+      map.towns.some((t) => x > t.x0 - 2 && x < t.x0 + t.width + 2 && y > t.y0 - 2 && y < t.y0 + t.height + 2);
     const wood = (x: number, y: number) => {
       const s = Math.sin(x * 0.021 + Math.sin(y * 0.017) * 2) + Math.sin(y * 0.026 + Math.cos(x * 0.013) * 2);
       return s;
     };
-    const tries = Math.min(260000, Math.round(((b.x1 - b.x0 + 300) * (b.y1 - b.y0 + 300)) / 10));
+    const P = 230;
+    const tries = Math.min(360000, Math.round(((b.x1 - b.x0 + P * 2) * (b.y1 - b.y0 + P * 2)) / 10));
     for (let i = 0; i < tries; i++) {
-      const x = b.x0 - 150 + rand() * (b.x1 - b.x0 + 300), y = b.y0 - 150 + rand() * (b.y1 - b.y0 + 300);
+      const x = b.x0 - P + rand() * (b.x1 - b.x0 + P * 2),
+        y = b.y0 - P + rand() * (b.y1 - b.y0 + P * 2);
       const wv = wood(x, y);
       const keep = wv > 1.1 ? 0.7 : wv > 0.6 ? 0.18 : 0.006;
       if (rand() > keep) continue;
       if (inTown(x, y) || !free(x, y, G.road | G.rail | G.building)) continue;
+      // Not in the lakes, nor on their shores.
+      if (terrain.heightAt(x, y) < WATER + 0.4) continue;
       (rand() < 0.55 ? firs : trees).push(x, y, rand() * 6.28, (rand() * 1e5) | 0);
     }
   }
 
-  const leaf = streetMaterial({ paint: 'hash', paints: LEAVES, parts: ['#4a3a2c'], tree: [0.75, 1.35] });
-  const fir = streetMaterial({ paint: 'hash', paints: FIRS, parts: ['#3e3026'], tree: [0.8, 1.5] });
-  const lampMat = streetMaterial({ paint: 'palette', palette: ['#4a4f55'], parts: ['#333', '#222', '#f2ead0', '#ccc', '#40454b', '#fff'] });
-  const carMat = streetMaterial({ paint: 'hash', paints: CAR_PAINTS, shiny: true, parts: ['#1c2733', '#161618', '#f4efe0', '#b0201c', '#a9adb2', '#e8e6dc'] });
+  const leaf = streetMaterial({
+    paint: 'hash',
+    paints: LEAVES,
+    parts: ['#4a3a2c'],
+    tree: [0.75, 1.35],
+  });
+  const fir = streetMaterial({
+    paint: 'hash',
+    paints: FIRS,
+    parts: ['#3e3026'],
+    tree: [0.8, 1.5],
+  });
+  const lampMat = streetMaterial({
+    paint: 'palette',
+    palette: ['#4a4f55'],
+    parts: ['#333', '#222', '#f2ead0', '#ccc', '#40454b', '#fff'],
+  });
+  const bushMat = streetMaterial({
+    paint: 'hash',
+    paints: [
+      '#4f7f36',
+      '#5a8a3a',
+      '#467a32',
+      '#65913e',
+      '#3f6f30',
+      '#6c9a44',
+      '#567f36',
+      '#4a7836',
+      '#7a9a44',
+      '#5f8a3c',
+      '#4c7a3a',
+      '#628c38',
+    ],
+    parts: ['#4a3a2c'],
+    tree: [0.55, 0.95],
+  });
+  const rockMat = streetMaterial({
+    paint: 'palette',
+    palette: ['#888'],
+    parts: ['#a39d92'],
+    tree: [0.6, 2.2],
+  });
+  const poleMat = streetMaterial({
+    paint: 'palette',
+    palette: ['#888'],
+    parts: ['#5a4a3a', '#222', '#222', '#222', '#b8b4a8', '#fff'],
+  });
+  const turbineMat = streetMaterial({
+    paint: 'palette',
+    palette: ['#eceef0'],
+    parts: ['#ccc'],
+    rotor: true,
+  });
+  disposers.push(() => [bushMat, rockMat, poleMat, turbineMat].forEach((m) => m.dispose()));
+  const carMat = streetMaterial({
+    paint: 'hash',
+    paints: CAR_PAINTS,
+    shiny: true,
+    parts: ['#1c2733', '#161618', '#f4efe0', '#b0201c', '#a9adb2', '#e8e6dc'],
+  });
   // Near (within `near` tiles) the full model, further out (to `reach`) a lighter one.
   const layers = [
-    { list: Float32Array.from(trees), layer: new InstancedLayer(treeModel(), leaf, 2048), far: new InstancedLayer(treeModel(true), leaf, 4096), near: 45, reach: 230 },
-    { list: Float32Array.from(firs), layer: new InstancedLayer(firModel(), fir, 2048), far: new InstancedLayer(firModel(true), fir, 4096), near: 45, reach: 230 },
-    { list: Float32Array.from(lamps), layer: new InstancedLayer(lampModel(), lampMat, 1024), far: null, near: 150, reach: 150 },
-    { list: Float32Array.from(hydrants), layer: new InstancedLayer(hydrantModel(), streetMaterial({ paint: 'palette', palette: ['#b3261e'], parts: ['#333', '#333', '#333', '#333', '#c9c9c4', '#fff'] }), 256), far: null, near: 60, reach: 60 },
-    { list: Float32Array.from(mailboxes), layer: new InstancedLayer(mailboxModel(), streetMaterial({ paint: 'hash', paints: ['#2a2c30', '#2a2c30', '#3b5f8a', '#7a1f1f', '#e8e6df', '#2f4f3a'], parts: ['#5a4632', '#333', '#333', '#c8312a', '#555', '#fff'] }), 512), far: null, near: 50, reach: 50 },
-    { list: Float32Array.from(parked), layer: new InstancedLayer(carModel(), carMat, 512), far: new InstancedLayer(carModel(true), carMat, 1024), near: 45, reach: 160 },
+    {
+      list: Float32Array.from(trees),
+      layer: new InstancedLayer(treeModel(), leaf, 2048),
+      far: new InstancedLayer(treeModel(true), leaf, 4096),
+      near: 45,
+      reach: 230,
+    },
+    {
+      list: Float32Array.from(firs),
+      layer: new InstancedLayer(firModel(), fir, 2048),
+      far: new InstancedLayer(firModel(true), fir, 4096),
+      near: 45,
+      reach: 230,
+    },
+    {
+      list: Float32Array.from(lamps),
+      layer: new InstancedLayer(lampModel(), lampMat, 1024),
+      far: null,
+      near: 150,
+      reach: 150,
+    },
+    {
+      list: Float32Array.from(hydrants),
+      layer: new InstancedLayer(
+        hydrantModel(),
+        streetMaterial({
+          paint: 'palette',
+          palette: ['#b3261e'],
+          parts: ['#333', '#333', '#333', '#333', '#c9c9c4', '#fff'],
+        }),
+        256,
+      ),
+      far: null,
+      near: 60,
+      reach: 60,
+    },
+    {
+      list: Float32Array.from(mailboxes),
+      layer: new InstancedLayer(
+        mailboxModel(),
+        streetMaterial({
+          paint: 'hash',
+          paints: ['#2a2c30', '#2a2c30', '#3b5f8a', '#7a1f1f', '#e8e6df', '#2f4f3a'],
+          parts: ['#5a4632', '#333', '#333', '#c8312a', '#555', '#fff'],
+        }),
+        512,
+      ),
+      far: null,
+      near: 50,
+      reach: 50,
+    },
+    {
+      list: Float32Array.from(parked),
+      layer: new InstancedLayer(carModel(), carMat, 512),
+      far: new InstancedLayer(carModel(true), carMat, 1024),
+      near: 45,
+      reach: 160,
+    },
+    {
+      list: Float32Array.from(bushes),
+      layer: new InstancedLayer(bushModel(), bushMat, 2048),
+      far: null,
+      near: 70,
+      reach: 70,
+    },
+    {
+      list: Float32Array.from(rocks),
+      layer: new InstancedLayer(rockModel(), rockMat, 2048),
+      far: null,
+      near: 140,
+      reach: 140,
+    },
+    {
+      list: Float32Array.from(poles),
+      layer: new InstancedLayer(poleModel(), poleMat, 512),
+      far: null,
+      near: 200,
+      reach: 200,
+    },
+    {
+      list: Float32Array.from(turbines),
+      layer: new InstancedLayer(turbineModel(), turbineMat, 64),
+      far: null,
+      near: 350,
+      reach: 350,
+    },
   ];
   for (const l of layers) {
     group.add(l.layer.mesh);
@@ -1400,6 +2427,39 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     });
   }
 
+  // The doors: a layer for each shape of door; their leaves filled each frame, only near, each swung by its state.
+  const DOOR = 9;
+  const doorData = Float32Array.from(doorList);
+  const doorCount = doorData.length / DOOR;
+  const doorOpen = new Float32Array(doorCount);
+  const doorMat = streetMaterial({
+    paint: 'palette',
+    palette: [...DOORS, '#1d2226', '#4a3a2a', '#b9bec4'],
+    parts: ['#3a4c5e', '#222', '#222', '#222', '#c9a64a', '#fff'],
+  });
+  disposers.push(() => doorMat.dispose());
+  const doorLayers = new Map<string, InstancedLayer>();
+  const doorLayerOf = new Array<InstancedLayer>(doorCount);
+  const doorBuckets = new Map<string, number[]>();
+  const DOOR_CELL = 32;
+  for (let d = 0; d < doorCount; d++) {
+    const o = d * DOOR;
+    const leaf = doorData[o + 7] ? doorData[o + 4] / 2 : doorData[o + 4];
+    const key = `${doorData[o + 5]},${leaf.toFixed(3)},${doorData[o + 8].toFixed(3)}`;
+    let L = doorLayers.get(key);
+    if (!L) {
+      L = new InstancedLayer(doorModel(leaf, doorData[o + 8] - 0.02, doorData[o + 5] === 1), doorMat, 64);
+      doorLayers.set(key, L);
+      group.add(L.mesh);
+      const layer = L;
+      disposers.push(() => layer.dispose());
+    }
+    doorLayerOf[d] = L;
+    const bk = `${Math.floor(doorData[o] / DOOR_CELL)},${Math.floor(doorData[o + 1] / DOOR_CELL)}`;
+    let list = doorBuckets.get(bk);
+    if (!list) doorBuckets.set(bk, (list = []));
+    list.push(d);
+  }
   if (typeof process !== 'undefined' && process.env?.STREET_STATS) console.error('street', { fences: fences.length / 4, trees: trees.length / 4, firs: firs.length / 4, lamps: lamps.length / 4, parked: parked.length / 4, cells: cells.length });
   // Grass blades on the lawns round the player: a patch regrown as they go (on a fixed lattice, so it doesn't shift).
   const GRASS_R = 5, GRASS_STEP = 0.08;
@@ -1416,29 +2476,41 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     grassAt.x = cx;
     grassAt.y = cy;
     grassLayer.begin();
-    // Only in a town (the farmland has its own crops); the patch is small, so at most a town or two.
-    const near = map.towns.filter((t) => cx + GRASS_R > t.x0 && cy + GRASS_R > t.y0 && cx - GRASS_R < t.x0 + t.width && cy - GRASS_R < t.y0 + t.height);
-    if (near.length > 0) {
-      const i0 = Math.floor((cx - GRASS_R) / GRASS_STEP), i1 = Math.ceil((cx + GRASS_R) / GRASS_STEP);
-      const j0 = Math.floor((cy - GRASS_R) / GRASS_STEP), j1 = Math.ceil((cy + GRASS_R) / GRASS_STEP);
+    // In the towns' lawns, and out on open grass (the farmland has its own crops).
+    const near = map.towns.filter(
+      (t) => cx + GRASS_R > t.x0 && cy + GRASS_R > t.y0 && cx - GRASS_R < t.x0 + t.width && cy - GRASS_R < t.y0 + t.height,
+    );
+    const out = terrain.meadow(cx, cy);
+    if (near.length > 0 || out) {
+      const i0 = Math.floor((cx - GRASS_R) / GRASS_STEP),
+        i1 = Math.ceil((cx + GRASS_R) / GRASS_STEP);
+      const j0 = Math.floor((cy - GRASS_R) / GRASS_STEP),
+        j1 = Math.ceil((cy + GRASS_R) / GRASS_STEP);
       const r2 = GRASS_R * GRASS_R;
       for (let j = j0; j <= j1; j++)
         for (let i = i0; i <= i1; i++) {
           const h = hashOf(i, j, 3);
-          const x = (i + h) * GRASS_STEP, y = (j + hashOf(j, i, 5)) * GRASS_STEP;
+          const x = (i + h) * GRASS_STEP,
+            y = (j + hashOf(j, i, 5)) * GRASS_STEP;
           if ((x - cx) * (x - cx) + (y - cy) * (y - cy) > r2) continue;
-          if ((grid.get(x, y) & notLawn) !== 0) continue;
+          const g = grid.get(x, y);
+          if (g !== 255 && (g & notLawn) !== 0) continue;
           let inTown = false;
           for (const t of near) if (x > t.x0 && y > t.y0 && x < t.x0 + t.width && y < t.y0 + t.height) inTown = true;
-          if (inTown) grassLayer.push(x, y, h * 6.28, (h * 1e5) | 0);
+          if (inTown || out) grassLayer.push(x, y, h * 6.28, (h * 1e5) | 0);
         }
     }
     grassLayer.end();
     grassMat.uniforms.uCenter.value.set(cx, cy, GRASS_R);
   };
 
+  let detailStarted = false;
+  const filledAt = { x: Infinity, y: 0, fx: 0, fy: 0, q: -1 };
+  const lastAt = { x: 0, y: 0, t: 0 };
   return {
     group,
+    back,
+    groundAt: terrain.heightAt,
     quality: 2,
     update(camera, x, y, fx, fy) {
       const q = this.quality;
@@ -1448,50 +2520,101 @@ export function buildStreet(map: CountyMap, still: Still): Street {
       else if (Math.hypot(x - grassAt.x, y - grassAt.y) > 1.2) regrow(x, y);
       else grassLayer.mesh.visible = grassLayer.count > 0;
       sky.position.copy(camera.position);
-      for (const { list, layer, far, near, reach } of layers) {
-        layer.begin();
-        far?.begin();
-        layer.reserve(Math.min(list.length / 4, 1200));
-        far?.reserve(Math.min(list.length / 4, 6000));
-        const d = layer.buffer, fd = far?.buffer;
-        let o = 0, fo = 0;
-        const r2 = reach * reach * scale * scale, n2 = near * near * scale * scale;
-        for (let i = 0; i < list.length; i += 4) {
-          const dx = list[i] - x, dy = list[i + 1] - y;
-          const dd = dx * dx + dy * dy;
-          if (dd > r2) continue;
-          // Behind the camera (more than a few tiles): not drawn.
-          if (dx * fx + dy * fy < -12) continue;
-          // Near, while there's room (past that, they're drawn light too).
-          if ((dd < n2 || !fd) && o + 4 <= d.length) {
-            d[o] = list[i];
-            d[o + 1] = list[i + 1];
-            d[o + 2] = list[i + 2];
-            d[o + 3] = list[i + 3];
-            o += 4;
-          } else if (fd) {
-            if (fo + 4 > fd.length) continue;
-            fd[fo] = list[i];
-            fd[fo + 1] = list[i + 1];
-            fd[fo + 2] = list[i + 2];
-            fd[fo + 3] = list[i + 3];
-            fo += 4;
+      terrain.update(x, y, fx, fy, 360 * scale + 40);
+      // The trees, lamps, bushes and the rest: chosen again once the camera's moved or turned a little (they're kept a
+      // few tiles behind it, so nothing's missed between).
+      const moved = Math.hypot(x - filledAt.x, y - filledAt.y) > 0.6 || fx * filledAt.fx + fy * filledAt.fy < 0.996 || q !== filledAt.q;
+      if (moved) Object.assign(filledAt, { x, y, fx, fy, q });
+      if (moved)
+        for (const { list, layer, far, near, reach } of layers) {
+          layer.begin();
+          far?.begin();
+          layer.reserve(Math.min(list.length / 4, 1200));
+          far?.reserve(Math.min(list.length / 4, 6000));
+          const d = layer.buffer,
+            fd = far?.buffer;
+          let o = 0,
+            fo = 0;
+          const r2 = reach * reach * scale * scale,
+            n2 = near * near * scale * scale;
+          for (let i = 0; i < list.length; i += 4) {
+            const dx = list[i] - x,
+              dy = list[i + 1] - y;
+            const dd = dx * dx + dy * dy;
+            if (dd > r2) continue;
+            // Behind the camera (more than a few tiles): not drawn.
+            if (dx * fx + dy * fy < -12) continue;
+            // Near, while there's room (past that, they're drawn light too).
+            if ((dd < n2 || !fd) && o + 4 <= d.length) {
+              d[o] = list[i];
+              d[o + 1] = list[i + 1];
+              d[o + 2] = list[i + 2];
+              d[o + 3] = list[i + 3];
+              o += 4;
+            } else if (fd) {
+              if (fo + 4 > fd.length) continue;
+              fd[fo] = list[i];
+              fd[fo + 1] = list[i + 1];
+              fd[fo + 2] = list[i + 2];
+              fd[fo + 3] = list[i + 3];
+              fo += 4;
+            }
+          }
+          layer.count = o / 4;
+          layer.end();
+          if (far) {
+            far.count = fo / 4;
+            far.end();
           }
         }
-        layer.count = o / 4;
-        layer.end();
-        if (far) {
-          far.count = fo / 4;
-          far.end();
-        }
-      }
-      // Cells of buildings past the haze, or well behind: not drawn.
+      // Cells of buildings past the haze, or well behind: not drawn; their small parts only near.
       for (const m of cells) {
         const s = m.geometry.boundingSphere!;
         const dx = s.center.x - x, dy = s.center.z - y;
         const dist = Math.hypot(dx, dy) - s.radius;
         m.visible = dist < 330 * scale && (dist < 10 || dx * fx + dy * fy > -s.radius - 10);
       }
+      // The small parts near: the nearest missing cell made each frame (all of them at once the first time), those
+      // well away let go.
+      const dn = DETAIL_NEAR * scale;
+      let want: { k: string; d: number } | null = null;
+      let made = 0;
+      for (const [k, c] of detailCells) {
+        const dx = c.cx - x,
+          dy = c.cy - y;
+        const dist = Math.hypot(dx, dy) - DETAIL_CELL * 0.71;
+        if (c.mesh) {
+          if (dist > dn + 90) {
+            group.remove(c.mesh);
+            c.mesh.geometry.dispose();
+            c.mesh = null;
+            c.done = false;
+          } else c.mesh.visible = dist < dn && (dist < 6 || dx * fx + dy * fy > -DETAIL_CELL - 6);
+        } else if (!c.done && dist < dn + 45) {
+          if (!detailStarted) {
+            c.mesh = makeDetail(k, Infinity) ?? null;
+            c.done = true;
+            made++;
+          } else if (!want || dist < want.d) want = { k, d: dist };
+        }
+      }
+      // The one being made first, if it's still wanted; else the nearest.
+      const next = job && detailCells.get(job.k) && !detailCells.get(job.k)!.done ? job.k : want?.k;
+      if (next) {
+        const c = detailCells.get(next)!;
+        // A little each frame, less going fast (aboard the train or at the wheel, there's less time to look).
+        const now = performance.now();
+        const speed = Math.hypot(x - lastAt.x, y - lastAt.y) / Math.max(1e-3, (now - lastAt.t) / 1000);
+        const m = makeDetail(next, speed > 12 ? 0.12 : 0.25);
+        if (m !== undefined) {
+          c.mesh = m;
+          c.done = true;
+        }
+      }
+      if (made || detailCells.size === 0) detailStarted = true;
+      lastAt.x = x;
+      lastAt.y = y;
+      lastAt.t = performance.now();
     },
     heightAt(x, y) {
       for (const t of map.towns) {
@@ -1517,27 +2640,62 @@ export function buildStreet(map: CountyMap, still: Still): Street {
         drawBoard(b, time, rows);
       }
     },
+    doors(folk, n, x, y, dt) {
+      for (const L of doorLayers.values()) L.begin();
+      const R = DETAIL_NEAR * [0.4, 0.65, 1][this.quality];
+      const c0 = Math.floor((x - R) / DOOR_CELL),
+        c1 = Math.floor((x + R) / DOOR_CELL);
+      const r0 = Math.floor((y - R) / DOOR_CELL),
+        r1 = Math.floor((y + R) / DOOR_CELL);
+      const near2 = DOOR_NEAR * DOOR_NEAR;
+      for (let cy = r0; cy <= r1; cy++)
+        for (let cx = c0; cx <= c1; cx++) {
+          const list = doorBuckets.get(`${cx},${cy}`);
+          if (!list) continue;
+          for (const d of list) {
+            const o = d * DOOR;
+            const dx0 = doorData[o],
+              dz0 = doorData[o + 1],
+              nx = doorData[o + 2],
+              nz = doorData[o + 3];
+            if ((dx0 - x) * (dx0 - x) + (dz0 - y) * (dz0 - y) > R * R) continue;
+            // Anyone just outside it?
+            const fx = dx0 + nx * 0.3,
+              fz = dz0 + nz * 0.3;
+            let want = 0;
+            for (let k = 0; k < n; k++) {
+              const ex = folk[k * 2] - fx,
+                ez = folk[k * 2 + 1] - fz;
+              if (ex * ex + ez * ez < near2) {
+                want = 1;
+                break;
+              }
+            }
+            let open = doorOpen[d];
+            open += (want - open) * Math.min(1, dt * (want ? 3.2 : 1.4));
+            if (Math.abs(open) < 1e-3) open = 0;
+            doorOpen[d] = open;
+            const e = open * open * (3 - 2 * open);
+            const glass = doorData[o + 5] === 1;
+            const a = e * (glass ? 1.35 : 1.7);
+            const W = doorData[o + 4];
+            // Along the wall (its hinge end first), so the leaf's face looks out.
+            const tx = nz,
+              tz = -nx;
+            const base = Math.atan2(tz, tx);
+            const L = doorLayerOf[d];
+            const col = doorData[o + 6];
+            const hx = dx0 + nx * 0.02,
+              hz = dz0 + nz * 0.02;
+            if (doorData[o + 7]) {
+              const leaf = W / 2;
+              L.push(hx - tx * leaf, hz - tz * leaf, base + a, col);
+              L.push(hx + tx * leaf, hz + tz * leaf, base + Math.PI - a, col);
+            } else L.push(hx - tx * (W / 2), hz - tz * (W / 2), base + a, col);
+          }
+        }
+      for (const L of doorLayers.values()) L.end();
+    },
     dispose: () => disposers.forEach((d) => d()),
   };
-}
-
-/** A box `hu` either way along (ux, uy) and `hv` across it, from y0 to y1, round (cx, cy): for what isn't square to the map. */
-function orientedBox(w: Walls, cx: number, cy: number, ux: number, uy: number, hu: number, hv: number, y0: number, y1: number, k: THREE.Color): void {
-  const vx = -uy, vy = ux;
-  const P = (a: number, b: number, h: number) => [cx + ux * a + vx * b, h, cy + uy * a + vy * b];
-  const sides: [number, number, number, number, number[]][] = [
-    [hu, -hv, hu, hv, [ux, 0, uy]],
-    [-hu, hv, -hu, -hv, [-ux, 0, -uy]],
-    [hu, hv, -hu, hv, [vx, 0, vy]],
-    [-hu, -hv, hu, -hv, [-vx, 0, -vy]],
-  ];
-  for (const [a0, b0, a1, b1, n] of sides) {
-    // Wound so it faces out along n.
-    const A = P(a0, b0, y0), B = P(a1, b1, y0), Cc = P(a1, b1, y1), D = P(a0, b0, y1);
-    const ex = B[0] - A[0], ez = B[2] - A[2];
-    // (B - A) × up points out for a quad wound A, B, C, D seen from outside: its x is -ez, its z ex.
-    if (-ez * n[0] + ex * n[2] > 0) w.quad(A, B, Cc, D, n, k, S.plain);
-    else w.quad(B, A, D, Cc, n, k, S.plain);
-  }
-  w.quad(P(-hu, -hv, y1), P(-hu, hv, y1), P(hu, hv, y1), P(hu, -hv, y1), [0, 1, 0], k, S.plain);
 }

@@ -121,6 +121,23 @@ trains and signals swap to street models: rounded cars with glass, wheels, hubs,
 when they stop, people with shoulders, hands, hair and eyes whose legs and arms swing as they walk, carriages with
 windows, signals with three lenses, the lit one glowing.
 
+Out past the towns the land rolls (`gl/terrain.ts`): broad hills with smaller ones over them, lakes in the hollows,
+flat wherever anything's built (towns, parks, highways and the railway, eased in over 50 tiles), and mountains rising
+past the county's edge, ridge on ridge, with a tree line, bare rock on the steep and snow on the tops. Farmland,
+woods and grass are painted by where they are; the haze thins with height, so the peaks stand clear over the valley
+mist and turn blue with distance. Farmsteads (a barn, a silo, the farmhouse) sit on the farmland, wind turbines turn
+on the higher ground, boulders lie on the slopes and telephone poles carry sagging wires along the highways.
+
+Buildings have their small parts (`gl/walls.ts`): sills and heads at every window, cornices and string courses,
+parapets on flat roofs with AC units, vents and water tanks on them, plant rooms and masts on the offices, gutters and
+downpipes, hipped roofs on some houses, porches with posts, rails, a lamp and steps (or a door hood), capped chimneys,
+bushes along the front; a spire and finial on the church, a portico with columns and a pediment on the civic
+buildings, a petrol station's canopy and pumps, roller shutters on sheds and the fire station, and the shops' and
+civic buildings' names on signs (`gl/signs.ts`, one canvas atlas). Doors swing: every front door is a leaf hung on
+its hinge that opens as someone comes up to it (you, other players or the townspeople) and closes behind them; double
+doors open both ways, shops' are glass. Cars come in five bodies (saloon, hatchback, SUV, pickup, van), each with
+bevelled panels, a glasshouse with pillars, arches, rims, grille, bumpers, mirrors and handles.
+
 How it stays at 60:
 
 - No textures: every surface's detail (bricks, siding, windows and the room behind them, slabs, asphalt grain,
@@ -135,6 +152,20 @@ How it stays at 60:
   turns: about 0.5–0.65M triangles a frame in town.
 - The grass blades are one instanced draw over a 7-tile patch round the camera, on a fixed lattice (so it doesn't
   swim), regrown every 1.6 tiles and shrinking to nothing at its edge; none at the lowest quality.
+- The land is one height grid (4 tiles a point) with the sun's shading baked in once, cut into 192-tile chunks
+  (those behind and past the haze not drawn); everything in the street reads its height from the same grid on the
+  GPU (a two-channel half-float texture), so nothing stores its own. The hills and mountains past the street's far
+  plane are a second pass, drawn first with their own camera (out to 6,000 tiles, coarse: every 4th point) before the
+  depth is cleared, so the street keeps its depth precision.
+- The buildings' small parts would be most of the county's triangles (about 4.5M), so they're made a 48-tile cell at
+  a time as you come within 110 tiles, a fraction of a millisecond a frame (less going fast), and let go well behind.
+  The choices that depend on what's round a building (its street side, room for a porch) are kept from the first
+  pass, so a cell made again is the same.
+- Doors are instanced, a layer for each shape, and only those within 0.75 of the detail range are filled; each one's
+  swing eases toward open while someone's within reach of it.
+- Car bodies are one merged mesh with every variant in it; the vertex shader keeps the one a car's hash picks and
+  sends the rest off-screen, so they're still a single draw.
+- The instanced layers are refilled only once the camera's moved 0.6 tiles or turned a little.
 - Every street shader is compiled when play starts, so nothing stalls the first time it's seen.
 - The governor first drops pixels (as on the map); if a GPU is still slow at the fewest, the street draws less (2 to
   0: nearer, in a thicker haze) and climbs back when it can. `?quality=0`–`2` pins it.
@@ -239,7 +270,10 @@ src/
   play/controls.ts keys, mouse, thumbstick
   gl/street.ts    playing: the county at street level, built once (ground, streets, rail, buildings, trees)
   gl/models.ts    playing: cars, people, carriages, trees, lamps and signals, and the shader they share
-  gl/env.ts       playing: the sun, sky, haze and the GLSL every street material shares
+  gl/env.ts       playing: the sun, sky, haze and the GLSL every street material shares (and the ground's height)
+  gl/terrain.ts   playing: the land past the towns (hills, lakes, mountains), its look and the far backdrop
+  gl/walls.ts     playing: the buildings' geometry builder (walls, roofs, gables, parapets, spires)
+  gl/signs.ts     playing: the shop and civic signs, from one canvas atlas
   gl/people.ts    playing: the game's people, skinned on the GPU and instanced, and how each moves (Gait)
   gl/way.ts       playing: the way to your waypoint on the ground, and the column on the spot
   ui/PlayMap.tsx  playing: the corner map and the county map

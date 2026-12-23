@@ -48,7 +48,11 @@ export interface Layers {
 
 export const DEFAULT_LAYERS: Layers = { roads: true, zoning: true, cars: true, people: true, players: true, names: true, reach: true, trails: false, signals: true, stops: true };
 
-export const LAMPS = { green: '#3ddc84', amber: '#ffb020', red: '#ff4d4d' } as const;
+export const LAMPS = {
+  green: '#3ddc84',
+  amber: '#ffb020',
+  red: '#ff4d4d',
+} as const;
 export const STOP_SIGN = '#e5484d';
 export const ALL_WAY = '#ff8fa3';
 export const SPEEDS = [
@@ -120,7 +124,15 @@ export class MapView {
   onFocusFollowEnd: () => void = () => {};
   onBuilding: (b: { key: string; i: number } | null) => void = () => {};
   onHover: (h: Hover | null) => void = () => {};
-  onHoverEntity: (e: { key: string; kind: 'car' | 'person'; slot: number; x: number; y: number } | null) => void = () => {};
+  onHoverEntity: (
+    e: {
+      key: string;
+      kind: 'car' | 'person';
+      slot: number;
+      x: number;
+      y: number;
+    } | null,
+  ) => void = () => {};
   onEntity: (e: { key: string; kind: 'car' | 'person'; slot: number }) => void = () => {};
   onContext: (c: { clientX: number; clientY: number; x: number; y: number }) => void = () => {};
   /** The camera tilted or turned (for the 3D button's state). */
@@ -129,7 +141,15 @@ export class MapView {
   layers: Layers = { ...DEFAULT_LAYERS };
   /** ENTITY_KINDS ids not drawn ('car:v', ...). */
   hidden = new Set<string>();
-  readonly perf: PerfStats = { fps: 0, cpuMs: 0, frameMs: 0, slow: 0, dpr: 1, drawCalls: 0, instances: 0 };
+  readonly perf: PerfStats = {
+    fps: 0,
+    cpuMs: 0,
+    frameMs: 0,
+    slow: 0,
+    dpr: 1,
+    drawCalls: 0,
+    instances: 0,
+  };
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 8000);
@@ -203,10 +223,23 @@ export class MapView {
   /** The way to your waypoint, on the ground. */
   private readonly wayMarks = new WayMarks();
   private readonly pcam = new THREE.PerspectiveCamera(50, 1, 0.3, 360);
+  /** The backdrop's camera (the sky, far hills, mountains): where the street's is, seeing from past its far plane. */
+  private readonly backCam = new THREE.PerspectiveCamera(50, 1, 250, 6000);
+  private readonly backScene = new THREE.Scene();
   private street: Street | null = null;
   /** The layers' map models and materials, while they're drawn with the street's. */
-  private mapLooks: { layer: InstancedLayer; geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
-  private playLooks: { layer: InstancedLayer; geo: THREE.BufferGeometry; mat: THREE.ShaderMaterial }[] | null = null;
+  private mapLooks: {
+    layer: InstancedLayer;
+    geo: THREE.BufferGeometry;
+    mat: THREE.Material;
+  }[] = [];
+  private playLooks:
+    | {
+        layer: InstancedLayer;
+        geo: THREE.BufferGeometry;
+        mat: THREE.ShaderMaterial;
+      }[]
+    | null = null;
   /** Playing: you (on foot), your car and the one you left parked, other players and their cars. */
   private readonly me: InstancedLayer;
   private readonly myCars: InstancedLayer;
@@ -222,6 +255,15 @@ export class MapView {
   private readonly playerGaits = new Map<string, { gait: Gait; at: number; z: number; yaw: number }>();
   private readonly townGaits = new WeakMap<Layer, { gaits: (Gait | undefined)[]; at: Float64Array }>();
   private stepDt = 0;
+  /** Playing: who's about near you this frame (x, y pairs): you, other players, the townspeople. The doors open for them. */
+  private folk = new Float32Array(1024);
+  private folkN = 0;
+  private addFolk(x: number, y: number): void {
+    if (this.folkN * 2 + 2 > this.folk.length) return;
+    this.folk[this.folkN * 2] = x;
+    this.folk[this.folkN * 2 + 1] = y;
+    this.folkN++;
+  }
   private stepAt = 0;
   /** Playing: where the camera is and which way it looks, on the ground (for drawing only what's ahead). */
   private readonly eyeAt = { x: 0, y: 0, fx: 0, fy: 1 };
@@ -236,7 +278,10 @@ export class MapView {
   private lastHover = 0;
   private readonly resize: ResizeObserver;
   private raf = 0;
-  private hiddenLetters = { car: new Uint8Array(128), person: new Uint8Array(128) };
+  private hiddenLetters = {
+    car: new Uint8Array(128),
+    person: new Uint8Array(128),
+  };
   private hiddenKey = '';
 
   // --- Timing ---
@@ -266,7 +311,12 @@ export class MapView {
     this.labelCtx = this.labels.getContext('2d')!;
     this.markCtx = this.marks.getContext('2d')!;
 
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance', stencil: false });
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      stencil: false,
+    });
     this.renderer.setClearColor(COLORS.background);
     this.renderer.autoClear = false;
     this.renderer.info.autoReset = false;
@@ -290,26 +340,56 @@ export class MapView {
     const body = new THREE.BoxGeometry(1.7, 0.5, 0.85).translate(0, 0.25, 0);
     const cabin = new THREE.BoxGeometry(0.85, 0.32, 0.74).translate(-0.12, 0.66, 0);
     const car = mergeBoxes([body, cabin]);
-    this.carMat = instancedMaterial(SPEEDS.map((s) => s.color), { minPx: 3, size: 1.7 });
+    this.carMat = instancedMaterial(
+      SPEEDS.map((s) => s.color),
+      { minPx: 3, size: 1.7 },
+    );
     this.cars = new InstancedLayer(car, this.carMat, 4096);
     const person = new THREE.CylinderGeometry(0.22, 0.22, 0.9, 6).translate(0, 0.45, 0);
     this.personMat = instancedMaterial([PERSON], { minPx: 2, size: 0.45 });
     this.people = new InstancedLayer(person, this.personMat, 4096);
     const carriage = new THREE.BoxGeometry(CAR_LENGTH, 1.0, CAR_WIDTH).translate(0, 0.5, 0);
-    this.trains = new InstancedLayer(carriage, instancedMaterial(['#c8553d', '#3d5ac8', '#3d8f5a', '#c89a3d'], { minPx: 5, size: 1, y: H.sleepers }), 64);
+    this.trains = new InstancedLayer(
+      carriage,
+      instancedMaterial(['#c8553d', '#3d5ac8', '#3d8f5a', '#c89a3d'], {
+        minPx: 5,
+        size: 1,
+        y: H.sleepers,
+      }),
+      64,
+    );
     this.cars.mesh.layers.enable(1);
-    const person3 = personModel(), car3 = carModel();
-    const peopleOpts = { paint: 'rgb' as const, walk: true, vary: [TROUSERS, SKINS, HAIRS] as [string[], string[], string[]], parts: ['#333', '#ccc', '#222', '#2a2420', '#1a1512', '#fff'] };
+    const person3 = personModel(),
+      car3 = carModel();
+    const peopleOpts = {
+      paint: 'rgb' as const,
+      walk: true,
+      vary: [TROUSERS, SKINS, HAIRS] as [string[], string[], string[]],
+      parts: ['#333', '#ccc', '#222', '#2a2420', '#1a1512', '#fff'],
+    };
     const carParts = ['#1c2733', '#161618', '#f4efe0', '#b0201c', '#a9adb2', '#e8e6dc'];
     this.me = new InstancedLayer(person3, streetMaterial(peopleOpts), 1);
     // The train you're aboard: its carriages without their roofs, to see in.
-    this.trainsOpen = new InstancedLayer(carriageModel(false), streetMaterial({ paint: 'palette', palette: TRAIN_PAINTS, parts: TRAIN_PARTS, y: H.sleepers }), 8);
+    this.trainsOpen = new InstancedLayer(
+      carriageModel(false),
+      streetMaterial({
+        paint: 'palette',
+        palette: TRAIN_PAINTS,
+        parts: TRAIN_PARTS,
+        y: H.sleepers,
+      }),
+      8,
+    );
     this.myCars = new InstancedLayer(car3, streetMaterial({ paint: 'rgb', shiny: true, parts: carParts }), 2);
     this.others = new InstancedLayer(person3, streetMaterial(peopleOpts), 64);
     this.othersCars = new InstancedLayer(car3, streetMaterial({ paint: 'rgb', shiny: true, parts: carParts }), 64);
     this.carsFar = new InstancedLayer(carModel(true), this.carMat, 2048);
     // Far off: in their light model, the game's people's height.
-    this.peopleFar = new InstancedLayer(personModel(true).scale(PERSON_HEIGHT / 0.46, PERSON_HEIGHT / 0.46, PERSON_HEIGHT / 0.46), this.personMat, 2048);
+    this.peopleFar = new InstancedLayer(
+      personModel(true).scale(PERSON_HEIGHT / 0.46, PERSON_HEIGHT / 0.46, PERSON_HEIGHT / 0.46),
+      this.personMat,
+      2048,
+    );
     for (const l of [this.me, this.myCars, this.others, this.othersCars, this.carsFar, this.peopleFar]) l.mesh.visible = false;
     this.people.mesh.layers.enable(1);
 
@@ -434,11 +514,13 @@ export class MapView {
     // The street's rebuilt from the new map when next played (or now, if playing).
     if (this.street) {
       this.stillScene.remove(this.street.group);
+      this.backScene.remove(this.street.back);
       this.street.dispose();
       this.street = null;
       if (this.game) {
         this.street = buildStreet(map, this.still);
         this.stillScene.add(this.street.group);
+        this.backScene.add(this.street.back);
         this.still.group.visible = false;
       }
     }
@@ -531,15 +613,20 @@ export class MapView {
     const fog = game ? makeFog() : null;
     this.stillScene.fog = fog;
     this.dynScene.fog = fog;
+    this.backScene.fog = fog;
     this.renderer.toneMapping = game ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.setClearColor(game ? fog!.color : COLORS.background);
     if (game) {
       if (!this.street) this.street = buildStreet(this.map, this.still);
       this.stillScene.add(this.street.group);
+      this.backScene.add(this.street.back);
       const pin = Number(new URLSearchParams(location.search).get('quality'));
       this.setStreetQuality(PINNED_QUALITY && pin >= 0 && pin <= 2 ? Math.round(pin) : this.street.quality);
-    } else if (this.street) this.stillScene.remove(this.street.group);
+    } else if (this.street) {
+      this.stillScene.remove(this.street.group);
+      this.backScene.remove(this.street.back);
+    }
     this.still.group.visible = !game;
     this.swapLooks(!!game);
     if (game && !this.crowd)
@@ -581,26 +668,66 @@ export class MapView {
   private swapLooks(street: boolean): void {
     if (!this.playLooks) {
       const signal = (c: string) => {
-        const m = streetMaterial({ paint: 'palette', post: true, parts: ['#2a3036', '#1d1f22', '#fff', '#fff', '#3f4448', '#fff'] });
+        const m = streetMaterial({
+          paint: 'palette',
+          post: true,
+          parts: ['#2a3036', '#1d1f22', '#fff', '#fff', '#3f4448', '#fff'],
+        });
         m.uniforms.uBulb.value.set(c);
         return m;
       };
       const stop = (c: string) => {
-        const m = streetMaterial({ paint: 'palette', post: true, parts: ['#333', '#1d1f22', '#fff', '#fff', '#9a9ea3', '#fff'] });
+        const m = streetMaterial({
+          paint: 'palette',
+          post: true,
+          parts: ['#333', '#1d1f22', '#fff', '#fff', '#9a9ea3', '#fff'],
+        });
         m.uniforms.uBulb.value.set(c).multiplyScalar(0.3);
         return m;
       };
       const stp = stopModel();
       this.playLooks = [
-        { layer: this.cars, geo: carModel(), mat: streetMaterial({ paint: 'hash', paints: CAR_PAINTS, shiny: true, parts: ['#1c2733', '#161618', '#f4efe0', '#b0201c', '#a9adb2', '#e8e6dc'] }) },
+        {
+          layer: this.cars,
+          geo: carModel(),
+          mat: streetMaterial({
+            paint: 'hash',
+            paints: CAR_PAINTS,
+            shiny: true,
+            parts: ['#1c2733', '#161618', '#f4efe0', '#b0201c', '#a9adb2', '#e8e6dc'],
+          }),
+        },
         {
           layer: this.people,
           geo: personModel(),
-          mat: streetMaterial({ paint: 'hash', paints: SHIRTS, walk: true, vary: [TROUSERS, SKINS, HAIRS], parts: ['#333', '#ccc', '#222', '#2a2420', '#1a1512', '#fff'] }),
+          mat: streetMaterial({
+            paint: 'hash',
+            paints: SHIRTS,
+            walk: true,
+            vary: [TROUSERS, SKINS, HAIRS],
+            parts: ['#333', '#ccc', '#222', '#2a2420', '#1a1512', '#fff'],
+          }),
         },
-        { layer: this.trains, geo: carriageModel(), mat: streetMaterial({ paint: 'palette', palette: TRAIN_PAINTS, parts: TRAIN_PARTS, y: H.sleepers }) },
-        ...this.lamps.map((layer, k) => ({ layer, geo: signalModel(k), mat: signal([LAMPS.green, LAMPS.amber, LAMPS.red][k]) })),
-        ...this.stopSigns.map((layer, k) => ({ layer, geo: stp, mat: stop([STOP_SIGN, ALL_WAY][k]) })),
+        {
+          layer: this.trains,
+          geo: carriageModel(),
+          mat: streetMaterial({
+            paint: 'palette',
+            palette: TRAIN_PAINTS,
+            parts: TRAIN_PARTS,
+            y: H.sleepers,
+          }),
+        },
+        ...this.lamps.map((layer, k) => ({
+          layer,
+          geo: signalModel(k),
+          mat: signal([LAMPS.green, LAMPS.amber, LAMPS.red][k]),
+        })),
+        ...this.stopSigns.map((layer, k) => ({
+          layer,
+          geo: stp,
+          mat: stop([STOP_SIGN, ALL_WAY][k]),
+        })),
       ];
       this.mapLooks = this.playLooks.map(({ layer }) => {
         const geo = new THREE.BufferGeometry();
@@ -623,6 +750,11 @@ export class MapView {
     this.perf.quality = q;
   }
 
+  /** The ground's height under (x, y) while playing (the hills; 0 in the towns). */
+  private groundAt(x: number, y: number): number {
+    return this.street ? this.street.groundAt(x, y) : 0;
+  }
+
   get playing(): boolean {
     return !!this.game;
   }
@@ -631,18 +763,24 @@ export class MapView {
   private aimPlay(g: Game): void {
     const b = g.body;
     const c = g.cam;
-    const tx = b.x, ty = b.y, th = b.lift + (b.mode === 'foot' ? 0.3 : b.mode === 'train' ? 1.4 : 0.5);
-    const fx = Math.sin(c.yaw), fy = Math.cos(c.yaw);
+    const tx = b.x,
+      ty = b.y,
+      th = b.lift + this.groundAt(tx, ty) + (b.mode === 'foot' ? 0.3 : b.mode === 'train' ? 1.4 : 0.5);
+    const fx = Math.sin(c.yaw),
+      fy = Math.cos(c.yaw);
     let dist = c.dist;
     const pitch = c.pitch;
     const street = this.street;
     if (street && b.mode !== 'train') {
       // Something built between them and the camera (taller than the line from their head to it, there): the camera
       // comes in, in front of it.
-      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const cp = Math.cos(pitch),
+        sp = Math.sin(pitch);
       for (let k = 1; k <= 16; k++) {
         const d = (dist * k) / 16;
-        const x = tx - fx * d * cp, y = ty - fy * d * cp, h = th + d * sp;
+        const x = tx - fx * d * cp,
+          y = ty - fy * d * cp,
+          h = th + d * sp;
         if (street.heightAt(x, y) > h - 0.12) {
           dist = Math.max(0.45, d - (dist / 16) * 1.5);
           break;
@@ -654,7 +792,10 @@ export class MapView {
     this.eye.dist = dist < this.eye.dist ? dist : this.eye.dist + (dist - this.eye.dist) * 0.08;
     dist = this.eye.dist;
     const h = dist * Math.cos(pitch);
-    this.pcam.position.set(tx - fx * h, th + dist * Math.sin(pitch), ty - fy * h);
+    const cx = tx - fx * h,
+      cy = ty - fy * h;
+    // Never under the hill behind them.
+    this.pcam.position.set(cx, Math.max(th + dist * Math.sin(pitch), this.groundAt(cx, cy) + 0.25), cy);
     this.pcam.lookAt(tx + fx * 0.6, th, ty + fy * 0.6);
     this.pcam.updateMatrixWorld();
     const m = new THREE.Matrix4().multiplyMatrices(this.pcam.projectionMatrix, this.pcam.matrixWorldInverse);
@@ -690,7 +831,7 @@ export class MapView {
       }
       this.myYaw = b.yaw;
       const g = this.myGait.update(dt, b.pace, turn, b.lift > 0.01, b.rise, crowd.durations);
-      crowd.push(Math.max(0, crowd.indexOf(g0.character.look)), b.x, b.y, Math.PI / 2 - b.yaw, b.lift, g);
+      crowd.push(Math.max(0, crowd.indexOf(g0.character.look)), b.x, b.y, Math.PI / 2 - b.yaw, b.lift + this.groundAt(b.x, b.y), g);
     } else if (b.mode === 'train' && crowd) {
       // Aboard: on the carriage's floor, walking about it.
       const dt = this.stepDt;
@@ -873,7 +1014,10 @@ export class MapView {
 
   // --- Input ---------------------------------------------------------------------------------------------------
 
-  private local(e: { clientX: number; clientY: number }): { x: number; y: number } {
+  private local(e: { clientX: number; clientY: number }): {
+    x: number;
+    y: number;
+  } {
     const r = this.canvas.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
@@ -1213,7 +1357,11 @@ export class MapView {
     this.lastHover = now;
     const p = this.playerAt(px, py, tapped ? 22 : 12);
     if (p) {
-      this.onHover({ x: px, y: py, text: `${p.name} · ${doing(p)} · ${p.town}${p.host ? ' · runs its traffic' : ''}` });
+      this.onHover({
+        x: px,
+        y: py,
+        text: `${p.name} · ${doing(p)} · ${p.town}${p.host ? ' · runs its traffic' : ''}`,
+      });
       return;
     }
     const e = this.entityAt(px, py, tapped ? 16 : 8);
@@ -1339,7 +1487,11 @@ export class MapView {
     if (!room) return null;
     const layer = f.drawn === 'car' ? room.cars : f.drawn === 'person' ? room.people : null;
     if (layer && f.slot >= 0 && f.slot < layer.n && layer.shown[f.slot]) return { x: layer.x[f.slot], y: layer.y[f.slot], live: true };
-    return { x: room.meta.ox + f.at[0], y: room.meta.oy + f.at[1], live: false };
+    return {
+      x: room.meta.ox + f.at[0],
+      y: room.meta.oy + f.at[1],
+      live: false,
+    };
   }
 
   private draw(): void {
@@ -1351,12 +1503,18 @@ export class MapView {
     for (const o of this.still.zoning) o.visible = L.zoning;
     const dim = !play && L.reach && this.world.players().length > 0;
 
+    this.folkN = 0;
+    if (play) {
+      const b = this.game!.body;
+      if (b.mode === 'foot') this.addFolk(b.x, b.y);
+    }
     this.fillEntities(dim);
     this.fillSignals(scale);
     this.fillTrains();
     this.wayMarks.update(play && this.street ? this.game : null);
     this.fillIndoors();
     this.fillPlayers(scale);
+    if (play) this.street?.doors(this.folk, this.folkN, this.eyeAt.x, this.eyeAt.y, Math.min(0.1, this.stepDt));
     if (play) this.crowd?.end();
     if (this.congestionMesh) this.congestionMesh.visible = !play;
     if (play) {
@@ -1370,6 +1528,20 @@ export class MapView {
     r.setRenderTarget(null);
     r.clear(true, true, false);
     camera.layers.set(0);
+    if (play && this.street) {
+      // The backdrop first, then the street over it (its own depth).
+      const bc = this.backCam;
+      bc.position.copy(this.pcam.position);
+      bc.quaternion.copy(this.pcam.quaternion);
+      if (bc.fov !== this.pcam.fov || bc.aspect !== this.pcam.aspect) {
+        bc.fov = this.pcam.fov;
+        bc.aspect = this.pcam.aspect;
+        bc.updateProjectionMatrix();
+      }
+      bc.updateMatrixWorld();
+      r.render(this.backScene, bc);
+      r.clearDepth();
+    }
     r.render(this.stillScene, camera);
     if (!play && L.trails && (L.cars || L.people)) this.drawTrails();
     else if (this.trailKey) this.trailKey = '';
@@ -1464,6 +1636,7 @@ export class MapView {
       let turn = people ? Math.PI / 2 - h[i] : h[i];
       let word: number;
       if (people) {
+        if (dd < 900) this.addFolk(x[i], y[i]);
         word = i;
         if (ts[i] > 0.05 && dd < n2) turn += 100;
       } else word = i * 2 + (ts[i] < SPEEDS[0].under ? 1 : 0);
@@ -1638,6 +1811,7 @@ export class MapView {
           }
           if (driving) this.othersCars.push(p.x, p.y, turn, p.rgb);
           else if (!p.ride) {
+            if (!on) this.addFolk(px, py);
             const crowd = this.crowd;
             if (crowd) {
               // Their own character; how fast they go from what they're doing (as the game guesses a remote's pace).
@@ -1653,7 +1827,7 @@ export class MapView {
               st.yaw = p.yaw;
               const pace = p.anim === 2 ? 4 : p.anim === 1 ? 2 : 0;
               const out3 = st.gait.update(dt, pace, dt > 0 ? -dy / dt : 0, !on && p.z > 0.01, on ? 0 : rise, crowd.durations);
-              crowd.push(Math.max(0, crowd.indexOf(p.look)), px, py, turn, Math.max(0, pz), out3);
+              crowd.push(Math.max(0, crowd.indexOf(p.look)), px, py, turn, Math.max(0, pz) + this.groundAt(px, py), out3);
             } else this.others.push(px, py, turn + (p.anim >= 1 && p.anim < 3 ? 100 : 0), p.rgb);
           }
           continue;

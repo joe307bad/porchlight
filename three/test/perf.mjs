@@ -31,7 +31,7 @@ function installed() {
 const JS_BUDGET = Number(process.env.JS_BUDGET ?? 8);
 const BUSY = Number(process.env.BUSY ?? 2);
 const root = fileURLToPath(new URL('..', import.meta.url));
-const server = await createServer({ root, configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)), server: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
+const server = await createServer({ root, configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)), server: { port: 5391, host: '127.0.0.1' }, logLevel: 'error' });
 await server.listen();
 const url = `${server.resolvedUrls.local[0]}?mock=1&busy=${BUSY}`;
 const browser = await chromium.launch({

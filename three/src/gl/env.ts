@@ -18,11 +18,17 @@ export const HAZE = '#c3d3e0';
 /** Where the buildings' shadows fall, a tile a texel (filled by street.ts): what moves darkens in it. */
 const noShade = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
 noShade.needsUpdate = true;
+/** The ground's height and the sun on it (terrain.ts), R and G: flat and lit until the terrain's laid. */
+const flat = new THREE.DataTexture(new Float32Array([0, 1, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
+flat.needsUpdate = true;
 
 export const ENV = {
   uShade: { value: noShade as THREE.Texture },
   /** The shade texture's county rectangle: x0, y0, width, height (tiles). */
   uShadeBox: { value: new THREE.Vector4(0, 0, 1, 1) },
+  /** The hills (terrain.ts): height (R, tiles) and how much sun reaches the ground (G), over uHeightBox. */
+  uHeight: { value: flat as THREE.Texture },
+  uHeightBox: { value: new THREE.Vector4(0, 0, 1, 1) },
   uSunDir: { value: SUN },
   uSunCol: { value: lin('#fff0d8').multiplyScalar(1.55) },
   uSkyCol: { value: lin('#9db8d6').multiplyScalar(0.62) },
@@ -48,6 +54,8 @@ export const GLSL_COMMON = /* glsl */ `
   uniform float uTime;
   uniform sampler2D uShade;
   uniform vec4 uShadeBox;
+  uniform sampler2D uHeight;
+  uniform vec4 uHeightBox;
   // How much sun reaches here: under a cloud's shadow less (set per pixel by each shader, or left full).
   float gSun = 1.0;
   float hash12(vec2 p) {
@@ -75,6 +83,13 @@ export const GLSL_COMMON = /* glsl */ `
   // In a building's shadow (baked: 0 in the open, 1 in it), at county point p.
   float buildingShade(vec2 p) {
     return texture2D(uShade, (p - uShadeBox.xy) / uShadeBox.zw).r;
+  }
+  // The ground's height at county point p (0 in the towns and along the roads, the hills between), and the sun on it
+  // (a hill's own shadow).
+  vec2 groundAt(vec2 p) {
+    vec2 uv = (p - uHeightBox.xy) / uHeightBox.zw;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec2(0.0, 1.0);
+    return texture2D(uHeight, uv).rg;
   }
   // Sun, sky and bounce on a surface of albedo a, facing n; 'ao' darkens the ambient (corners, the ground under things).
   vec3 lit(vec3 a, vec3 n, float ao) {
