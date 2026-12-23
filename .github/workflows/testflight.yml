@@ -76,6 +76,32 @@ jobs:
             echo "::notice title=TestFlight::No App Store Connect secrets here: archiving iOS and macOS unsigned, uploading nothing. See mac/README.md."
           fi
 
+      # Each run's Xcode makes an Apple Development certificate whose private key leaves with the runner; runner names
+      # repeat, and Xcode then refuses ("already has a certificate for this machine"). So the ones CI made are revoked
+      # first (only "Created via API" development certificates: never a person's own, never a distribution one).
+      - name: Clear CI's old development certificates
+        if: steps.signing.outputs.upload == 'true'
+        env:
+          KEY_PATH: ${{ steps.signing.outputs.key }}
+        run: |
+          python3 -m pip install --quiet --break-system-packages pyjwt cryptography 2>/dev/null || python3 -m pip install --quiet pyjwt cryptography
+          python3 - <<'PY'
+          import json, os, time, urllib.request, jwt
+          key = open(os.environ["KEY_PATH"]).read()
+          token = jwt.encode({"iss": os.environ["ISSUER_ID"], "iat": int(time.time()), "exp": int(time.time()) + 600, "aud": "appstoreconnect-v1"},
+                             key, algorithm="ES256", headers={"kid": os.environ["KEY_ID"], "typ": "JWT"})
+          def call(method, path):
+              req = urllib.request.Request("https://api.appstoreconnect.apple.com" + path, method=method, headers={"Authorization": f"Bearer {token}"})
+              with urllib.request.urlopen(req) as r:
+                  body = r.read()
+                  return json.loads(body) if body else None
+          for c in call("GET", "/v1/certificates?limit=200&filter[certificateType]=DEVELOPMENT,IOS_DEVELOPMENT,MAC_APP_DEVELOPMENT")["data"]:
+              a = c["attributes"]
+              if a.get("displayName") == "Created via API":
+                  call("DELETE", f"/v1/certificates/{c['id']}")
+                  print(f"revoked {c['id']} ({a['name']})")
+          PY
+
       - name: Archive
         env:
           UPLOAD: ${{ steps.signing.outputs.upload }}
