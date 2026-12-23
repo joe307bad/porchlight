@@ -39,19 +39,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # One runner for both platforms, one after the other: macOS runners are
+  # scarce, and a second job queued beside the first is often never given one.
   archive:
-    name: ${{ matrix.platform }}
+    name: iOS and macOS
     runs-on: macos-26
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [iOS, macOS]
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: mac
     env:
-      PLATFORM: ${{ matrix.platform }}
       CHANNEL: ${{ inputs.channel || 'testflight' }}
       # CFBundleVersion: unique for every run and retry, and always rising.
       BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
@@ -73,7 +70,7 @@ jobs:
             echo "Signing as team $TEAM_ID; build $BUILD_NUMBER will be uploaded."
           else
             echo "upload=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=TestFlight::No App Store Connect secrets here: archiving $PLATFORM unsigned, uploading nothing. See mac/README.md."
+            echo "::notice title=TestFlight::No App Store Connect secrets here: archiving iOS and macOS unsigned, uploading nothing. See mac/README.md."
           fi
 
       - name: Archive
@@ -82,6 +79,8 @@ jobs:
           KEY_PATH: ${{ steps.signing.outputs.key }}
         run: |
           xcodebuild -version
+          for PLATFORM in iOS macOS; do
+          echo "::group::Archive $PLATFORM"
           args=(-project PorchlightCounty.xcodeproj -scheme PorchlightCounty -configuration Release
                 -destination "generic/platform=$PLATFORM" -archivePath "build/$PLATFORM.xcarchive"
                 CURRENT_PROJECT_VERSION="$BUILD_NUMBER")
@@ -99,6 +98,8 @@ jobs:
           app=$(find "build/$PLATFORM.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -1)
           plist="$app/Info.plist"; [[ -f "$plist" ]] || plist="$app/Contents/Info.plist"
           plutil -p "$plist" | grep -E 'CFBundle(Identifier|ShortVersionString|Version)|ITSAppUses|CFBundleIcon'
+          echo "::endgroup::"
+          done
 
       - name: Upload to App Store Connect
         if: steps.signing.outputs.upload == 'true'
@@ -119,11 +120,15 @@ jobs:
           </dict>
           </plist>
           EOF
+          for PLATFORM in iOS macOS; do
+          echo "::group::Upload $PLATFORM"
           xcodebuild -exportArchive -archivePath "build/$PLATFORM.xcarchive" \
             -exportOptionsPlist build/ExportOptions.plist -exportPath "build/export-$PLATFORM" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
           echo "::notice title=TestFlight::$PLATFORM build $BUILD_NUMBER ($CHANNEL) uploaded. It shows in TestFlight once App Store Connect has processed it (usually 5 to 15 minutes)."
+          echo "::endgroup::"
+          done
 
       - name: Forget the key
         if: always()
@@ -132,9 +137,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: testflight-logs-${{ matrix.platform }}
+          name: testflight-logs
           path: |
             ~/Library/Logs/DistributionLogs
-            mac/build/export-${{ matrix.platform }}
+            mac/build/export-*
           if-no-files-found: ignore
           retention-days: 7
