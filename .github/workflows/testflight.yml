@@ -43,8 +43,11 @@ jobs:
   # scarce, and a second job queued beside the first is often never given one.
   archive:
     name: iOS and macOS
-    runs-on: macos-26
-    timeout-minutes: 75
+    # Intel: the same macOS 26 and Xcode, still building arm64 and universal
+    # apps, and far easier to get than the Apple-silicon runners (macos-26),
+    # which spent a day turning jobs away for capacity.
+    runs-on: macos-26-intel
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: mac
