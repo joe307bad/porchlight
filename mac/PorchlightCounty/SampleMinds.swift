@@ -14,6 +14,7 @@ final class SampleMinds: MindsService {
     private var order: [String] = []
     private var conversations: [String: [Message]] = [:]
     private var proofsGiven: [String: [String]] = [:]
+    private var cooldownUntil: [String: Date] = [:]
     private var counter = 0
     private var minutes = 12 * 60 + 4
 
@@ -70,7 +71,8 @@ final class SampleMinds: MindsService {
 
     func partner(_ id: String) async throws -> Partner {
         try await beat(0.2)
-        guard let p = partnersByID[id] else { throw noSuchPerson }
+        guard var p = partnersByID[id] else { throw noSuchPerson }
+        p.cooldown = max(0, Int((cooldownUntil[id]?.timeIntervalSinceNow ?? 0).rounded(.up)))
         return p
     }
 
@@ -136,18 +138,25 @@ final class SampleMinds: MindsService {
         return ConversationAnswer(messages: [mine] + replies, partner: partner)
     }
 
-    func decide(_ id: String, card cardID: String, approve: Bool) async throws -> ConversationAnswer {
+    func decide(_ id: String, card cardID: String, approve: Bool) async throws -> CardAnswer {
         guard var partner = partnersByID[id], var list = conversations[id],
               let k = list.firstIndex(where: { $0.card?.id == cardID }), var card = list[k].card else { throw noSuchPerson }
         try await beat(1.0)
         guard card.state == "open" else {
-            return ConversationAnswer(messages: [], partner: partner)
+            return CardAnswer(messages: [], card: card, partner: partner)
+        }
+        if approve, let until = cooldownUntil[id], until > .now {
+            let left = Int(until.timeIntervalSinceNow.rounded(.up))
+            throw MindsError(status: 429, message: "One plan at a time: \(partner.first) can take on another in \(left) seconds.",
+                             code: "cooldown", retryAfter: left)
         }
         var replies: [Message] = []
         if approve {
             card.state = "done"
             apply(card, to: &partner)
             partner.trust = min(100, partner.trust + 6)
+            cooldownUntil[id] = .now.addingTimeInterval(120)
+            partner.cooldown = 120
             replies.append(message("town", Self.townLine(for: card, partner: partner)))
             replies.append(message("them", "Done. I'll tell you how it goes.",
                                    choices: askChoices))
@@ -159,8 +168,7 @@ final class SampleMinds: MindsService {
         list.append(contentsOf: replies)
         conversations[id] = list
         partnersByID[id] = partner
-        // The card as it is now, then what followed.
-        return ConversationAnswer(messages: [list[k]] + replies, partner: partner)
+        return CardAnswer(messages: replies, card: card, partner: partner)
     }
 
     func awake(town: String) async throws -> [AwakeEntry] {
@@ -426,7 +434,7 @@ final class SampleMinds: MindsService {
                        money: p.money, moneyDays: p.moneyDays, pay: p.work?.pay, work: p.work,
                        happiness: Happiness(score: score, band: band(score), parts: parts),
                        doing: p.doing, clock: "12:04 pm", at: p.at,
-                       since: ISO8601DateFormatter().string(from: .now), model: nil)
+                       since: ISO8601DateFormatter().string(from: .now), model: nil, cooldown: 0)
     }
 
     // MARK: The town's people

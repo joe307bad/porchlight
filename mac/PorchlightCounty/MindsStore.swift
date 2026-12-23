@@ -92,6 +92,7 @@ final class MindsStore {
             let answer = try await service.partners()
             limit = answer.limit
             partners = answer.partners
+            partners.forEach(noteCooldown)
             loadedPartners = true
             if case .some(.partner(let id)) = sidebar, partner(id) == nil { sidebar = .people }
             if sidebar == .people, let first = partners.first, !loadedSidebarOnce { sidebar = .partner(first.id) }
@@ -195,6 +196,9 @@ final class MindsStore {
         do {
             let answer = try await service.decide(id, card: card.id, approve: approve)
             var list = conversations[id] ?? []
+            // The card as it now stands, in the message that carried it.
+            let now = answer.card ?? answer.messages.compactMap(\.card).first(where: { $0.id == card.id })
+            if let now, let k = list.firstIndex(where: { $0.card?.id == card.id }) { list[k].card = now }
             for message in answer.messages {
                 if let k = list.firstIndex(where: { $0.id == message.id }) {
                     list[k] = message
@@ -205,12 +209,19 @@ final class MindsStore {
             conversations[id] = list
             update(answer.partner)
             announce(answer.messages.filter { $0.from != "you" && $0.card?.id != card.id })
-            return answer.messages.contains { $0.card?.id == card.id }
+            return now != nil
+        } catch let e as MindsError where e.code == "cooldown" {
+            cooldownUntil[id] = .now.addingTimeInterval(Double(e.retryAfter ?? 60))
+            error = e.message
+            return true
         } catch {
             handle(error)
             return nil
         }
     }
+
+    /// When the partner can next take on a plan (from `partner.cooldown`, or a 429's `retryAfter`).
+    private(set) var cooldownUntil: [String: Date] = [:]
 
     // MARK: Pieces
 
@@ -220,6 +231,13 @@ final class MindsStore {
 
     private func update(_ partner: Partner) {
         if let k = partners.firstIndex(where: { $0.id == partner.id }) { partners[k] = partner }
+        noteCooldown(partner)
+    }
+
+    private func noteCooldown(_ partner: Partner) {
+        if let seconds = partner.cooldown {
+            cooldownUntil[partner.id] = seconds > 0 ? .now.addingTimeInterval(Double(seconds)) : nil
+        }
     }
 
     /// Says new messages aloud with VoiceOver.

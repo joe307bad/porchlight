@@ -293,9 +293,17 @@ struct CardView: View {
         switch card.state {
         case "open":
             HStack(spacing: 10) {
-                Button("Approve") { Task { await minds.decide(partnerID, card: card, approve: true) } }
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let left = Int((minds.cooldownUntil[partnerID]?.timeIntervalSince(context.date) ?? 0).rounded(.up))
+                    Button(left > 0 ? "Approve in \(Duration.seconds(left).formatted(.time(pattern: .minuteSecond)))" : "Approve") {
+                        Task { await minds.decide(partnerID, card: card, approve: true) }
+                    }
                     .buttonStyle(.borderedProminent)
+                    .disabled(left > 0)
+                    .monospacedDigit()
                     .accessibilityIdentifier("card-approve")
+                    .accessibilityHint(left > 0 ? "One plan at a time: wait \(left) seconds" : "Asks \(name) to do this")
+                }
                 Button("Not Now") { Task { await minds.decide(partnerID, card: card, approve: false) } }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("card-decline")

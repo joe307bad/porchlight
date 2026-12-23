@@ -134,6 +134,8 @@ struct Partner: Codable, Hashable, Identifiable {
     var at: [Double]?
     var since: String?
     var model: String?
+    /// Seconds until another plan can be approved.
+    var cooldown: Int?
 
     var isAwake: Bool { stage == "awake" }
     /// The first conversation is still going: not yet awake, or awake but with no goal agreed.
@@ -158,6 +160,13 @@ struct ExtractAnswer: Codable {
 
 struct ConversationAnswer: Codable {
     var messages: [Message]
+    var partner: Partner
+}
+
+/// A card's answer: what followed, the card as it now stands, and the partner.
+struct CardAnswer: Codable {
+    var messages: [Message]
+    var card: Card?
     var partner: Partner
 }
 
@@ -477,7 +486,7 @@ protocol MindsService: AnyObject {
     func release(_ id: String) async throws
     func messages(_ partner: String) async throws -> ConversationAnswer
     func send(_ partner: String, text: String?, choice: String?) async throws -> ConversationAnswer
-    func decide(_ partner: String, card: String, approve: Bool) async throws -> ConversationAnswer
+    func decide(_ partner: String, card: String, approve: Bool) async throws -> CardAnswer
     func awake(town: String) async throws -> [AwakeEntry]
 }
 
@@ -542,7 +551,7 @@ final class LiveMinds: MindsService {
         return try await call("POST", "partners/\(partner)/messages", body: Body(text: text, choice: choice))
     }
 
-    func decide(_ partner: String, card: String, approve: Bool) async throws -> ConversationAnswer {
+    func decide(_ partner: String, card: String, approve: Bool) async throws -> CardAnswer {
         struct Body: Encodable { var approve: Bool }
         return try await call("POST", "partners/\(partner)/cards/\(card)", body: Body(approve: approve))
     }
