@@ -99,11 +99,12 @@ test("a model's reply is kept word for word for the next turn; an echo of the pl
   let echo = false;
   const llm: Llm = {
     name: 'fake',
+    warm() {},
     async reply(turns) {
       seen.push(turns);
       const last = turns.at(-1)!.content;
       const said = /The voice says: "([^"]*)"/.exec(last)?.[1] ?? '';
-      const raw = JSON.stringify({ say: echo ? said : 'Who is that?', facts: ['now'] });
+      const raw = JSON.stringify({ say: echo ? said : 'Who is that?' });
       return { data: JSON.parse(raw), raw };
     },
   };
@@ -114,8 +115,11 @@ test("a model's reply is kept word for word for the next turn; an echo of the pl
   // The second call gave back the first exchange exactly as it was.
   const firstAsked = seen[0].at(-1)!.content;
   assert.equal(seen[1][1].content, firstAsked);
-  assert.equal(seen[1][2].content, JSON.stringify({ say: 'Who is that?', facts: ['now'] }));
+  assert.equal(seen[1][2].content, JSON.stringify({ say: 'Who is that?' }));
   echo = true;
+  // A turn tells it only the facts that changed: none, here.
+  assert.ok(seen[0].at(-1)!.content.includes('[now]'));
+  assert.ok(!seen[1].at(-1)!.content.includes('[now]'));
   const out = await reply(llm, m, bond, 'Town', { text: 'I can see your whole life from outside your town' });
   assert.notEqual(out.at(-1)!.text, 'I can see your whole life from outside your town');
   assert.equal(out.at(-1)!.raw, undefined);
