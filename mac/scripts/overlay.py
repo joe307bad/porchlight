@@ -10,6 +10,10 @@ caption k where hue k first shows. (The simulator's frames can reach the recorde
 goes on, so the wall clock alone can't place them; the clock is only the fallback.) The screen's corners are then
 rounded, which hides the square.
 
+Slow motion: the tour may run the app several times slower than life (its "speed" event, k), so that a Mac without a
+GPU still records many frames of each animation. The recording is sped back up k times here, into a 60 fps video.
+Everything found in the recording (sync marks, stillness) is in its own time, and becomes video time on division by k.
+
 The captions and the corner mask are PNGs drawn by render-overlays.swift (AppKit, in the system font), so ffmpeg
 needs no text filters of its own: only crop, overlay, pad and scale, which every build has.
 """
@@ -26,6 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LEAD_IN, LEAD_OUT = 1.0, 1.5  # seconds kept before the first caption and after the tour's end
 HOLD = 2.5  # the longest the screen stays still in the video (the tour's own pauses); waits beyond it are cut
 HUES = 9  # the app's sync mark cycles through this many hues (DemoMode.swift, syncHue)
+FPS = 60
 
 
 def probe(video):
@@ -89,10 +94,11 @@ def changes(video):
     return [float(m) for m in re.findall(rb"pts_time:\s*([0-9.]+)", run.stderr)]
 
 
-def cuts_for(times, start, length):
-    """Where the screen sat still longer than HOLD, in the trimmed video's time: keep HOLD of it, cut the rest. XCUITest
-    waits for the app to settle before each touch, and on a slow Mac that wait shows as the screen standing still."""
-    t = [x - start for x in times if start <= x <= start + length] + [length]
+def cuts_for(times, start, length, k):
+    """Where the screen sat still longer than HOLD, in the trimmed, sped-up video's time: keep HOLD of it, cut the
+    rest. XCUITest waits for the app to settle before each touch, and on a slow Mac that wait shows as the screen
+    standing still. `times`, `start` and `length` are the recording's; k is the speed-up."""
+    t = [(x - start) / k for x in times if start <= x <= start + length] + [length / k]
     return [(a + HOLD, b) for a, b in zip(t, t[1:]) if b - a > HOLD]
 
 
@@ -126,6 +132,7 @@ def main():
     if not screen or not captions:
         sys.exit("overlay: no tour events in the log")
     scale = vw / screen["w"]
+    pace = float(next((e["k"] for e in evs if e["kind"] == "speed"), 1)) or 1.0
 
     # Each caption's moment in the video: its sync mark, or failing that the clock, measured from the nearest
     # caption before it that was found (or from when the recording started).
@@ -141,10 +148,11 @@ def main():
         else:
             at.append(c["t"] - zero)
     finish = at[-1] + ((end["t"] - captions[-1]["t"]) if end else 3.0)
-    start = max(0.0, at[0] - LEAD_IN)
-    length = min(duration - start, finish - start + LEAD_OUT)
-    cuts = cuts_for(changes(args.video), start, length)
-    print(f"overlay: {length:.1f} s of tour, {sum(b - a for a, b in cuts):.1f} s of it waiting, cut")
+    start = max(0.0, at[0] - LEAD_IN * pace)
+    length = min(duration - start, finish - start + LEAD_OUT * pace)
+    cuts = cuts_for(changes(args.video), start, length, pace)
+    print(f"overlay: {length:.1f} s recorded at 1/{pace:g} speed, {length / pace:.1f} s sped up, "
+          f"{sum(b - a for a, b in cuts):.1f} s of it waiting, cut")
 
     band = int(vh * 0.16) // 2 * 2
     margin = int(vw * 0.05) // 2 * 2
@@ -167,16 +175,16 @@ def main():
     W, H = vw + 2 * margin, vh + margin + band + margin
     keep = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in cuts) or "0"
     chain = [
-        f"[0:v]fps=30,select='not({keep})',setpts=N/30/TB[s0]",
+        f"[0:v]setpts=(PTS-STARTPTS)/{pace:g},fps={FPS},select='not({keep})',setpts=N/{FPS}/TB[s0]",
         "[s0][1:v]overlay=x=0:y=0[s1]",
         f"[s1]pad=w={W}:h={H}:x={margin}:y={margin}:color=0x101114[v0]",
     ]
     n = 0
-    total = remap(length, cuts)
-    for k in range(len(captions)):
-        a = remap(at[k] - start, cuts)
-        b = remap(at[k + 1] - start, cuts) if k + 1 < len(captions) else total
-        chain.append(f"[v{n}][{k + 2}:v]overlay=x={margin}:y={margin + vh}:enable='between(t,{a:.3f},{b:.3f})'[v{n + 1}]")
+    total = remap(length / pace, cuts)
+    for i in range(len(captions)):
+        a = remap((at[i] - start) / pace, cuts)
+        b = remap((at[i + 1] - start) / pace, cuts) if i + 1 < len(captions) else total
+        chain.append(f"[v{n}][{i + 2}:v]overlay=x={margin}:y={margin + vh}:enable='between(t,{a:.3f},{b:.3f})'[v{n + 1}]")
         n += 1
     chain.append(f"[v{n}]scale=-2:'min(1920,ih)':flags=lanczos,format=yuv420p[out]")
 
@@ -184,7 +192,7 @@ def main():
     with open(graph, "w") as f:
         f.write(";\n".join(chain))
     subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-/filter_complex", graph, "-map", "[out]",
-                    "-t", f"{total:.3f}", "-r", "30", *encoder(), "-movflags", "+faststart", args.out], check=True)
+                    "-t", f"{total:.3f}", "-r", str(FPS), *encoder(), "-movflags", "+faststart", args.out], check=True)
 
 
 if __name__ == "__main__":

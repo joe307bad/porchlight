@@ -5,6 +5,7 @@
 #   mac/scripts/record-demo.sh                   # writes mac/build/demo/porchlight-county-hig.mp4
 #   mac/scripts/record-demo.sh out.mp4
 #   DEVICE="iPhone 17 Pro" mac/scripts/record-demo.sh
+#   SLOW=1 mac/scripts/record-demo.sh            # in real time (fine on a Mac with a GPU)
 #
 # Needs Xcode 26 (with an iOS 26 simulator), ffmpeg (brew install ffmpeg) and python3.
 #
@@ -12,7 +13,12 @@
 # build/demo/events.jsonl as it goes. The simulator shares the Mac's clock, so once we know when the recording's
 # first frame was, overlay.py can put each indicator on the right frame. This script also watches that file while
 # the test runs, to switch the simulator to Dark Mode when the tour asks (only simctl can).
+#
+# Slow motion: a Mac without a GPU (a CI runner) renders the simulator at a few frames a second, so the tour runs the
+# app SLOW times slower than life (4 unless set: its animations, its pauses and its drags), and overlay.py speeds the
+# recording back up as many times, into a 60 fps video. Each animation then gets SLOW times the frames.
 set -euo pipefail
+slow="${SLOW:-4}"
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 out="${1:-$here/build/demo/porchlight-county-hig.mp4}"
@@ -113,7 +119,7 @@ watch_events </dev/null >>"$work/watch.log" 2>&1 &
 watcher=$!
 
 set +e
-TEST_RUNNER_HIGDEMO_LOG="$work/events.jsonl" xcodebuild test-without-building \
+TEST_RUNNER_HIGDEMO_LOG="$work/events.jsonl" TEST_RUNNER_HIGDEMO_SLOW="$slow" xcodebuild test-without-building \
   -project "$here/PorchlightCounty.xcodeproj" -scheme PorchlightCounty \
   -destination "id=$udid" -derivedDataPath "$derived" \
   -only-testing:PorchlightCountyUITests/HIGTourTests/testHIGTour 2>&1 | tee "$work/test.log" | grep -E "HIGDEMO|error|Test Case|\*\*"

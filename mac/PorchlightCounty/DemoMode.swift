@@ -12,6 +12,9 @@ import UIKit.UIGestureRecognizerSubclass
 /// - **A sync mark**: a small square in the screen's top-left corner, a different hue for each caption the tour has
 ///   logged so far. overlay.py finds the frame each hue first shows on and starts that caption there; the finished
 ///   video rounds the screen's corners, which hides the square.
+/// - **Slow motion**, when the tour asks for it (`Presentation.slow`): every window's Core Animation clock runs that
+///   many times slower (UIKit's transitions, sheets, the keyboard, refreshing), and so do the app's own SwiftUI
+///   animations (`Animation.paced`), so a slow Mac's few frames a second become many per second of the sped-up video.
 @MainActor
 enum DemoMode {
     static let log = ProcessInfo.processInfo.environment["HIGDEMO_LOG"].flatMap { $0.isEmpty ? nil : $0 }
@@ -33,6 +36,7 @@ enum DemoMode {
         window.isHidden = false
         overlay = window
         self.scene = scene
+        tick()
 
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
             MainActor.assumeIsolated { tick() }
@@ -43,6 +47,8 @@ enum DemoMode {
     /// and the log for captions.
     private static func tick() {
         guard let log, let scene else { return }
+        let speed = Float(1 / Presentation.slow)
+        for w in scene.windows where w.layer.speed != speed { w.layer.speed = speed }
         for w in scene.windows where w !== overlay && !(w.gestureRecognizers ?? []).contains(where: { $0 is TouchObserver }) {
             w.addGestureRecognizer(TouchObserver(model: model))
         }
@@ -81,7 +87,7 @@ struct DemoOverlay: View {
             }
         }
         .ignoresSafeArea()
-        .animation(.easeOut(duration: 0.25), value: model.touches.count)
+        .animation(.easeOut(duration: 0.25).paced, value: model.touches.count)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -144,7 +150,7 @@ final class TouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
         let ids = touches.map(ObjectIdentifier.init)
         let model = model
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(300))
+            try? await Task.sleep(for: .milliseconds(300 * Presentation.slow))
             for id in ids { model.touches[id] = nil }
         }
         state = .failed

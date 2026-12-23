@@ -112,7 +112,7 @@ enum CountySource {
         switch self {
         case .sample:
             // A beat, so pulling to refresh looks like what it is.
-            try await Task.sleep(for: .milliseconds(600))
+            try await Task.sleep(for: .milliseconds(600 * Presentation.slow))
             guard let url = Bundle.main.url(forResource: "SampleCounty", withExtension: "json") else { throw CountyError.noSample }
             return try JSONDecoder().decode(CountyMap.self, from: Data(contentsOf: url))
 
