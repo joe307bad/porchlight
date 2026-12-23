@@ -72,7 +72,8 @@ struct ChatView: View {
             PartnerDetail(partnerID: partnerID)
         }
         .task(id: partnerID) {
-            if messages.isEmpty { await minds.loadConversation(partnerID) }
+            // Always, as the chat opens: the server starts reading ahead from this call, so replies come quickly.
+            await minds.loadConversation(partnerID, quietly: !messages.isEmpty)
             // Their day goes on: where they are and what they're doing, every half minute while the chat is open.
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))

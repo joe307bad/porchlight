@@ -432,6 +432,7 @@ struct PersonCard: View {
         .frame(minWidth: 400, minHeight: 520)
         #endif
         .task {
+            // As the card opens (the server reads ahead from this call), not only when it's needed.
             if let d = try? await minds.service.person(person.id, town: person.town) { detail = d }
         }
     }
