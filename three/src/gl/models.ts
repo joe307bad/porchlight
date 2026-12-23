@@ -95,9 +95,21 @@ class ModelBuilder {
 
 const M = () => new THREE.Matrix4();
 
-/** A car: 1.1 by 0.45 tiles, 0.37 tall. Paint, glass (1), tyres (2), headlamps (3), tail lamps (4), bumpers (5). */
-export function carModel(): THREE.BufferGeometry {
+/**
+ * A car: 1.1 by 0.45 tiles, 0.37 tall. Paint, glass (1), tyres (2), headlamps (3), tail lamps (4), hubs (5), plates (6).
+ * `far`: the same shape in a tenth of the triangles (past 45 tiles, where wheels are a dark band).
+ */
+export function carModel(far = false): THREE.BufferGeometry {
   const b = new ModelBuilder();
+  if (far) {
+    b.shadow(0.66, 0.31);
+    b.box(-0.55, 0.55, 0.03, 0.12, -0.2, 0.2, 2);
+    b.hull([-0.55, 0.55, -0.215, 0.215], [-0.56, 0.56, -0.225, 0.225], 0.1, 0.22, 0, 0);
+    b.hull([-0.37, 0.17, -0.215, 0.215], [-0.27, 0.0, -0.18, 0.18], 0.22, 0.37, 1, 0);
+    b.box(0.556, 0.565, 0.13, 0.17, -0.2, 0.2, PART.front);
+    b.box(-0.565, -0.556, 0.15, 0.19, -0.21, 0.21, PART.back);
+    return b.build();
+  }
   b.shadow(0.66, 0.31);
   // Body: sills to shoulders, a little narrower at the bottom; the bonnet and boot on it.
   b.hull([-0.55, 0.55, -0.215, 0.215], [-0.56, 0.56, -0.225, 0.225], 0.055, 0.19, 0, 0);
@@ -109,8 +121,8 @@ export function carModel(): THREE.BufferGeometry {
   // Pillars between the side windows.
   b.box(-0.11, -0.085, 0.2, 0.36, -0.205, 0.205, 0);
   // Wheels (their arches dark), lamps, bumpers.
-  const wheel = new THREE.CylinderGeometry(0.088, 0.088, 0.07, 12).rotateX(Math.PI / 2);
-  const hub = new THREE.CylinderGeometry(0.05, 0.05, 0.074, 10).rotateX(Math.PI / 2);
+  const wheel = new THREE.CylinderGeometry(0.088, 0.088, 0.07, 10).rotateX(Math.PI / 2);
+  const hub = new THREE.CylinderGeometry(0.05, 0.05, 0.074, 6).rotateX(Math.PI / 2);
   for (const x of [-0.34, 0.34])
     for (const z of [-0.19, 0.19]) {
       b.add(wheel, M().makeTranslation(x, 0.088, z), 2);
@@ -133,8 +145,16 @@ export function carModel(): THREE.BufferGeometry {
  * A person 0.45 tiles tall: shirt (paint), trousers (1), skin (2), hair (3), shoes (4). aLimb: ±1 the legs, ±2 the
  * arms (each swinging against the leg on its side).
  */
-export function personModel(): THREE.BufferGeometry {
+export function personModel(far = false): THREE.BufferGeometry {
   const b = new ModelBuilder();
+  if (far) {
+    // Past 30 tiles: legs, body, head as three boxes (no limbs to swing).
+    b.shadow(0.1, 0.1);
+    b.box(-0.024, 0.024, 0.0, 0.215, -0.055, 0.055, 1);
+    b.hull([-0.036, 0.036, -0.065, 0.065], [-0.034, 0.034, -0.07, 0.07], 0.2, 0.36, 0, 0);
+    b.box(-0.04, 0.045, 0.37, 0.46, -0.04, 0.04, 2);
+    return b.build();
+  }
   b.shadow(0.1, 0.1);
   for (const side of [1, -1]) {
     const z = side * 0.03;
@@ -320,6 +340,7 @@ export function streetMaterial(o: StreetOpts): THREE.ShaderMaterial {
       varying float vPart;
       varying float vLit;
       varying vec3 vRaw;
+      varying float vSun;
       #include <fog_pars_vertex>
       void main() {
         #ifdef POST
@@ -393,6 +414,8 @@ export function streetMaterial(o: StreetOpts): THREE.ShaderMaterial {
           vLit = 0.0;
         #endif
         vec3 world = vec3(aInst.x + w.x, uY + w.y, aInst.y + w.z);
+        // In a building's shadow, or a cloud's: where it stands (a little up the thing, a little less).
+        vSun = cloudSun(aInst.xy) * (1.0 - 0.8 * buildingShade(aInst.xy) * (1.0 - smoothstep(0.6, 2.5, w.y)));
         vW = world;
         vec4 mvPosition = viewMatrix * vec4(world, 1.0);
         gl_Position = projectionMatrix * mvPosition;
@@ -409,13 +432,20 @@ export function streetMaterial(o: StreetOpts): THREE.ShaderMaterial {
       varying float vPart;
       varying float vLit;
       varying vec3 vRaw;
+      varying float vSun;
       #include <fog_pars_fragment>
       void main() {
         int part = int(vPart + 0.5);
         vec3 n = normalize(vN);
         vec3 v = normalize(cameraPosition - vW);
         float alpha = 1.0;
+        gSun = vSun;
         vec3 col;
+        #ifdef TREE
+          // Close to the camera (it's in among the leaves): thinned away, a dither, not a wall of green.
+          float near = length(cameraPosition - vW);
+          if (near < 1.6 && hash12(gl_FragCoord.xy) > (near - 0.5) / 1.1) discard;
+        #endif
         if (part == 7) {
           // The shadow: darkest under the middle, gone at the quad's edge.
           float d = length(vRaw.xz);
@@ -426,8 +456,8 @@ export function streetMaterial(o: StreetOpts): THREE.ShaderMaterial {
           col = lit(vAlb, n, ao);
           float fres = pow(1.0 - max(dot(n, v), 0.0), 3.0);
           #ifdef SHINY
-            if (part == 0) col += skyIn(reflect(-v, n)) * (0.06 + 0.35 * fres) + uSunCol * glint(n, v, 60.0) * 0.5;
-            if (part == 1) col = mix(vAlb * 0.25, skyIn(reflect(-v, n)) * 0.9, 0.2 + 0.7 * fres) + uSunCol * glint(n, v, 120.0);
+            if (part == 0) col += skyIn(reflect(-v, n)) * (0.06 + 0.35 * fres) + uSunCol * glint(n, v, 60.0) * 0.5 * gSun;
+            if (part == 1) col = mix(vAlb * 0.25, skyIn(reflect(-v, n)) * 0.9, 0.2 + 0.7 * fres) + uSunCol * glint(n, v, 120.0) * gSun;
           #else
             if (part == 1 && vAlb.b > vAlb.r * 1.5) col = mix(vAlb * 0.4, skyIn(reflect(-v, n)), 0.3 + 0.6 * fres);
           #endif

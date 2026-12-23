@@ -29,7 +29,7 @@ const PAVEMENT = '#a6a298';
 const KERB = '#c9c5bb';
 
 // --- What a building is made of, by style (aStyle; the building shader's windows and detail follow it) ---
-const S = { flat: 0, pitched: 1, house: 2, brick: 3, shop: 4, office: 5, shed: 6, civic: 7, plain: 8 } as const;
+const S = { flat: 0, pitched: 1, house: 2, brick: 3, shop: 4, office: 5, shed: 6, civic: 7, plain: 8, awning: 9 } as const;
 const SIDING = ['#e8e2d4', '#d9d2c0', '#c9d3d6', '#e6d7b8', '#b9c4b2', '#d8c3a5', '#f0ece2', '#a9b7c2', '#e2cfc0', '#c8c0b0'];
 const BRICK = ['#8a4a36', '#9c5a40', '#7a4434', '#a8644a', '#8f5c48', '#6f4a3c'];
 const STUCCO = ['#d8cdb5', '#e3d8c2', '#cbbfa6', '#e8e0d0', '#c2b59a', '#d6c6b0'];
@@ -37,6 +37,7 @@ const OFFICE = ['#5d6f7d', '#6b7680', '#4f6070', '#707a84'];
 const SHED = ['#a3a6a3', '#8f9a9e', '#b5ae9c', '#9aa39a', '#a89f90'];
 const STONE = ['#b8b0a0', '#c4bba8', '#a9a291'];
 const ROOF_PITCHED = ['#4a4b50', '#5b3f33', '#8a4b34', '#4f5865', '#3d3d40', '#6a5a4c', '#7a4030'];
+const AWNINGS = ['#2f5d3a', '#7a2230', '#24395e', '#a0522d', '#3a3a3a', '#8a6d1f'];
 const DOORS = ['#5a2e22', '#2e3f5a', '#3d5a3a', '#e8e4da', '#7a2a2a', '#2a2a2a', '#8a6a3a'];
 const ROOF_FLAT = ['#7a7873', '#8a8780', '#6c6a66', '#5f5e5b'];
 
@@ -184,6 +185,7 @@ function grassMaterial(tint: string, y = 0, fields = false): THREE.ShaderMateria
         #endif
         a *= 0.88 + 0.16 * mid;
         a *= mix(0.85 + 0.3 * fine, 1.0, far);
+        gSun = cloudSun(p);
         vec3 col = lit(a, vec3(0.0, 1.0, 0.0), 1.0);
         gl_FragColor = vec4(col, 1.0);
         ${GLSL_OUT}
@@ -239,6 +241,7 @@ function surfaceMaterial(grain = 1): THREE.ShaderMaterial {
           float joint = 1.0 - smoothstep(0.44, 0.48, max(g.x, g.y));
           a *= mix(1.0, 0.88 + 0.12 * joint, 1.0 - far);
         }
+        gSun = cloudSun(p);
         vec3 col = lit(a, vec3(0.0, 1.0, 0.0), 1.0);
         gl_FragColor = vec4(col, 1.0);
         ${GLSL_OUT}
@@ -295,6 +298,7 @@ function buildingMaterial(): THREE.ShaderMaterial {
 
       void main() {
         vec3 v = normalize(cameraPosition - vW);
+        gSun = cloudSun(vW.xz);
         // Seen from either side (eaves from below): lit as the side facing the eye.
         vec3 n = normalize(vN);
         if (dot(n, v) < 0.0) n = -n;
@@ -303,7 +307,12 @@ function buildingMaterial(): THREE.ShaderMaterial {
         vec3 col;
         float px = fwidth(vW.x) + fwidth(vW.y) + fwidth(vW.z);
         float detail = 1.0 - smoothstep(0.025, 0.08, px);
-        if (style <= 1 || style == 8) {
+        if (style == 9) {
+          // An awning: stripes of its colour and white, across it.
+          a = mix(vec3(0.85, 0.84, 0.8), a, step(0.5, fract(vWall.x * 3.0)));
+          col = lit(a, n, 1.0);
+          gl_FragColor = vec4(col, 1.0);
+        } else if (style <= 1 || style == 8) {
           // Roofs: shingles in rows down the slope; flat ones gravel; plain boxes as they are.
           if (style == 1) a *= mix(1.0, 0.86 + 0.14 * step(0.22, fract(vW.y * 16.0 + hash12(floor(vW.xz * 6.0)) * 0.3)), detail);
           if (style == 0) a *= mix(1.0, 0.85 + 0.3 * vnoise(vW.xz * 18.0), detail) * (0.9 + 0.2 * vnoise(vW.xz * 1.3));
@@ -513,6 +522,12 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     });
     return m;
   };
+  /** A mesh whose material others share: its geometry disposed with it, the material once, elsewhere. */
+  const shared = <T extends THREE.Mesh>(m: T): T => {
+    m.geometry.computeBoundingSphere();
+    disposers.push(() => m.geometry.dispose());
+    return m;
+  };
   const b = still.bounds;
   const grid = new Grid(b.x0 - 200, b.y0 - 200, b.x1 + 200, b.y1 + 200);
 
@@ -580,9 +595,15 @@ export function buildStreet(map: CountyMap, still: Still): Street {
 
   // Streets: pavement and kerb under each (but paths), the asphalt, then its markings; zebra crossings at junctions.
   {
-    const under = new RibbonBuilder();
-    const top = new RibbonBuilder();
-    const marks = new RibbonBuilder();
+    // A set of builders a town (so a town behind the camera, or past the haze, isn't drawn), and one for the county's.
+    const sets = new Map<string, { under: RibbonBuilder; top: RibbonBuilder; marks: RibbonBuilder }>();
+    const setFor = (key: string) => {
+      let r = sets.get(key);
+      if (!r) sets.set(key, (r = { under: new RibbonBuilder(), top: new RibbonBuilder(), marks: new RibbonBuilder() }));
+      return r;
+    };
+    let { under, top, marks } = setFor('');
+    const use = (key: string) => ({ under, top, marks } = setFor(key));
     const white = C('#e6e4dc'), yellow = C('#d9b23a');
     // How many street ends meet at each point: junctions are where three or more do.
     const ends = new Map<string, number>();
@@ -600,6 +621,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
       }
     for (const t of map.towns)
       for (const r of t.roads ?? []) {
+        use(t.key);
         const kind = Math.max(0, Math.min(2, r[0]));
         const width = r[1];
         const pts: number[] = [];
@@ -615,8 +637,8 @@ export function buildStreet(map: CountyMap, still: Still): Street {
         const y = [0.03, 0.025, 0.02][kind] + Y.marks;
         // Markings: on main roads a double yellow line, lanes dashed, the edges white; on streets a dashed centre.
         if (kind === 0) {
-          marks.line(offsetLine(pts, 0.05), 0.016, 0, y, yellow, true);
-          marks.line(offsetLine(pts, -0.05), 0.016, 0, y, yellow, true);
+          marks.line(offsetLine(pts, 0.05), 0.016, 0, y, yellow, false);
+          marks.line(offsetLine(pts, -0.05), 0.016, 0, y, yellow, false);
           if (width >= 2.4) for (const d of [width / 4, -width / 4]) dashes(marks, offsetLine(pts, d), 0.018, y, white, 0.75, 1.1, 1.6);
           for (const d of [width / 2 - 0.1, -(width / 2 - 0.1)]) dashes(marks, offsetLine(pts, d), 0.018, y, white, 1e9, 0, width / 2 + 0.3);
         } else if (kind === 1 && width >= 1.4) dashes(marks, pts, 0.016, y, white, 0.6, 0.8, 1.2);
@@ -641,6 +663,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
       }
     for (const t of map.towns)
       for (const r of t.roundabouts ?? []) {
+        use(t.key);
         if (r.length < 3 || !(r[2] > 0)) continue;
         const x = t.x0 + r[0], y = t.y0 + r[1], rad = r[2];
         under.disc(x, y, rad + 1.5, 0, Y.pavement, C(PAVEMENT), 32);
@@ -651,6 +674,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
         grid.rect(x - rad - 1, y - rad - 1, x + rad + 1, y + rad + 1, G.road);
       }
     // Highways: wide asphalt, shoulders, lanes.
+    use('');
     for (const h of map.highways) {
       top.line(h, 1.3, 0, 0.008, C('#6b6a64'));
       top.line(h, 1.15, 0, 0.009, C(ASPHALT[0]));
@@ -658,8 +682,15 @@ export function buildStreet(map: CountyMap, still: Still): Street {
       for (const d of [1.0, -1.0]) dashes(marks, offsetLine(h, d), 0.025, 0.009 + Y.marks, white, 1e9, 0, 0);
       dashes(marks, h, 0.022, 0.009 + Y.marks, white, 1.2, 2.0, 0);
     }
-    for (const rb of [under, top]) if (!rb.empty) group.add(own(new THREE.Mesh(rb.build(), surfaceMaterial())));
-    if (!marks.empty) group.add(own(new THREE.Mesh(marks.build(), surfaceMaterial(0.5))));
+    const ground = surfaceMaterial(), paint = surfaceMaterial(0.5);
+    disposers.push(() => {
+      ground.dispose();
+      paint.dispose();
+    });
+    for (const set of sets.values()) {
+      for (const rb of [set.under, set.top]) if (!rb.empty) group.add(shared(new THREE.Mesh(rb.build(), ground)));
+      if (!set.marks.empty) group.add(shared(new THREE.Mesh(set.marks.build(), paint)));
+    }
   }
 
   // The railway: ballast, sleepers, two steel rails; a shelter at each station.
@@ -744,6 +775,8 @@ export function buildStreet(map: CountyMap, still: Still): Street {
   // Buildings, and their shadows on the ground (the sun doesn't move: worked out once).
   const shadowPos: number[] = [];
   const aoPos: number[] = [], aoA: number[] = [];
+  const hulls: number[][] = [];
+  const fences: number[] = [];
   const sx = -SUN.x / SUN.y, sz = -SUN.z / SUN.y;
   const free = (x: number, y: number, keep: number) => (grid.get(x, y) & keep) === 0;
   /** Inside a building's own footprint (not the margin the grid keeps round it). */
@@ -755,6 +788,21 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     return false;
   };
   const parked: number[] = [];
+  /** The side of a footprint facing the nearest street (its middle and outward normal), or null if none is near. */
+  const streetSide = (ax: number, az: number, bx: number, bz: number): [number, number, number, number] | null => {
+    const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+    const sides: [number, number, number, number][] = [
+      [mx, az, 0, -1],
+      [mx, bz, 0, 1],
+      [ax, mz, -1, 0],
+      [bx, mz, 1, 0],
+    ];
+    for (let reach = 0.8; reach <= 4; reach += 0.8) {
+      const hit = sides.find(([x, z, nx, nz]) => (grid.get(x + nx * reach, z + nz * reach) & (G.road | G.verge)) !== 0);
+      if (hit) return hit;
+    }
+    return null;
+  };
   const tops = new Map<string, Float32Array>();
   for (const t of map.towns) {
     const roofs = still.roofs.get(t.key);
@@ -786,21 +834,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
         w.gable(ax, az, bx, bz, wh, wallC, r2 < 0.3 ? S.brick : S.house, C(pick(ROOF_PITCHED, r2)));
         top = wh + Math.min(bx - ax, bz - az) * 0.36;
         // The front door, on the side nearest the street, with a step.
-        const mx = (ax + bx) / 2, mz = (az + bz) / 2;
-        const sides: [number, number, number, number][] = [
-          [mx, az, 0, -1],
-          [mx, bz, 0, 1],
-          [ax, mz, -1, 0],
-          [bx, mz, 1, 0],
-        ];
-        let door = sides[1];
-        for (let reach = 0.8; reach <= 4; reach += 0.8) {
-          const hit = sides.find(([x, z, nx, nz]) => (grid.get(x + nx * reach, z + nz * reach) & (G.road | G.verge)) !== 0);
-          if (hit) {
-            door = hit;
-            break;
-          }
-        }
+        const door = streetSide(ax, az, bx, bz) ?? ([(ax + bx) / 2, bz, 0, 1] as [number, number, number, number]);
         {
           const [x, z, nx, nz] = door;
           const tx = -nz, tz = nx;
@@ -810,6 +844,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
           const fx0 = x - tx * 0.2, fz0 = z - tz * 0.2, fx1 = x + tx * 0.2 + nx * 0.22, fz1 = z + tz * 0.2 + nz * 0.22;
           w.box(Math.min(fx0, fx1), Math.min(fz0, fz1), Math.max(fx0, fx1), Math.max(fz0, fz1), 0, 0.05, C('#b5b0a6'), S.plain, C('#b5b0a6'), S.plain);
         }
+        const parkedBefore = parked.length;
         // A driveway beside it, from the street, with the car on it (on some).
         if (r1 < 0.6) {
           const [x, z, nx, nz] = door;
@@ -843,6 +878,36 @@ export function buildStreet(map: CountyMap, still: Still): Street {
             break;
           }
         }
+        // A picket fence along the front, where the lawn meets the pavement: a gap for the path and the drive.
+        if (r2 > 0.15) {
+          const [x, z, nx, nz] = door;
+          let reach = 0;
+          for (let d = 0.3; d < 5; d += 0.15)
+            if ((grid.get(x + nx * d, z + nz * d) & (G.road | G.verge)) !== 0) {
+              reach = d;
+              break;
+            }
+          if (reach > 0.7) {
+            const tx = -nz, tz = nx;
+            const halfT = (Math.abs(tx) > 0.5 ? bx - ax : bz - az) / 2 + 0.9;
+            const fx = x + nx * (reach - 0.15), fz = z + nz * (reach - 0.15);
+            for (const [u0, u1] of [
+              [-halfT, -0.25],
+              [0.25, halfT],
+            ]) {
+              // Not across a driveway (paved there: the grid doesn't know, so look for the car).
+              let a0 = u0, a1 = u1;
+              for (let k = parked.length - 4; k >= parkedBefore; k -= 4) {
+                const pu = (parked[k] - x) * tx + (parked[k + 1] - z) * tz;
+                if (pu > a0 && pu < a1) {
+                  if (pu - a0 > a1 - pu) a1 = Math.min(a1, pu - 0.45);
+                  else a0 = Math.max(a0, pu + 0.45);
+                }
+              }
+              if (a1 - a0 > 0.3) fences.push(fx + tx * a0, fz + tz * a0, fx + tx * a1, fz + tz * a1);
+            }
+          }
+        }
         // A chimney, on some.
         if (r1 > 0.45) {
           const cx = ax + (bx - ax) * (0.25 + 0.5 * r2), cz = az + (bz - az) * 0.3;
@@ -859,6 +924,30 @@ export function buildStreet(map: CountyMap, still: Still): Street {
           w.gable(ax, az, bx, bz, h, wallC, S.plain, C(pick(SHED, r2)).multiplyScalar(0.8), 0.12);
         } else {
           w.box(ax, az, bx, bz, 0, h, wallC, style, roofC);
+          // Shops: an awning over the windows on the street side.
+          if (style === S.shop) {
+            const side = streetSide(ax, az, bx, bz);
+            if (side) {
+              const [x, z, nx, nz] = side;
+              const tx = -nz, tz = nx;
+              const half = (Math.abs(tx) > 0.5 ? bx - ax : bz - az) / 2 - 0.12;
+              const out = 0.38, y0 = 0.6, y1 = 0.47;
+              const ac = C(pick(AWNINGS, r2));
+              w.quad(
+                [x - tx * half + nx * 0.01, y0, z - tz * half + nz * 0.01],
+                [x + tx * half + nx * 0.01, y0, z + tz * half + nz * 0.01],
+                [x + tx * half + nx * out, y1, z + tz * half + nz * out],
+                [x - tx * half + nx * out, y1, z - tz * half + nz * out],
+                [nx * 0.3, 0.95, nz * 0.3],
+                ac,
+                S.awning,
+                0,
+                half * 2,
+                half * 2,
+                1,
+              );
+            }
+          }
           // A parapet's lip, and plant on bigger roofs.
           if (area > 20) {
             const ux = ax + (bx - ax) * (0.2 + 0.3 * r1), uz = az + (bz - az) * (0.25 + 0.3 * r2);
@@ -889,6 +978,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
       const dx = sx * top, dz = sz * top;
       const hp = hull([ax, az, bx, az, bx, bz, ax, bz, ax + dx, az + dz, bx + dx, az + dz, bx + dx, bz + dz, ax + dx, bz + dz]);
       for (let k = 2; k + 3 < hp.length; k += 2) shadowPos.push(hp[0], Y.shadow, hp[1], hp[k + 2], Y.shadow, hp[k + 3], hp[k], Y.shadow, hp[k + 1]);
+      hulls.push(hp);
     });
   }
   const bmat = buildingMaterial();
@@ -960,6 +1050,93 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     m.renderOrder = 6;
     group.add(m);
   }
+
+  if (fences.length) {
+    // One upright quad a run; the pickets are cut out of it per pixel.
+    const pos: number[] = [], uv: number[] = [];
+    const H = 0.28;
+    for (let k = 0; k < fences.length; k += 4) {
+      const [x0, z0, x1, z1] = fences.slice(k, k + 4);
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      pos.push(x0, 0, z0, x1, 0, z1, x1, H, z1, x0, 0, z0, x1, H, z1, x0, H, z0);
+      uv.push(0, 0, len, 0, len, H, 0, 0, len, H, 0, H);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    group.add(
+      own(
+        new THREE.Mesh(
+          g,
+          new THREE.ShaderMaterial({
+            fog: true,
+            side: THREE.DoubleSide,
+            uniforms: { ...ENV, ...fogUniforms() },
+            vertexShader: `varying vec2 vUv; varying vec3 vW;
+              #include <fog_pars_vertex>
+              void main() { vUv = uv; vW = position; vec4 mvPosition = viewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mvPosition;
+              #include <fog_vertex>
+              }`,
+            fragmentShader: `${GLSL_COMMON}
+              varying vec2 vUv; varying vec3 vW;
+              #include <fog_pars_fragment>
+              void main() {
+                float u = fract(vUv.x * 8.0), y = vUv.y;
+                bool picket = abs(u - 0.5) < 0.22 && y < 0.26 - abs(u - 0.5) * 0.18;
+                bool rail = abs(y - 0.07) < 0.012 || abs(y - 0.2) < 0.012;
+                if (!picket && !rail) discard;
+                gSun = cloudSun(vW.xz);
+                vec3 col = lit(vec3(0.86, 0.85, 0.82), vec3(0.0, 0.7, 0.7), 0.85 + 0.15 * y / 0.28);
+                gl_FragColor = vec4(col, 1.0);
+                ${GLSL_OUT}
+              }`,
+          }),
+        ),
+      ),
+    );
+  }
+
+  // The buildings' shadows as a texture, a tile a texel: what moves darkens passing through them.
+  const shade = (() => {
+    const x0 = Math.floor(grid.x0), y0 = Math.floor(grid.y0);
+    const w = Math.ceil(grid.w * Grid.RES), h = Math.ceil(grid.h * Grid.RES);
+    const data = new Uint8Array(w * h);
+    for (const hp of hulls) {
+      let hx0 = Infinity, hy0 = Infinity, hx1 = -Infinity, hy1 = -Infinity;
+      for (let k = 0; k + 1 < hp.length; k += 2) {
+        hx0 = Math.min(hx0, hp[k]);
+        hx1 = Math.max(hx1, hp[k]);
+        hy0 = Math.min(hy0, hp[k + 1]);
+        hy1 = Math.max(hy1, hp[k + 1]);
+      }
+      for (let j = Math.max(0, Math.floor(hy0 - y0)); j <= Math.min(h - 1, Math.ceil(hy1 - y0)); j++)
+        for (let i = Math.max(0, Math.floor(hx0 - x0)); i <= Math.min(w - 1, Math.ceil(hx1 - x0)); i++) {
+          const px = x0 + i + 0.5, py = y0 + j + 0.5;
+          let inside = true;
+          for (let k = 0; k + 1 < hp.length; k += 2) {
+            const k2 = (k + 2) % hp.length;
+            if ((hp[k2] - hp[k]) * (py - hp[k + 1]) - (hp[k2 + 1] - hp[k + 1]) * (px - hp[k]) < 0) {
+              inside = false;
+              break;
+            }
+          }
+          if (inside) data[j * w + i] = 255;
+        }
+    }
+    const tex = new THREE.DataTexture(data, w, h, THREE.RedFormat, THREE.UnsignedByteType);
+    tex.magFilter = tex.minFilter = THREE.LinearFilter;
+    tex.unpackAlignment = 1;
+    tex.needsUpdate = true;
+    return { tex, box: new THREE.Vector4(x0, y0, w, h) };
+  })();
+  const before = { tex: ENV.uShade.value, box: ENV.uShadeBox.value.clone() };
+  ENV.uShade.value = shade.tex;
+  ENV.uShadeBox.value.copy(shade.box);
+  disposers.push(() => {
+    ENV.uShade.value = before.tex;
+    ENV.uShadeBox.value.copy(before.box);
+    shade.tex.dispose();
+  });
 
   // Trees: on lawns in the towns, along the streets, in woods round them; lamps along the streets.
   const trees: number[] = [], firs: number[] = [], lamps: number[] = [];
@@ -1034,10 +1211,10 @@ export function buildStreet(map: CountyMap, still: Still): Street {
   const carMat = streetMaterial({ paint: 'hash', paints: CAR_PAINTS, shiny: true, parts: ['#1c2733', '#161618', '#f4efe0', '#b0201c', '#a9adb2', '#e8e6dc'] });
   // Near (within `near` tiles) the full model, further out (to `reach`) a lighter one.
   const layers = [
-    { list: Float32Array.from(trees), layer: new InstancedLayer(treeModel(), leaf, 2048), far: new InstancedLayer(treeModel(true), leaf, 4096), near: 60, reach: 230 },
-    { list: Float32Array.from(firs), layer: new InstancedLayer(firModel(), fir, 2048), far: new InstancedLayer(firModel(true), fir, 4096), near: 60, reach: 230 },
+    { list: Float32Array.from(trees), layer: new InstancedLayer(treeModel(), leaf, 2048), far: new InstancedLayer(treeModel(true), leaf, 4096), near: 45, reach: 230 },
+    { list: Float32Array.from(firs), layer: new InstancedLayer(firModel(), fir, 2048), far: new InstancedLayer(firModel(true), fir, 4096), near: 45, reach: 230 },
     { list: Float32Array.from(lamps), layer: new InstancedLayer(lampModel(), lampMat, 1024), far: null, near: 150, reach: 150 },
-    { list: Float32Array.from(parked), layer: new InstancedLayer(carModel(), carMat, 1024), far: null, near: 120, reach: 120 },
+    { list: Float32Array.from(parked), layer: new InstancedLayer(carModel(), carMat, 512), far: new InstancedLayer(carModel(true), carMat, 1024), near: 45, reach: 160 },
   ];
   for (const l of layers) {
     group.add(l.layer.mesh);
@@ -1049,6 +1226,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
     });
   }
 
+  if (typeof process !== 'undefined' && process.env?.STREET_STATS) console.error('street', { fences: fences.length / 4, trees: trees.length / 4, firs: firs.length / 4, lamps: lamps.length / 4, parked: parked.length / 4, cells: cells.length });
   return {
     group,
     quality: 2,
@@ -1059,7 +1237,7 @@ export function buildStreet(map: CountyMap, still: Still): Street {
       for (const { list, layer, far, near, reach } of layers) {
         layer.begin();
         far?.begin();
-        layer.reserve(Math.min(list.length / 4, 2000));
+        layer.reserve(Math.min(list.length / 4, 1200));
         far?.reserve(Math.min(list.length / 4, 6000));
         const d = layer.buffer, fd = far?.buffer;
         let o = 0, fo = 0;
@@ -1070,14 +1248,14 @@ export function buildStreet(map: CountyMap, still: Still): Street {
           if (dd > r2) continue;
           // Behind the camera (more than a few tiles): not drawn.
           if (dx * fx + dy * fy < -12) continue;
-          if (dd < n2 || !fd) {
-            if (o + 4 > d.length) continue;
+          // Near, while there's room (past that, they're drawn light too).
+          if ((dd < n2 || !fd) && o + 4 <= d.length) {
             d[o] = list[i];
             d[o + 1] = list[i + 1];
             d[o + 2] = list[i + 2];
             d[o + 3] = list[i + 3];
             o += 4;
-          } else {
+          } else if (fd) {
             if (fo + 4 > fd.length) continue;
             fd[fo] = list[i];
             fd[fo + 1] = list[i + 1];

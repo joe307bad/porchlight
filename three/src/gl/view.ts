@@ -200,6 +200,11 @@ export class MapView {
   private readonly myCars: InstancedLayer;
   private readonly others: InstancedLayer;
   private readonly othersCars: InstancedLayer;
+  /** Playing: traffic and townspeople far off, in their lighter models. */
+  private readonly carsFar: InstancedLayer;
+  private readonly peopleFar: InstancedLayer;
+  /** Playing: where the camera is and which way it looks, on the ground (for drawing only what's ahead). */
+  private readonly eyeAt = { x: 0, y: 0, fx: 0, fy: 1 };
   private lastStep = 0;
   /** The camera's pitch and distance as drawn (eased toward the game's, round walls). */
   private readonly eye = { dist: 2.4 };
@@ -280,7 +285,9 @@ export class MapView {
     this.myCars = new InstancedLayer(car3, streetMaterial({ paint: 'rgb', shiny: true, parts: carParts }), 2);
     this.others = new InstancedLayer(person3, streetMaterial(peopleOpts), 64);
     this.othersCars = new InstancedLayer(car3, streetMaterial({ paint: 'rgb', shiny: true, parts: carParts }), 64);
-    for (const l of [this.me, this.myCars, this.others, this.othersCars]) l.mesh.visible = false;
+    this.carsFar = new InstancedLayer(carModel(true), this.carMat, 2048);
+    this.peopleFar = new InstancedLayer(personModel(true), this.personMat, 2048);
+    for (const l of [this.me, this.myCars, this.others, this.othersCars, this.carsFar, this.peopleFar]) l.mesh.visible = false;
     this.people.mesh.layers.enable(1);
 
     this.housings = new InstancedLayer(flatShape('square'), discMaterial('#0b0d12', 6), 256);
@@ -311,6 +318,8 @@ export class MapView {
       this.playerBoxes,
       this.me.mesh,
       this.myCars.mesh,
+      this.carsFar.mesh,
+      this.peopleFar.mesh,
       this.others.mesh,
       this.othersCars.mesh,
     );
@@ -375,7 +384,7 @@ export class MapView {
     cancelAnimationFrame(this.raf);
     this.resize.disconnect();
     this.still.dispose();
-    for (const l of [this.cars, this.people, this.trains, this.housings, this.indoors, ...this.lamps, ...this.stopSigns, this.me, this.myCars, this.others, this.othersCars]) l.dispose();
+    for (const l of [this.cars, this.people, this.trains, this.housings, this.indoors, ...this.lamps, ...this.stopSigns, this.me, this.myCars, this.others, this.othersCars, this.carsFar, this.peopleFar]) l.dispose();
     this.street?.dispose();
     for (const p of this.playLooks ?? []) {
       p.geo.dispose();
@@ -564,6 +573,8 @@ export class MapView {
       });
     }
     for (const l of street ? this.playLooks : this.mapLooks) l.layer.swap(l.geo, l.mat);
+    this.carsFar.mesh.material = this.playLooks[0].mat;
+    this.peopleFar.mesh.material = this.playLooks[1].mat;
   }
 
   private setStreetQuality(q: number): void {
@@ -616,6 +627,10 @@ export class MapView {
     this.view = { x0: tx - R, y0: ty - R, x1: tx + R, y1: ty + R };
     this.camKey = 'play';
     this.street?.update(this.pcam, tx, ty, fx, fy);
+    this.eyeAt.x = this.pcam.position.x;
+    this.eyeAt.y = this.pcam.position.z;
+    this.eyeAt.fx = fx;
+    this.eyeAt.fy = fy;
   }
 
   private placeAvatar(g: Game): void {
@@ -1295,7 +1310,7 @@ export class MapView {
     r.render(this.dynScene, camera);
     this.perf.drawCalls = r.info.render.calls;
     this.perf.triangles = r.info.render.triangles;
-    this.perf.instances = this.cars.count + this.people.count;
+    this.perf.instances = this.cars.count + this.people.count + this.carsFar.count + this.peopleFar.count;
 
     if (play) this.drawPlayMarks();
     else {
@@ -1340,13 +1355,51 @@ export class MapView {
     const tables = this.hidden.size ? this.hiddenTables() : null;
     this.cars.begin();
     this.people.begin();
+    this.carsFar.begin();
+    this.peopleFar.begin();
     for (const r of this.world.order) {
       const kinds = tables ? this.life.get(r.meta.key)?.kinds : undefined;
+      if (this.game) {
+        if (L.cars) this.fillStreet(this.cars, this.carsFar, r.cars, false, 45, kinds?.cars, tables?.car);
+        if (L.people) this.fillStreet(this.people, this.peopleFar, r.people, true, 30, kinds?.people, tables?.person);
+        continue;
+      }
       if (L.cars) this.fillLayer(this.cars, r.cars, false, dim, v, kinds?.cars, tables?.car);
       if (L.people) this.fillLayer(this.people, r.people, true, dim, v, kinds?.people, tables?.person);
     }
     this.cars.end();
     this.people.end();
+    this.carsFar.end();
+    this.peopleFar.end();
+  }
+
+  /**
+   * Playing: one room's cars or people, near ones (within `near` tiles of the camera) in their full models, the rest
+   * in their light ones, out to the haze; none behind the camera. Each its own colours (from its slot), a person's
+   * legs going if they walk, a car's tail lamps lit when it's stopped.
+   */
+  private fillStreet(out: InstancedLayer, far: InstancedLayer, l: Layer, people: boolean, near: number, kinds: string | undefined, hiddenTable: Uint8Array | undefined): void {
+    const n = l.n;
+    if (n === 0) return;
+    const { x, y, h, ts, shown } = l;
+    const kn = kinds && hiddenTable ? kinds.length : 0;
+    const e = this.eyeAt;
+    const reach = this.view.x1 - (this.view.x0 + this.view.x1) / 2;
+    const r2 = reach * reach, n2 = near * near;
+    for (let i = 0; i < n; i++) {
+      if (!shown[i]) continue;
+      const dx = x[i] - e.x, dy = y[i] - e.y;
+      const dd = dx * dx + dy * dy;
+      if (dd > r2 || dx * e.fx + dy * e.fy < -3) continue;
+      if (i < kn && hiddenTable![kinds!.charCodeAt(i) & 127] === 1) continue;
+      let turn = people ? Math.PI / 2 - h[i] : h[i];
+      let word: number;
+      if (people) {
+        word = i;
+        if (ts[i] > 0.05 && dd < n2) turn += 100;
+      } else word = i * 2 + (ts[i] < SPEEDS[0].under ? 1 : 0);
+      (dd < n2 ? out : far).push(x[i], y[i], turn, word);
+    }
   }
 
   /** One room's cars or people into an instance buffer: only those shown, in view, and of kinds not hidden. */
@@ -1358,22 +1411,14 @@ export class MapView {
     let o = out.count * 4;
     const { x, y, h, ts, shown, near } = l;
     const kn = kinds && hiddenTable ? kinds.length : 0;
-    const play = !!this.game;
     for (let i = 0; i < n; i++) {
       if (!shown[i]) continue;
       const px = x[i], py = y[i];
       if (px < v.x0 || px > v.x1 || py < v.y0 || py > v.y1) continue;
       if (i < kn && hiddenTable![kinds!.charCodeAt(i) & 127] === 1) continue;
       let word: number;
-      let turn = people ? Math.PI / 2 - h[i] : h[i];
-      if (play) {
-        // At street level: each its own colours (from its slot), a person's legs going if they walk, a car's tail
-        // lamps lit when it's stopped.
-        if (people) {
-          word = i;
-          if (ts[i] > 0.05) turn += 100;
-        } else word = i * 2 + (ts[i] < SPEEDS[0].under ? 1 : 0);
-      } else if (people) word = 0;
+      const turn = people ? Math.PI / 2 - h[i] : h[i];
+      if (people) word = 0;
       else {
         const s = ts[i];
         word = s < SPEEDS[0].under ? 0 : s < SPEEDS[1].under ? 1 : s < SPEEDS[2].under ? 2 : 3;

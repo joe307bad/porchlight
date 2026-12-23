@@ -15,7 +15,14 @@ export const SUN = new THREE.Vector3(-0.47, 0.64, -0.36).normalize();
 /** The horizon's haze: the fog colour, and the sky's at the horizon, so the far town melts into it. */
 export const HAZE = '#c3d3e0';
 
+/** Where the buildings' shadows fall, a tile a texel (filled by street.ts): what moves darkens in it. */
+const noShade = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
+noShade.needsUpdate = true;
+
 export const ENV = {
+  uShade: { value: noShade as THREE.Texture },
+  /** The shade texture's county rectangle: x0, y0, width, height (tiles). */
+  uShadeBox: { value: new THREE.Vector4(0, 0, 1, 1) },
   uSunDir: { value: SUN },
   uSunCol: { value: lin('#fff0d8').multiplyScalar(1.55) },
   uSkyCol: { value: lin('#9db8d6').multiplyScalar(0.62) },
@@ -39,6 +46,10 @@ export const GLSL_COMMON = /* glsl */ `
   uniform vec3 uZenith;
   uniform vec3 uHorizon;
   uniform float uTime;
+  uniform sampler2D uShade;
+  uniform vec4 uShadeBox;
+  // How much sun reaches here: under a cloud's shadow less (set per pixel by each shader, or left full).
+  float gSun = 1.0;
   float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
@@ -55,9 +66,19 @@ export const GLSL_COMMON = /* glsl */ `
     vec2 u = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x), u.y);
   }
+  // The clouds' shadows drifting over the ground (0.55 under one, 1 in the open).
+  float cloudSun(vec2 p) {
+    vec2 q = p * 0.011 + vec2(uTime * 0.018, uTime * 0.011);
+    float c = vnoise(q) * 0.65 + vnoise(q * 2.3) * 0.35;
+    return 1.0 - 0.45 * smoothstep(0.52, 0.72, c);
+  }
+  // In a building's shadow (baked: 0 in the open, 1 in it), at county point p.
+  float buildingShade(vec2 p) {
+    return texture2D(uShade, (p - uShadeBox.xy) / uShadeBox.zw).r;
+  }
   // Sun, sky and bounce on a surface of albedo a, facing n; 'ao' darkens the ambient (corners, the ground under things).
   vec3 lit(vec3 a, vec3 n, float ao) {
-    float d = max(dot(n, uSunDir), 0.0);
+    float d = max(dot(n, uSunDir), 0.0) * gSun;
     vec3 amb = mix(uBounceCol, uSkyCol, n.y * 0.5 + 0.5);
     return a * (amb * ao + uSunCol * d);
   }

@@ -133,7 +133,17 @@ export class RibbonBuilder {
     };
     for (let i = 0; i + 1 < n; i++) seg(pts[2 * i], pts[2 * i + 1], pts[2 * i + 2], pts[2 * i + 3]);
     if (closed) seg(pts[2 * n - 2], pts[2 * n - 1], pts[0], pts[1]);
-    if (joints) for (let i = 0; i < n; i++) this.disc(pts[2 * i], pts[2 * i + 1], half, minPx, height, c, 8);
+    // Round joints only where the line turns (and its ends): on a straight run the quads already meet.
+    if (joints)
+      for (let i = 0; i < n; i++) {
+        if (i > 0 && i < n - 1) {
+          const ax = pts[2 * i] - pts[2 * i - 2], ay = pts[2 * i + 1] - pts[2 * i - 1];
+          const bx = pts[2 * i + 2] - pts[2 * i], by = pts[2 * i + 3] - pts[2 * i + 1];
+          const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+          if (la > 1e-6 && lb > 1e-6 && (ax * bx + ay * by) / (la * lb) > 0.995) continue;
+        }
+        this.disc(pts[2 * i], pts[2 * i + 1], half, minPx, height, c, 8);
+      }
   }
 
   /** A ring (an annulus between r - half and r + half), as a closed line round a circle. */
