@@ -174,6 +174,20 @@ county's data, not another WebGL pass: the corner map keeps a north-up picture o
 when you've gone a fair way, and each frame (at most 30 a second) turns it and adds the marks; the county map draws
 the streets again only when it's moved.
 
+**Directions.** A click or tap on the county map (not a drag) sets a waypoint there, as the game's big map does
+(ExploreView.SetWaypoint): a blue pin, the way there dotted in blue on both maps and on the ground ahead of you, a
+column of light standing on the spot, and a card under the top bar with the next step ("Turn left onto Orchard Lane",
+in 120 m, 1.4 km to go), its icon and the one after if it's close behind. The way is found as the game finds it
+(StreetRoute, Directions.ForDrive), but over the whole county rather than one town (`play/route.ts`): every town's
+streets and the highways joined into one graph (shared points; roads crossing or stopping on another's side split
+there; highway ends meeting at the junction, which has no streets, joined across it), searched with main roads counting
+for less than side streets, highways less still, and a change of street costing a few tiles, so it reads like a local's
+directions rather than a zigzag. Building the graph takes about 30 ms, once, on the first click; finding a way 3–11 ms,
+only when it's set or you've been more than 8 tiles off it for 1.5 s (never more than once in 3 s, and not on a
+train). Following it is cheap: four times a second, where you are along it, looking only near where you were. You're
+there within 1.5 tiles on foot or 5 in a car ("You've reached your waypoint"); × on the card or Clear on the map
+clears it. The dots on the ground are one instanced mesh, laid again only when you've gone 3 tiles.
+
 What the game has that this doesn't: interiors (houses are solid here), missions, picnics, hugs and high fives,
 planes and boats, the firefighter and Santa, and your own car (as opposed to one taken from the traffic).
 
@@ -221,11 +235,13 @@ src/
   play/train.ts   the County Loop as the game lays it: tracks, carriages, doors, platforms, walking aboard, departures
   play/rooms.ts   which room's ground a county point is
   play/game.ts    all of it a frame, and the camera behind them
+  play/route.ts   directions to a waypoint: the county's streets and highways as one graph, and the steps
   play/controls.ts keys, mouse, thumbstick
   gl/street.ts    playing: the county at street level, built once (ground, streets, rail, buildings, trees)
   gl/models.ts    playing: cars, people, carriages, trees, lamps and signals, and the shader they share
   gl/env.ts       playing: the sun, sky, haze and the GLSL every street material shares
   gl/people.ts    playing: the game's people, skinned on the GPU and instanced, and how each moves (Gait)
+  gl/way.ts       playing: the way to your waypoint on the ground, and the column on the spot
   ui/PlayMap.tsx  playing: the corner map and the county map
   ui/             React: the app, the panel, the right-click menu, the fps badge, the character screen and the HUD
 tools/
@@ -233,7 +249,8 @@ tools/
   render_people.py headless Blender: contact sheets of the clips
 test/
   feed.test.ts    the feed and the smoothing
-  play.test.ts    the body's speeds and walls, rooms, the train: its track, doors, platform and walls
+  play.test.ts    the body's speeds and walls, rooms, the train: its track, doors, platform and walls, its boards
+  route.test.ts   directions: turns onto the next street, town to town along the highway, how they read
   crumbs.test.ts  Manage's breadcrumb tests, run on this page's crumbs
   perf.mjs        the frame budget, in a real Chromium
 ```

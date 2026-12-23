@@ -11,6 +11,7 @@ import type { Character } from './account.ts';
 import { Body, FOOT_RADIUS, RUN, type Input } from './body.ts';
 import { Net, type NetStatus, type Pose, type Spawn } from './net.ts';
 import { Rooms, type RoomPlace } from './rooms.ts';
+import { ICON, Roads, formatDistance, progress, type Way } from './route.ts';
 import { MID_U, MID_V, Trains, type Aboard } from './train.ts';
 
 /** How near a car's middle to be to get in (tiles; the game's CAR_REACH is 1, from its side). */
@@ -28,7 +29,14 @@ export interface Hud {
   car: 'in' | 'out' | 'ride' | null;
   train: 'board' | 'off' | 'locked' | null;
   notice: string | null;
+  /** The way to your waypoint: the next step, how far to it, and how far in all. */
+  directions: { icon: string; text: string; in: string; left: string; then: string | null } | null;
 }
+
+/** How near your waypoint counts as there (tiles): on foot (ExploreView's WAYPOINT_REACHED), and in a car. */
+const REACHED = 1.5, REACHED_DRIVING = 5;
+/** Off the way by more than this (tiles) for OFF_FOR ms, it's found again (no sooner than AGAIN ms after the last). */
+const OFF = 8, OFF_FOR = 1500, AGAIN = 3000;
 
 export interface Camera {
   /** Which way it looks (0 looks +y), how far down (radians), how far behind (tiles). */
@@ -64,6 +72,16 @@ export class Game {
   private status: NetStatus = { state: 'joining', town: '' };
   private notice: { text: string; until: number } | null = null;
   private hud: Hud;
+  /** Where you've asked the way to (a click on the big map), the way there, and how far along it you are. */
+  waypoint: { x: number; y: number } | null = null;
+  way: Way | null = null;
+  /** Goes up each time the way changes (for what draws it). */
+  wayVersion = 0;
+  private wayAt = { i: 0, along: 0 };
+  private roads: Roads | null = null;
+  private routedAt = 0;
+  private offSince = 0;
+  private wayCheckAt = 0;
 
   constructor(map: CountyMap, world: World, character: Character, account: string) {
     this.character = character;
@@ -101,6 +119,77 @@ export class Game {
   retry(): void {
     const place = this.net.place ?? this.rooms.byKey(this.character.town ?? this.character.home?.townKey ?? '');
     void this.net.enter(place, this.spawned ? this.pose() : undefined);
+  }
+
+  /** Show the way to (x, y) in the county: along the streets and highways, step by step. */
+  setWaypoint(x: number, y: number): void {
+    this.waypoint = { x, y };
+    this.route();
+  }
+
+  clearWaypoint(): void {
+    this.waypoint = null;
+    this.way = null;
+    this.wayVersion++;
+  }
+
+  private route(): void {
+    const w = this.waypoint;
+    if (!w) return;
+    const b = this.body;
+    this.roads ??= new Roads(this.rooms.map);
+    // No streets to go by (or none joined up): straight there.
+    this.way = this.roads.way(b.x, b.y, w.x, w.y) ?? {
+      points: [b.x, b.y, w.x, w.y],
+      along: [0, Math.hypot(w.x - b.x, w.y - b.y)],
+      length: Math.hypot(w.x - b.x, w.y - b.y),
+      steps: [{ kind: 'arrive', text: 'Head for your waypoint', at: Math.hypot(w.x - b.x, w.y - b.y) }],
+    };
+    this.wayAt = { i: 0, along: 0 };
+    this.routedAt = performance.now();
+    this.offSince = 0;
+    this.wayVersion++;
+  }
+
+  /** Along the way, four times a second: there yet, or gone off it (found again, if for a while). */
+  private followWay(now: number): void {
+    const w = this.waypoint, way = this.way;
+    if (!w || !way || now - this.wayCheckAt < 250) return;
+    this.wayCheckAt = now;
+    const b = this.body;
+    const driving = b.mode === 'car' || b.mode === 'passenger';
+    if (Math.hypot(b.x - w.x, b.y - w.y) < (driving ? REACHED_DRIVING : REACHED)) {
+      this.clearWaypoint();
+      this.say("You've reached your waypoint");
+      return;
+    }
+    const p = progress(way, b.x, b.y, this.wayAt.i);
+    this.wayAt = { i: p.i, along: p.along };
+    // Aboard a train it's the train's way, not the streets': found again once you're off.
+    if (p.off < OFF || b.mode === 'train') this.offSince = 0;
+    else if (!this.offSince) this.offSince = now;
+    else if (now - this.offSince > OFF_FOR && now - this.routedAt > AGAIN) this.route();
+  }
+
+  /** The point along the way you're past (an index into its points): what's behind needn't be drawn. */
+  get wayFrom(): number {
+    return this.wayAt.i;
+  }
+
+  private readDirections(): Hud['directions'] {
+    const way = this.way;
+    if (!way) return null;
+    const along = this.wayAt.along;
+    const k = way.steps.findIndex((s) => s.at > along + 1 || s.kind === 'arrive');
+    const step = way.steps[Math.max(0, along < 1 ? 0 : k)];
+    const after = way.steps[way.steps.indexOf(step) + 1];
+    return {
+      icon: ICON[step.kind],
+      text: step.text,
+      in: (step.kind === 'start' && along < 1) || step.kind === 'arrive' ? '' : formatDistance(step.at - along),
+      left: formatDistance(way.length - along) || 'here',
+      then: after && after.at - step.at < 40 ? after.text : null,
+    };
   }
 
   get ready(): boolean {
@@ -256,6 +345,7 @@ export class Game {
     this.keepToRoom(now);
     this.net.tick(now, this.pose());
     this.aim(now, dt);
+    this.followWay(now);
     if (now - this.hudAt > 200) {
       this.hudAt = now;
       this.hud = this.readHud();
@@ -423,6 +513,7 @@ export class Game {
       car,
       train,
       notice,
+      directions: this.readDirections(),
     };
   }
 

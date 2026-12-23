@@ -216,6 +216,48 @@ function drawPlayers(ctx: CanvasRenderingContext2D, world: World, me: string, to
   }
 }
 
+/** The way to your waypoint, dotted in blue from where you are, and its pin: `toScreen` puts county tiles in pixels. */
+function drawWay(ctx: CanvasRenderingContext2D, game: Game, toScreen: (x: number, y: number) => [number, number], dpr: number): void {
+  const way = game.way, w = game.waypoint;
+  if (!w) return;
+  if (way) {
+    ctx.beginPath();
+    const [x0, y0] = toScreen(game.body.x, game.body.y);
+    ctx.moveTo(x0, y0);
+    for (let i = (game.wayFrom + 1) * 2; i + 1 < way.points.length; i += 2) {
+      const [x, y] = toScreen(way.points[i], way.points[i + 1]);
+      ctx.lineTo(x, y);
+    }
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.setLineDash([0.1, 7 * dpr]);
+    ctx.strokeStyle = 'rgba(8, 20, 40, 0.8)';
+    ctx.lineWidth = 7 * dpr;
+    ctx.stroke();
+    ctx.strokeStyle = '#5b9bff';
+    ctx.lineWidth = 4.5 * dpr;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // A blue pin standing on its spot.
+  const [px, py] = toScreen(w.x, w.y);
+  const r = 7 * dpr;
+  ctx.beginPath();
+  ctx.moveTo(px, py);
+  ctx.bezierCurveTo(px - r * 0.4, py - r * 1.2, px - r * 1.1, py - r * 1.5, px - r, py - r * 2.3);
+  ctx.arc(px, py - r * 2.3, r, Math.PI, 0);
+  ctx.bezierCurveTo(px + r * 1.1, py - r * 1.5, px + r * 0.4, py - r * 1.2, px, py);
+  ctx.fillStyle = '#3d7bff';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2 * dpr;
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(px, py - r * 2.3, r * 0.38, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+}
+
 /** How many tiles from the middle to the edge of the corner map: further the faster you go. */
 const reachFor = (mode: string) => (mode === 'train' ? 160 : mode === 'car' || mode === 'passenger' ? 75 : 38);
 
@@ -279,6 +321,7 @@ export function MiniMap({ game, world, map, onOpen }: { game: Game; world: World
         const dx = (x - b.x) * scale, dy = (y - b.y) * scale;
         return [size / 2 + dx * cos - dy * sin, size / 2 + dx * sin + dy * cos];
       };
+      drawWay(ctx, game, toScreen, dpr * 0.7);
       drawPlayers(ctx, world, game.character.id, toScreen, false, 4 * dpr);
       // You, pointing the way you face.
       const face = b.mode === 'car' ? b.heading : Math.atan2(Math.cos(b.yaw), Math.sin(b.yaw));
@@ -351,6 +394,7 @@ export function BigMap({ game, world, map, onClose }: { game: Game; world: World
       mctx.clearRect(0, 0, w, h);
       const toScreen = (x: number, y: number): [number, number] => [w / 2 + (x - cx) * s, h / 2 + (y - cy) * s];
       mctx.scale(1, 1);
+      drawWay(mctx, game, toScreen, dpr);
       drawPlayers(mctx, world, game.character.id, toScreen, true, 5 * dpr);
       const bd = game.body;
       const [mx, my] = toScreen(bd.x, bd.y);
@@ -362,11 +406,14 @@ export function BigMap({ game, world, map, onClose }: { game: Game; world: World
     // Dragged with a finger or the mouse; zoomed with the wheel or a pinch.
     const pointers = new Map<number, { x: number; y: number }>();
     let pinch = 0;
+    // A tap or click (not a drag, nor a pinch) sets a waypoint there.
+    let pressed: { x: number; y: number; moved: number } | null = null;
     const clampScale = (v: number) => Math.max(0.15, Math.min(14, v));
     const down = (e: PointerEvent) => {
       if ((e.target as HTMLElement).closest('button')) return;
       el.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      pressed = pointers.size === 1 ? { x: e.clientX, y: e.clientY, moved: 0 } : null;
       if (pointers.size === 2) {
         const [a, c] = [...pointers.values()];
         pinch = Math.hypot(a.x - c.x, a.y - c.y);
@@ -375,6 +422,7 @@ export function BigMap({ game, world, map, onClose }: { game: Game; world: World
     const move = (e: PointerEvent) => {
       const p = pointers.get(e.pointerId);
       if (!p) return;
+      if (pressed) pressed.moved = Math.max(pressed.moved, Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y));
       const c = cam.current;
       if (pointers.size === 1) {
         c.cx -= (e.clientX - p.x) / c.scale;
@@ -390,8 +438,15 @@ export function BigMap({ game, world, map, onClose }: { game: Game; world: World
       }
     };
     const up = (e: PointerEvent) => {
-      pointers.delete(e.pointerId);
+      const had = pointers.delete(e.pointerId);
       pinch = 0;
+      if (had && pressed && pointers.size === 0 && pressed.moved < 6 && e.type === 'pointerup') {
+        const c = cam.current;
+        const r = el.getBoundingClientRect();
+        game.setWaypoint(c.cx + (e.clientX - r.left - r.width / 2) / c.scale, c.cy + (e.clientY - r.top - r.height / 2) / c.scale);
+        setTick((t) => t + 1);
+      }
+      if (pointers.size === 0) pressed = null;
     };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -437,7 +492,20 @@ export function BigMap({ game, world, map, onClose }: { game: Game; world: World
     <div className="bigmap" ref={wrap} role="dialog" aria-label="The county map">
       <canvas ref={base} />
       <canvas ref={marks} />
+      <p className="bigmap-hint">{game.waypoint ? 'Click elsewhere to move your waypoint' : 'Click anywhere for directions there'}</p>
       <div className="bigmap-buttons">
+        {game.waypoint && (
+          <button
+            className="btn"
+            onClick={() => {
+              game.clearWaypoint();
+              setTick((t) => t + 1);
+            }}
+            title="Clear the waypoint"
+          >
+            Clear
+          </button>
+        )}
         <button className="btn" onClick={() => zoom(1.4)} aria-label="Zoom in">
           +
         </button>

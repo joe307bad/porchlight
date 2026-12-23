@@ -28,6 +28,7 @@ import { ENV, makeFog } from './env.ts';
 import { CAR_PAINTS, HAIRS, SHIRTS, SKINS, TROUSERS, carModel, carriageModel, personModel, signalModel, stopModel, streetMaterial } from './models.ts';
 import { Gait, PERSON_HEIGHT, loadPeople, type People } from './people.ts';
 import { buildStreet, type Street } from './street.ts';
+import { WayMarks } from './way.ts';
 import type { Game } from '../play/game.ts';
 import { lookOf } from '../play/account.ts';
 import { CARS, CAR_LENGTH, CAR_WIDTH, FLOOR, Trains } from '../play/train.ts';
@@ -199,6 +200,8 @@ export class MapView {
 
   // --- Playing (play/game.ts): a camera behind the player, at street level, in a haze ---
   private game: Game | null = null;
+  /** The way to your waypoint, on the ground. */
+  private readonly wayMarks = new WayMarks();
   private readonly pcam = new THREE.PerspectiveCamera(50, 1, 0.3, 360);
   private street: Street | null = null;
   /** The layers' map models and materials, while they're drawn with the street's. */
@@ -343,6 +346,7 @@ export class MapView {
       this.peopleFar.mesh,
       this.others.mesh,
       this.othersCars.mesh,
+      this.wayMarks.group,
     );
 
     // Trails: a screen-sized texture each frame faded a little and drawn on, laid between the streets and the traffic.
@@ -407,6 +411,7 @@ export class MapView {
     this.still.dispose();
     for (const l of [this.cars, this.people, this.trains, this.trainsOpen, this.housings, this.indoors, ...this.lamps, ...this.stopSigns, this.me, this.myCars, this.others, this.othersCars, this.carsFar, this.peopleFar]) l.dispose();
     this.street?.dispose();
+    this.wayMarks.dispose();
     this.crowd?.dispose();
     for (const p of this.playLooks ?? []) {
       p.geo.dispose();
@@ -1349,6 +1354,7 @@ export class MapView {
     this.fillEntities(dim);
     this.fillSignals(scale);
     this.fillTrains();
+    this.wayMarks.update(play && this.street ? this.game : null);
     this.fillIndoors();
     this.fillPlayers(scale);
     if (play) this.crowd?.end();

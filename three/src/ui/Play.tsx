@@ -219,7 +219,24 @@ export function PlayHud({ game, controls, world, map, onLeave }: { game: Game; c
         )}
         {(driving || hud.mode === 'train' || hud.mode === 'passenger') && <span className="play-speed">{hud.kmh} km/h</span>}
       </div>
-      {hud.notice && <p className="play-notice">{hud.notice}</p>}
+      {hud.directions && (
+        <div className="play-directions" role="status" aria-label="Directions to your waypoint">
+          <span className="dir-icon" aria-hidden="true">
+            {hud.directions.icon}
+          </span>
+          <span className="dir-body">
+            <span className="dir-text">{hud.directions.text}</span>
+            <span className="sub">
+              {hud.directions.in ? `in ${hud.directions.in} · ` : ''}
+              {hud.directions.left} to go{hud.directions.then ? ` · then ${hud.directions.then.replace(/^./, (c) => c.toLowerCase())}` : ''}
+            </span>
+          </span>
+          <button className="icon-btn" onClick={() => game.clearWaypoint()} aria-label="Clear the waypoint" title="Clear the waypoint">
+            ×
+          </button>
+        </div>
+      )}
+      {hud.notice && <p className={`play-notice ${hud.directions ? 'low' : ''}`}>{hud.notice}</p>}
       {!game.ready && s.state !== 'lost' && <p className="play-notice">Finding your feet…</p>}
       <div className="play-buttons">
         {hud.car && (
@@ -247,7 +264,7 @@ export function PlayHud({ game, controls, world, map, onLeave }: { game: Game; c
       </div>
       {!mapOpen && <MiniMap game={game} world={world} map={map} onOpen={() => setMapOpen(true)} />}
       {mapOpen && <BigMap game={game} world={world} map={map} onClose={closeMap} />}
-      {!touch && <p className="play-keys">WASD move · Shift run · Space jump · G car · T train · M map · drag to look · wheel to zoom · Esc leave</p>}
+      {!touch && <p className="play-keys">WASD move · Shift run · Space jump · G car · T train · M map (click it for directions) · drag to look · wheel to zoom · Esc leave</p>}
     </div>
   );
 }
