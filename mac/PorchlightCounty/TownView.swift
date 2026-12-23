@@ -67,7 +67,7 @@ struct TownMap: View {
                 context.fill(Path(rect), with: .color(lit ? zone.color : .gray.opacity(0.25)))
             }
         }
-        .animation(.smooth, value: highlight)
+        .animation(.smooth.paced, value: highlight)
     }
 }
 
@@ -94,7 +94,7 @@ struct ZoneFilter: View {
             HStack(spacing: 8) {
                 ForEach(zones) { zone in
                     ZoneChip(zone: zone, on: selection == zone, compact: compact, glass: glass) {
-                        withAnimation(.bouncy) { selection = selection == zone ? nil : zone }
+                        withAnimation(.bouncy.paced) { selection = selection == zone ? nil : zone }
                     }
                 }
             }

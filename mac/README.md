@@ -68,6 +68,14 @@ caption logged. `overlay.py` finds the frame where each hue first shows, starts 
 screen's corners, which hides the square. Captions are timed by these marks rather than the clock because on a busy
 Mac (a CI runner) the simulator's frames reach the recorder late, by an amount that drifts.
 
+The video is shot in slow motion. A runner has no GPU, and its simulator draws only 10 to 20 frames a second while
+anything moves. So the script sets `HIGDEMO_SLOW` (`$SLOW`, 8 by default; `SLOW=1` on a Mac with a GPU), and the app
+runs that many times slower than life: Core Animation's clock on every window, and its own SwiftUI animations
+(`Presentation.swift`). The tour stretches its pauses and drags to match and logs the factor. `overlay.py` then speeds
+the recording back up as many times, into 60 fps. While the keyboard is up the app runs at full speed, because with
+slowed layers XCUITest waits a minute for each key. `overlay.py` also repairs the recorder's timestamps, which
+sometimes jump back by many seconds partway through.
+
 CI does the same on every change to `mac/` (`.github/workflows/mac.yml`), and keeps the mp4 as the run's artifact.
 
 ## TestFlight

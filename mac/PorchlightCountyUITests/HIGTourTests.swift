@@ -12,13 +12,21 @@ import XCTest
 @MainActor
 final class HIGTourTests: XCTestCase {
     private var app: XCUIApplication!
+    /// How many times slower than life the app runs (`HIGDEMO_SLOW`, set by record-demo.sh): the tour's own pauses and
+    /// drags stretch by as much, so once overlay.py speeds the video back up they look as they would at full speed.
+    private let slow: Double = {
+        let k = Double(ProcessInfo.processInfo.environment["HIGDEMO_SLOW"] ?? "") ?? 1
+        return k >= 1 ? k : 1
+    }()
 
     func testHIGTour() throws {
         continueAfterFailure = false
         app = XCUIApplication()
         // The app's presentation mode: it draws each touch, and marks each caption for the script to sync on.
         if let path = ProcessInfo.processInfo.environment["HIGDEMO_LOG"] { app.launchEnvironment["HIGDEMO_LOG"] = path }
+        app.launchEnvironment["HIGDEMO_SLOW"] = String(slow)
         _ = file
+        log(["kind": "speed", "k": slow])
         app.launch()
 
         let frame = app.windows.firstMatch.frame
@@ -43,6 +51,9 @@ final class HIGTourTests: XCTestCase {
         pause(0.6)
         search.typeText("lantern")
         pause(1.8)
+        // Search, which puts the keyboard away and keeps the filter (and lets the app go back to slow motion).
+        search.typeText("\n")
+        pause(0.8)
 
         let lanternport = element("town-Lanternport")
         XCTAssert(lanternport.waitForExistence(timeout: 5))
@@ -103,8 +114,12 @@ final class HIGTourTests: XCTestCase {
 
     private func drag(_ from: XCUICoordinate, to: XCUICoordinate) {
         let a = from.screenPoint, b = to.screenPoint
-        log(["kind": "drag", "x": Double(a.x), "y": Double(a.y), "x1": Double(b.x), "y1": Double(b.y), "duration": 0.5])
-        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+        log(["kind": "drag", "x": Double(a.x), "y": Double(a.y), "x1": Double(b.x), "y1": Double(b.y), "duration": 0.5 * slow])
+        // 600 points a second at full speed (a deliberate pull), slowed to the app's pace. (XCUITest's own .slow and
+        // .fast are placeholders below zero, not speeds, so they can't be divided.)
+        let velocity = XCUIGestureVelocity(rawValue: 600 / CGFloat(slow))
+        from.press(forDuration: 0.05 * slow, thenDragTo: to, withVelocity: velocity,
+                   thenHoldForDuration: 0.2 * slow)
     }
 
     private func caption(_ title: String, _ detail: String) {
@@ -112,7 +127,7 @@ final class HIGTourTests: XCTestCase {
     }
 
     private func pause(_ seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
+        Thread.sleep(forTimeInterval: seconds * slow)
     }
 
     private func log(_ event: [String: Any]) {
