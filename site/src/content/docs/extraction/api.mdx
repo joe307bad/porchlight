@@ -1,0 +1,79 @@
+---
+title: The API
+description: The proposed routes for extraction (partners, people, presence) on top of the minds contract (sessions, questions, commands, events, ripples, twins), with the limits and errors.
+order: 8
+---
+
+<Note kind="warning">Proposed, not built. The minds routes come from the OpenAPI 3.2 contract in
+[docs/townsfolk-minds.openapi.yaml](https://github.com/joe307bad/porchlight/blob/main/docs/townsfolk-minds.openapi.yaml);
+the extraction routes are new and get a contract in phase 0.</Note>
+
+Every route is under `/mp`, so the [two rules](/docs/signing-in#the-two-rules-for-mp) hold: a session cookie, and no
+foreign `Origin`.
+
+## Extraction
+
+| Call | What it does |
+| --- | --- |
+| `GET /mp/sim/people?town=…&…` | Find people, with [filters](/docs/extraction/finding#the-proposed-route). Read-only |
+| `POST /mp/sim/extractions` `{ town, person }` | Wake someone. **409** `limit` with your three listed, **409** `taken`, **403** `child` |
+| `GET /mp/sim/extractions` | Your partners: where they are, money and happiness, trust, the revelation's state |
+| `DELETE /mp/sim/extractions/{id}` | Release them. The slot frees after 24 hours |
+| `GET /mp/sim/awake?town=…` | Who's awake in a town, as bands, with presence |
+| `POST /mp/sim/extractions/{id}/heartbeat` | The app has their chat open (every 30 s) |
+
+## Minds
+
+| Call | What it does |
+| --- | --- |
+| `POST /mp/sim/minds` | Open a session with one person (for a partner, one that doesn't close when idle) |
+| `GET /mp/sim/minds/{session}` | What they know, what they can do, and what's been said |
+| `POST …/{session}/questions` | Ask. Never changes the town |
+| `POST …/{session}/commands` | Tell them to do something. `Idempotency-Key` required |
+| `GET …/{session}/events` | Everything as it happens (server-sent events, resumable with `Last-Event-ID`) |
+| `GET /mp/sim/commands/{command}` | How it's going. `DELETE` calls it off |
+| `GET /mp/sim/commands/{command}/ripples` | The live trace |
+| `POST`, `GET /mp/sim/commands/{command}/twin` | Replay the day without it, and compare |
+
+## One exchange
+
+```
+POST /mp/sim/minds/m_7/questions       { "text": "Where are you off to?" }
+200  { "say": "Rosa's café. I always go on Tuesdays.", "source": "model",
+       "facts": [{ "id": "f3", "says": "Going to Rosa's café for lunch.", "how": "self", "at": … }] }
+
+POST /mp/sim/minds/m_7/commands        { "text": "Go to the market instead.", "manner": "ask" }
+     Idempotency-Key: 8e03978e-40d5-43e8-bc93-6894a57f9324
+202  { "id": "c_31", "state": "doing", "do": { "act": "go_to", "place": "building:41" },
+       "say": "The market it is, then.", … }
+
+GET  /mp/sim/commands/c_31/ripples
+200  { "people": 3, "deepest": 2, "capped": false, "ripples": [
+       { "id": "r1", "cause": "c_31", "depth": 1, "person": 440, "kind": "stood_up",
+         "what": "Waited for Nora, then ate alone.", … } ] }
+```
+
+## Why it's shaped this way
+
+- **Questions and commands are separate calls,** so a question can't move anyone, however it's worded.
+- **`text` or `do`.** Words go through the model. `do` names the act exactly, needs no model, and is what experiments
+  should use.
+- **Commands answer 202 at once,** saying whether they agreed. The walk itself takes minutes, so the rest comes as
+  events.
+- **Idempotency** follows the IETF draft: a key reused for a different request gets **422**, and one still in progress
+  **409**.
+- **Errors keep the `{ "error": "…" }` shape** of every other route, plus a short `code` for programs.
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Partners per account | 3 |
+| Accounts per partner | 1 |
+| Awake per town | 2% of residents |
+| Commands per partner | One every 10 minutes |
+| A command's reach | 5% of the town's plans |
+| Twins per server | One at a time |
+| A released slot | Free again after 24 hours |
+| An unopened bond | Released after 30 days |
+| Model replies | One at a time per player, one every 3 s; a plain line if a reply takes over 15 s |

@@ -1,0 +1,79 @@
+---
+title: Finding someone
+description: Who can be extracted, the filters for finding them (gender, age, household, work, pay, savings, where, their day, character), the new gender trait, and the proposed people route.
+order: 1
+---
+
+<Note kind="warning">Planned, not built.</Note>
+
+## Who can be chosen
+
+- **Anyone in a town you may enter, except children.**
+- **Nobody already awake.** Someone else's partner shows as taken.
+- **Three at a time.** A fourth is refused, with your three listed and the choice to release one.
+
+## Filters
+
+Search by name, tap someone on the town's map, or narrow the town down until you see who you want. Filters combine:
+"women in their thirties, renting alone, short of money, with a long commute".
+
+| Filter | From | Built? |
+| --- | --- | --- |
+| **Gender**: woman, man, non-binary | A new trait, below | New |
+| **Age**: a range, or bands (20s, 30s… retired) | `Person.age` | Built |
+| **Household**: living alone, a couple, a family, how many children | `Population.cs` roles and households | Built |
+| **Work**: has a job or not, where (a shop, an office, a workshop, the school…), working from home, commuting in | `Person.work` and the economy's pay by place | Built |
+| **Pay and money**: what they earn, their household's savings, how many days that would last | [The economy](/docs/economy/money) | Built (savings need the saved books) |
+| **Where**: their street or part of town, near a place, near you | Their home's position | Built |
+| **Their day**: leaves early or late, works long hours, commute length, how often they go out | Today's plan | Built; steadier once habits land |
+| **Character**: spontaneous, sociable, energetic | Habits, layer 1 | Needs habits |
+| **Mood and happiness** | Mood, and [the happiness score](/docs/extraction/goals) | Needs those |
+| **Friends**: how many, and whether any are awake | Habits, and [presence](/docs/extraction/many-players) | Needs habits |
+
+- A filter that isn't built yet is hidden, rather than shown with no results.
+- **Sort** by name, age, pay, savings, happiness or distance.
+- **Surprise me** picks one person from the results at random.
+- Each card shows what the sim knows: name, gender, age, household, job, pay, savings, usual day and mood.
+
+## Gender, a new trait
+
+Today a townsperson has a seeded name, an age, a role and a household, but no gender. Names are drawn from faker-js's
+English list. 2,213 of its 3,005 first names are in neither its female nor its male list, so gender can't come from the
+name alone. It gets its own seeded draw, `{seed}::gender::{id}`, kept in step with the name:
+
+- **A name only in faker's female list** gives a woman, and **only in its male list** a man. That's 766 names.
+- **Every other name** is drawn: about half and half, with a small share of non-binary people (2% suggested).
+- **Nobody's name changes.** Names are already the same everywhere, every day, and they stay that way.
+- **Pronouns** follow from it, in the app, in Manage and in the prompt, so the model gets them right.
+- **The town doesn't change.** Gender alone changes nobody's day, job or pay.
+- How people look in the game doesn't follow gender yet. That's separate work on the game's art.
+
+## The proposed route
+
+```
+GET /mp/sim/people?town=<key>&gender=woman&age=30-39&household=alone&savingsDays=-14&sort=savings&cursor=…
+```
+
+```ts
+interface People {
+  total: number;            // everyone who matches
+  next: string | null;      // the cursor for the next 50
+  people: {
+    id: number;             // the id /mp/sim/focus takes
+    name: string;
+    gender: 'woman' | 'man' | 'nonbinary';
+    age: number;
+    household: string;      // "a couple with two children"
+    work: { kind: string; place: string; pay: number } | null;   // pay: dollars a year
+    savings: number;        // their household's, dollars
+    savingsDays: number;    // how long that would last
+    home: { x: number; y: number };   // tiles, in the town's frame
+    taken: boolean;         // awake for another account
+  }[];
+}
+```
+
+- It's read-only, and it's an `ASK` to the town's worker, as [`focus`](/docs/api/focus) is. It never changes the
+  town, and costs nothing between searches.
+- It answers 50 at a time, so the app never downloads a whole town (15,567 people in Porchlight).
+- **Done when:** every filter's results match the sim's own count, in under 300 ms for Porchlight.

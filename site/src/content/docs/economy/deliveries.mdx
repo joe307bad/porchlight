@@ -1,0 +1,53 @@
+---
+title: Stock and deliveries
+description: When a shop reorders and how much, where its goods come from, and how the vans already on the streets bring them.
+order: 3
+---
+
+## When to order, and how much
+
+A shop orders when what's on its shelf **plus what's already coming** falls to its reorder point:
+
+```
+reorder point = μL + z·√(μL · basket)
+order on top  = √(2 · μ · S / H)
+```
+
+| Symbol | Means | Value |
+| --- | --- | --- |
+| μ | Units it reckons to sell a day | From its weekly review |
+| L | Days an order takes, at most | 2 |
+| z | How sure it wants to be of having enough until then | 1.64 (95%) |
+| basket | Units one customer takes, for how bunched sales are | 6 |
+| S | A delivery's cost | $25 |
+| H | A unit's shelf cost a day | 5¢, a hundredth of its cost |
+
+The order size is Harris's economic order quantity from 1913. The reorder point is the textbook safety stock, taken
+from Snyder's inventory teaching and his [stockpyl](https://github.com/LarrySnyder/stockpyl).
+
+**Shelf cost is set far above a real shop's,** so that shelves turn over in days and vans have work. Real American
+shops hold about 41 days of sales (US Census Bureau, October 2026).
+
+**Goods on the way always count.** Orders swing more than sales do (the bullwhip effect, Lee et al. 1997), and worst
+when goods already on the way are forgotten.
+
+## Where the goods come from
+
+- **About three shops in ten** buy from the nearest workshop in town. Those orders are ready in one to three hours,
+  and 60% of what the workshop is paid goes on materials from beyond the gates.
+- **The rest** come from beyond the gates in 14 to 24 hours.
+
+A shop pays on delivery and earns only on a sale. Shops that pay for goods nobody buys would print money.
+
+## The vans
+
+An order that's ready is the next call for a van that was going round anyway. Nothing extra is added to the streets.
+
+- For a workshop's goods, the van collects from the workshop first, then goes to the shop. Hovering it in Manage
+  says "collecting" or "bringing a shop its order".
+- A van holds up to 1,500 units.
+- If the van goes off shift, gives up in traffic, or is taken by a player, the order waits for another van.
+- An order no van has brought a day after it was ready arrives by itself, so a shop is never stranded.
+
+In two days on the streets the vans brought every order in each starter town, from Juniper Falls' 4 of 4 to
+Porchlight's 81 of 81.

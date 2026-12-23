@@ -1,0 +1,97 @@
+---
+title: Research and sources
+description: The 20 open-source economy simulations we studied, with licences and how much of each we read, the lessons taken from their failures, and the papers behind every formula.
+order: 5
+---
+
+**Ideas, not code.** Everything in the game is our own implementation, written from papers, manuals and project
+descriptions. No project's source was opened, copied or translated, so no licence's terms carry over. That matters
+here: several of the closest matches are GPL or AGPL, and two have no licence file at all. We credit them all, gladly.
+
+Repositories (licence, last push) were checked through GitHub's API, and each DOI through Crossref, on 22 December
+2026.
+
+## Whole economies
+
+| Project | Repository | Licence | Paper | Read |
+| --- | --- | --- | --- | --- |
+| Lengnick's baseline model | [newwayland/baseline-economy](https://github.com/newwayland/baseline-economy) (someone else's version) | AGPL-3.0 | [E1] | Full paper |
+| Mark-0 | [KarlNaumann/Mark0](https://github.com/KarlNaumann/Mark0) | MIT | [E2] | Main sections |
+| BAM | [kganitis/bam-engine](https://github.com/kganitis/bam-engine) | MIT | [E3] | Others' description, not the book |
+| JMAB | [S120/jmab](https://github.com/S120/jmab) | No licence file | [E4] | Behaviour and parameters |
+| Jamel | [pseppecher/jamel](https://github.com/pseppecher/jamel) | GPL-3.0 | [E5] | Abstract |
+| BeforeIT.jl | [bancaditalia/BeforeIT.jl](https://github.com/bancaditalia/BeforeIT.jl) | Apache-2.0 | [E17] | For fit only |
+| Keynes + Schumpeter, on LSD | [marcov64/Lsd](https://github.com/marcov64/Lsd) | GPL | [E18] | For fit only |
+| AI Economist | [salesforce/ai-economist](https://github.com/salesforce/ai-economist) | BSD-3-Clause, archived | [E19] | For fit only |
+
+**Lengnick** is the closest match to a small town: households, firms, no bank and no government, daily shopping and
+monthly pay. It came with two warnings. Households need several shops to choose from. And wages that can never fall
+give over 50% unemployment.
+
+**Mark-0** is mostly a study of what goes wrong. Its economy tips suddenly from nearly full employment to collapse when
+firms hire more slowly than they fire.
+
+## Towns, land and freight
+
+| Project | Repository | Licence | Paper |
+| --- | --- | --- | --- |
+| Harris–Wilson retail, fitted to London | [lellam/cities_and_regions](https://github.com/lellam/cities_and_regions) | No licence | [E6], [E7], [E8] |
+| PolicySpace2 | [BAFurtado/PolicySpace2](https://github.com/BAFurtado/PolicySpace2) | MIT | [E9] |
+| INET / Bank of England housing | [INET-Complexity/housing-model](https://github.com/INET-Complexity/housing-model) | MIT | [E10] |
+| UrbanSim | [UDST/urbansim](https://github.com/UDST/urbansim) | BSD-3-Clause | [E11] |
+| MASS-GT | [mass-gt/tfs-harmony](https://github.com/mass-gt/tfs-harmony) | GPL-2.0 | [E15] |
+| SILO | [msmobility/silo](https://github.com/msmobility/silo) | GPL-2.0 | [E16] |
+| MATSim | [matsim-org/matsim-libs](https://github.com/matsim-org/matsim-libs) | GPL-2.0 or later | [E20] |
+
+## Goods, markets and games
+
+| Project | Repository | Licence | Publication |
+| --- | --- | --- | --- |
+| stockpyl | [LarrySnyder/stockpyl](https://github.com/LarrySnyder/stockpyl) | MIT | [E13] |
+| SupplyNetPy | [SupplyChainSimulation/SupplyNetPy](https://github.com/SupplyChainSimulation/SupplyNetPy) | MIT | arXiv:2607.09745 |
+| bazaarBot | [larsiusprime/bazaarBot](https://github.com/larsiusprime/bazaarBot) | MIT | [E21] |
+| Mesa, with Sugarscape | [mesa/mesa](https://github.com/mesa/mesa) | Apache-2.0 | [E22] |
+| OpenTTD | [OpenTTD/OpenTTD](https://github.com/OpenTTD/OpenTTD) | GPL-2.0 | A game: none |
+
+**bazaarBot** implements Doran and Parberry's auctions, where each trader holds a belief about a good's price and
+narrows it as trades succeed. It's the best-known economy for games, and we didn't use it. Their own paper reports that
+one billionth of a coin more in one trader's purse changed who went bankrupt, and moved some prices by about 20%. A
+town here has to come out the same on every machine.
+
+## Lessons from failures
+
+- Money as floating point makes a run fragile. Ours is whole cents.
+- Orders swing more than sales do, and worst when goods already on the way are forgotten [E14]. Ours always count them.
+- Shops that pay for goods nobody buys print money. Ours pay on delivery and earn only on a sale.
+
+## References
+
+- **[E1]** M. Lengnick, "Agent-based macroeconomics: A baseline model", *JEBO* 86 (2013), 102–120. [doi:10.1016/j.jebo.2012.12.021](https://doi.org/10.1016/j.jebo.2012.12.021)
+- **[E2]** S. Gualdi, M. Tarzia, F. Zamponi, J.-P. Bouchaud, "Tipping points in macroeconomic agent-based models", *JEDC* 50 (2015), 29–61. [doi:10.1016/j.jedc.2014.08.003](https://doi.org/10.1016/j.jedc.2014.08.003)
+- **[E3]** D. Delli Gatti et al., *Macroeconomics from the Bottom-up*, Springer (2011). [doi:10.1007/978-88-470-1971-3](https://doi.org/10.1007/978-88-470-1971-3)
+- **[E4]** A. Caiani et al., "Agent based-stock flow consistent macroeconomics: Towards a benchmark model", *JEDC* 69 (2016), 375–408. [doi:10.1016/j.jedc.2016.06.001](https://doi.org/10.1016/j.jedc.2016.06.001)
+- **[E5]** P. Seppecher, "Flexibility of wages and macroeconomic instability…", *Macroeconomic Dynamics* 16 S2 (2012). [doi:10.1017/S1365100511000447](https://doi.org/10.1017/S1365100511000447)
+- **[E6]** B. Harris, A. G. Wilson, "Equilibrium values and dynamics of attractiveness terms in production-constrained spatial-interaction models", *Environment and Planning A* 10(4) (1978). [doi:10.1068/a100371](https://doi.org/10.1068/a100371)
+- **[E7]** L. Ellam et al., "Stochastic modelling of urban structure", *Proc. R. Soc. A* 474 (2018). [doi:10.1098/rspa.2017.0700](https://doi.org/10.1098/rspa.2017.0700)
+- **[E8]** J. Dearden et al., "Using the state space of a BLV retail model…", *Urban Science* 3(1) (2019). [doi:10.3390/urbansci3010031](https://doi.org/10.3390/urbansci3010031)
+- **[E9]** B. Alves Furtado, "PolicySpace2", *JASSS* 25(1) (2022). [doi:10.18564/jasss.4742](https://doi.org/10.18564/jasss.4742)
+- **[E10]** A. Carro et al., "Heterogeneous effects and spillovers of macroprudential policy…", *Industrial and Corporate Change* 32(2). [doi:10.1093/icc/dtac030](https://doi.org/10.1093/icc/dtac030)
+- **[E11]** P. Waddell, "UrbanSim", *JAPA* 68(3) (2002). [doi:10.1080/01944360208976274](https://doi.org/10.1080/01944360208976274)
+- **[E12]** F. W. Harris, "How many parts to make at once" (1913), reprinted in *Operations Research* 38(6) (1990). [doi:10.1287/opre.38.6.947](https://doi.org/10.1287/opre.38.6.947)
+- **[E13]** L. V. Snyder, "Stockpyl", *INFORMS TutORials* (2023). [doi:10.1287/educ.2023.0256](https://doi.org/10.1287/educ.2023.0256)
+- **[E14]** H. L. Lee, V. Padmanabhan, S. Whang, "Information distortion in a supply chain: The bullwhip effect", *Management Science* 43(4) (1997). [doi:10.1287/mnsc.43.4.546](https://doi.org/10.1287/mnsc.43.4.546)
+- **[E15]** M. de Bok et al., "MASS-GT", *Simulation Modelling Practice and Theory* 142 (2025). [doi:10.1016/j.simpat.2025.103140](https://doi.org/10.1016/j.simpat.2025.103140)
+- **[E16]** R. Moeckel, "Constraints in household relocation", *JTLU* (2016). [doi:10.5198/jtlu.2015.810](https://doi.org/10.5198/jtlu.2015.810)
+- **[E17]** S. Poledna et al., "Economic forecasting with an agent-based model", *European Economic Review* 151 (2023). [doi:10.1016/j.euroecorev.2022.104306](https://doi.org/10.1016/j.euroecorev.2022.104306)
+- **[E18]** G. Dosi, G. Fagiolo, A. Roventini, "Schumpeter meeting Keynes", *JEDC* 34(9) (2010). [doi:10.1016/j.jedc.2010.06.018](https://doi.org/10.1016/j.jedc.2010.06.018)
+- **[E19]** S. Zheng et al., "The AI Economist", *Science Advances* 8(18) (2022). [doi:10.1126/sciadv.abk2607](https://doi.org/10.1126/sciadv.abk2607)
+- **[E20]** A. Horni, K. Nagel, K. W. Axhausen (eds), *The Multi-Agent Transport Simulation MATSim* (2016). [doi:10.5334/baw](https://doi.org/10.5334/baw)
+- **[E21]** J. Doran, I. Parberry, ["Emergent economies for role playing games"](https://ianparberry.com/pubs/econ.pdf), *IJIGS* 7 (2012).
+- **[E22]** E. ter Hoeven et al., "Mesa 3", *JOSS* 10(107) (2025). [doi:10.21105/joss.07668](https://doi.org/10.21105/joss.07668)
+- S. A. Gabriel, F. E. Nothaft, "Rental housing markets…", *Journal of Urban Economics* 49(1) (2001). [doi:10.1006/juec.2000.2187](https://doi.org/10.1006/juec.2000.2187)
+
+Figures: US Bureau of Labor Statistics, [Occupational Employment and Wages, May 2025](https://www.bls.gov/news.release/ocwage.t01.htm)
+and [Consumer Expenditures 2025](https://www.bls.gov/news.release/archives/cesan_10292026.htm); US Social Security
+Administration, [Monthly Statistical Snapshot](https://www.ssa.gov/policy/docs/quickfacts/stat_snapshot/); US Census
+Bureau, [Manufacturing and Trade Inventories and Sales](https://www.census.gov/mtis/www/data/pdf/mtis_current.pdf).
+The full study is in [docs/economy.md](https://github.com/joe307bad/porchlight/blob/main/docs/economy.md).

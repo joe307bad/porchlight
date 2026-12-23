@@ -1,0 +1,69 @@
+---
+title: The app
+description: Signing in from the Apple app (started), which server a build may use, and the planned screens for finding, waking and chatting with a partner, by Apple's Human Interface Guidelines.
+order: 7
+---
+
+The app is the SwiftUI prototype in `mac/`: one target for iPhone, iPad and the Mac, with Liquid Glass and no packages.
+It keeps the prototype's rules: system components first, content first, controls floating above the content.
+
+## Signing in (started)
+
+- **The system's sign-in sheet** (`ASWebAuthenticationSession`), not a web view in the app. It opens
+  `/auth/login?native=app&challenge=…`. The server sends the sheet back to `porchlight-county://auth?code=…`, and the
+  app trades the code with its PKCE verifier at `POST /auth/native` (see
+  [signing in](/docs/signing-in#the-apple-app)).
+- **The session goes in the Keychain,** one per server, and is sent as the `pl_session` cookie with no `Origin` header.
+- **Which server.** An App Store build signs in to `https://porchlight.joebad.com` and offers nothing else. TestFlight
+  and Xcode builds (compiled with `PORCHLIGHT_SERVER_CHOICE`) have a Server menu: production, the dev server on jbhs,
+  or any https address. As a second guard, a build that StoreKit says came from the App Store hides the menu.
+- **Still to do before the App Store:** Sign in with Apple beside Google (App Review Guideline 4.8), and deleting your
+  account in the app (5.1.1(v)), which releases all partners first.
+
+<Note kind="warning">Everything below is planned, not built.</Note>
+
+## Screens
+
+| iPhone tab | What's there |
+| --- | --- |
+| **Partners** | Your three slots. An empty slot is a `ContentUnavailableView` with "Wake someone" |
+| **Town** | The town's map (the prototype's `TownMap`) and the list of people, with search and filters |
+| **Awake** | Who else is awake here |
+| **You** | Account, towns, notifications, the AI line, sign out, delete account |
+
+**Finding someone.**
+- The Town tab's list is `.searchable`, and each filter you pick becomes a token in the field ("Woman", "30–39",
+  "Short of money").
+- A Filter button opens a `Form` sheet with pickers, two-ended ranges and toggles, plus a live count of matches.
+- Scopes switch between Everyone, Working and Retired.
+- When nothing matches, the system's empty search view offers to clear the filters.
+- On the map, matches stay lit and the rest go grey, as the prototype's zone filter does with buildings.
+
+**Waking someone.** A person's card is a sheet with detents. Its Extract button says how many slots you'll have left.
+The revelation opens full screen, because it's a moment of its own, and then folds into the ordinary chat.
+
+**A partner's chat.**
+- **Messages** in a `ScrollView` anchored to the bottom, in plain bubbles in the system's colours and fonts. They grow
+  with Dynamic Type, and replies stream in as the model writes them.
+- **Why do you say that?** under a reply shows the facts behind it, in a disclosure group.
+- **Proposal cards** in the stream, with Approve and Not now, and what the sim expects.
+- **The text field** grows over several lines (`TextField(axis: .vertical)`). It sits with the send button and
+  suggested replies on one glass bar at the bottom, the only glass on the screen. "Don't use Liquid Glass in the
+  content layer" ([materials](https://developer.apple.com/design/human-interface-guidelines/materials)).
+- **At the top:** where they are and what they're doing, with money and happiness as two small gauges.
+
+**Wider screens.**
+- **iPad:** a three-column `NavigationSplitView`: partners, the chat, and the town or the partner's week.
+- **Mac:** the same columns, a window per partner if you want one (`WindowGroup(for:)`), menu commands, and keyboard
+  shortcuts: ⌘1 to ⌘3 for the partners, ⌘↩ to send, ⌘R to refresh.
+
+**Notifications and Live Activities** follow the HIG: few, always about something that needs you, with the action
+in the notification itself.
+
+**Accessibility.**
+- Every control has a label, and new messages are announced to VoiceOver.
+- Colour is never the only signal: the gauges carry words too.
+- Reduce Motion turns the revelation into a fade.
+
+**The tour.** The HIG tour test and recorder in `mac/scripts/` grow to cover this: sign in with a test account, wake
+someone, approve a card, watch the Live Activity. CI records it on every change.

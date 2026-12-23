@@ -1,0 +1,104 @@
+---
+title: Inside a mind
+description: How a conversation with a partner's inner mind works. The sim picks the facts, a 1B model held to a JSON schema words them, the sim checks every act. Plus the benchmark behind the choice of model.
+order: 3
+---
+
+<Note kind="warning">Planned, not built. The benchmark below was run; the rest is the design.</Note>
+
+## The model proposes, the sim disposes
+
+Every resident already has a name, a household, a job, a plan for the day and a record of it (`TownLife.FocusPerson`).
+The model doesn't have to invent a life, only speak for one. It runs only when you say something, and it only fills
+in a short form.
+
+```
+ app ── "Where are you off to?" ──▶ server ── ASK brain ──▶ sim worker
+                                      │  facts, places, acts ◀───┘
+                                      ├──▶ llama-server (JSON schema)
+                                      │  { say, act, place } ◀───┘
+                                      ├── act? ── ORDER ──▶ sim worker: checks it, does it
+ app ◀── say + the facts behind it ───┘
+```
+
+1. **May they?** The server checks that you're signed in, that this is your partner, and the rate limits.
+2. **The sim picks the facts.** Each mind holds a list: their own day, what they saw, and what they were told and by
+   whom. For a question, the sim picks the few that bear on it. It also lists what this person can do right now and
+   the few places they could go: open shops near them, home, work, a friend's, the market on market day.
+3. **The prompt has a fixed order:** rules, examples, who they are, then now. Only the end changes from turn to turn,
+   so `llama-server` reuses what it has already read. Reading starts when you open the chat, not when you press
+   Send, so typing a line hides much of the wait.
+4. **The reply is held to a JSON schema** of what they say, one act, and a place. The schema contains only the acts
+   and places that are possible now, so "drive to Paris" can't come out. On models under 2B, one CPU study found
+   only 5 of 1,000 raw replies were valid JSON ([arXiv 2609.07370](https://arxiv.org/abs/2609.07370)). With
+   `llama-server`'s schema all 328 of ours parsed.
+5. **The sim has the last word.** If things changed meanwhile (the shop shut), the line is replaced with a plain one,
+   such as "Hm, they're shut. Another time." What someone says never contradicts what they do.
+6. **The answer comes back with its facts**, so the app can show **Why do you say that?**
+
+## Facts, not explanations
+
+- **"Why did you…?" is answered from the record.** Asked to explain themselves, language models often give a plausible
+  reason that isn't the real one ([Turpin et al. 2023](https://arxiv.org/abs/2305.04388)). So the cause comes from
+  the sim's trace.
+- **They can be wrong, like anyone.** They know what they heard, not what's true. If the café has reopened since, they
+  still say it's shut. Admins and the town's owner see `true_now` beside each fact.
+- **They don't invent.** With no fact to go on, they say they don't know.
+- **The same question gets the same facts,** though the wording may differ.
+- **Tested** with 200 questions with known answers, in five kinds: who are you, what did you do, what's next, who told
+  you, and why. The bar is 98% right, with no invented causes. In Generative Agents' interviews, 1.3% of 453 answers
+  about knowing one another were made up ([Park et al. 2023](https://arxiv.org/abs/2304.03442)).
+
+## Why a 1B model
+
+We benchmarked the case published scores don't cover: a neighbour asking Nora Pell, a bookseller on her way to lunch,
+to skip work. There were 40 lines: small talk, questions about her day, requests, impossible or nasty requests, and
+two attempts to break character. 16 of them were held out. The machine was an i7-6700 (2015, 4 threads, Q4_K_M, no
+GPU), heavily loaded throughout.
+
+| Model | File | Right action, 24 + 16 | Typical reply | Slowest | Licence |
+| --- | --- | --- | --- | --- | --- |
+| **Granite 4.0 H 1B** | 0.9 GB | **23 + 13 = 36/40** | **3.4 s** | 5.4 s | Apache 2.0 |
+| Qwen3.5 4B | 2.7 GB | 23 + 13 = 36/40 | 8.8 s | 13.3 s | Apache 2.0 |
+| LFM3 1.7B | 1.1 GB | 20 + 11 = 31/40 | 3.5 s | 4.5 s | Free under $10M revenue a year |
+| Qwen3.5 2B | 1.3 GB | 18 + 9 = 27/40 | 3.8 s | 5.0 s | Apache 2.0 |
+| Qwen3.5 0.8B | 0.5 GB | 18/24 | 1.8 s | 2.9 s | Apache 2.0 |
+| LFM2.5 1.2B | 0.7 GB | 12/24 | 12.3 s | 20.8 s | As LFM3 |
+
+**Why Granite:**
+- **It matches a model three times its size** at well under half the wait.
+- **Open, local and free per message.** Apache 2.0, a 0.9 GB file, on CPU, with no hosted API to pay.
+- **We don't need a big model's knowledge.** The sim supplies every fact. The model has to pick the right act and
+  speak in character, and that's the part small models do well.
+- **The split is proven.** PUBG Ally runs a 2B model on the player's PC that decides while a behaviour tree moves
+  ([NVIDIA](https://developer.nvidia.com/blog/how-krafton-built-pubg-ally-a-co-playable-character-powered-by-nvidia-ace/)).
+- **Nobody's mind runs all day.** Generative Agents cost thousands of dollars for two simulated days of 25 people. A
+  15,000-person town here costs nothing until someone speaks.
+
+**What we learned from the replies:**
+- Facts slip even when the action is right. Granite once said Nora "worked all day, then took Ivy to school", the
+  wrong way round. So questions about the day are answered by the sim, and the model only words them.
+- The smallest model parrots the prompt's examples.
+- Two calls (work out the request, then speak) weren't worth it for Granite: 35/40, slower, and it once called itself
+  "an AI assistant developed by IBM".
+- Speed is mostly about reading the prompt. The first reply took 21 s to read 600 tokens, and later replies read only
+  what was new. Capping the server's caches (`--cache-ram 256 --ctx-checkpoints 4`) kept it near 2 GB, not 9.6 GB.
+
+**The open question.** An inner mind talks for longer than a passer-by, with proof and planning, so it may need a
+larger model. That gets measured on the revelation's beats in phase 0. The server reaches the model through one URL
+(`LLM_URL`), and the model only words what the sim decided, so a bigger local model or a hosted one changes none of
+the design.
+
+## Safety
+
+- **A player's words can only pick from the action list** (as [OWASP](https://genai.owasp.org/llmrisk/llm01-prompt-injection/)
+  advises: validate output in code, and give the model the least power). A tricked model can say something odd. It
+  can't do anything the list doesn't have.
+- **Prompts hold nothing secret:** no player's email, no other player's chat, no system details.
+- **Text is checked in both directions** before anyone sees it. Qwen3Guard 0.6B is a candidate.
+- **An inner mind is closer to a companion than a passer-by,** so before going live it needs:
+  - AI disclosure in the app;
+  - a protocol for messages about self-harm: stop, give helplines, end the thread;
+  - reminders to take a break;
+  - a review of California's SB 243 by someone qualified.
+- Asked "are you an AI?", they answer in character ("I'm Nora. Who's asking?") and never claim to be human.

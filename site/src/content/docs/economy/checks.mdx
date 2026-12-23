@@ -1,0 +1,75 @@
+---
+title: Checks and limits
+description: The economy check CI runs, what fails it, how the four starter towns came out, what it costs, what it doesn't do yet, and what comes next.
+order: 4
+---
+
+## The check
+
+```sh
+dotnet run --project "unity/Tools~/Checks" -c Release -- economy server/towns juniper-falls 364
+```
+
+`EconomyCheck.cs` runs two things for a town.
+
+**The books alone, for a year.** Everyone's plans are made as the town makes them, and every trip is taken the moment
+it's made. It fails if:
+
+- the accounts don't sum to zero on any night, or a household is in debt;
+- more than 5% of purchases find too little on the shelf;
+- prices leave 85–115% of where they opened;
+- the middle household's money halves or doubles;
+- more than a tenth of shops are sold on, or the biggest shop doubles its share;
+- the same year doesn't come out the same twice.
+
+**Two days on the streets.** Vans must bring at least 90% of orders. A plan drawn up again must match the original,
+and a town started again must carry on its books.
+
+CI runs Juniper Falls for 364 days and Lanternport for 182. The two big towns were run by hand.
+
+## How the towns came out
+
+| | Juniper Falls | Lanternport | Ember Crossing | Porchlight |
+| --- | ---: | ---: | ---: | ---: |
+| Days of books | 364 | 182 | 28 | 28 |
+| Shops, households | 4, 474 | 33, 1,515 | 53, 6,615 | 77, 6,826 |
+| Prices, against 100 at the start | 99.9–102.4 | 99.3–100.4 | 99.7–100.3 | 99.6–100.1 |
+| Middle household's money, opening | $4,879 | $4,726 | $4,721 | $4,685 |
+| Lowest and highest after | $4,115–$4,929 | $4,054–$4,769 | $4,384–$4,766 | $4,333–$4,721 |
+| Shops sold on | 0 | 0 | 0 | 0 |
+| Orders brought in two days, by van | 4 of 4 | 27 of 27 | 67 of 67 | 81 of 81 |
+
+**Traffic** hardly changes: `traffic-day` passes for all four towns, with trips within 0.1% of what they were.
+
+**Cost.** In Porchlight, the biggest town, closing the day took 1.2 ms (the middle of 60 nights; the worst was 9 to
+17 ms). Opening the books took about 50 ms once warm, on a busy 8-core machine.
+
+**It can fail.** With visitors' income taken away and the shelves shrunk, 57 shops were sold on in 200 days in a town
+of 33, and the check failed. The accounts still summed to zero.
+
+## What it doesn't do
+
+- **The books aren't saved.** They last as long as the sim process.
+- **Nobody is hired or fired,** and pay doesn't change.
+- **There's one kind of goods.** A bakery and a hardware shop sell the same unit.
+- **Rents don't move,** and no home changes hands.
+- **Players aren't in it.** They hold no money and can't buy anything.
+- **Someone who finds too little on the shelf doesn't try another shop.**
+- **It has only been run for a year.** The published models run for decades.
+
+## What next
+
+In the order we'd do them:
+
+1. **Save the books** with the town, on the server. Everything slow (draws, prices, savings) needs this to matter, and
+   [extraction](/docs/extraction) can't start without it.
+2. **Kinds of goods**, by the trades shops already have, so a bakery needs flour from somewhere.
+3. **Trying another shop** when one has run out, as Lengnick's households do. This adds real trips, so it needs the
+   traffic checks.
+4. **Hiring, firing and pay.** Lengnick's rules: a shop short of stock looks for staff, and the unemployed ask for 10%
+   less each month. Mark-0's warning applies: never hire more slowly than you fire. Keep a wage floor.
+5. **Rents that follow empty homes:** `growth = λ·ln(natural vacancy ÷ vacancy)`, with λ about 0.03 and natural vacancy
+   about 4.2% a year (Gabriel and Nothaft).
+6. **Shops that close and open,** once 1 and 4 are in.
+7. **Players and partners:** pay for missions and deliveries, buying from shops, then owning one. Money needs ways out
+   as well as in before this opens up.

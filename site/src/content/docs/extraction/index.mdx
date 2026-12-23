@@ -1,0 +1,73 @@
+---
+title: Extraction
+description: The planned game in the Apple app. Choose a townsperson, show them their town is simulated, then work with their inner mind towards money and a happy life, in a town other players are changing too.
+order: 6.6
+---
+
+Sign in to the app. Choose someone in town. Show them the truth: their town is a simulation. Then work with them,
+through a chat with their inner mind, towards money and a happy life, in a town other players are changing too.
+
+<Note kind="warning">Nothing in this section is built yet. It describes how the game should work, from the
+[extraction plan](https://github.com/joe307bad/porchlight/blob/main/docs/extraction.md), which brings together the
+[economy](/docs/economy), [sessions with a mind](https://github.com/joe307bad/porchlight/blob/main/docs/townsfolk-minds.md),
+[habits and whims](https://github.com/joe307bad/porchlight/blob/main/docs/townsfolk-variety.md) and
+[the chat model](https://github.com/joe307bad/porchlight/blob/main/docs/townsfolk-chat.md). Routes and fields here are
+proposals and will change.</Note>
+
+## How it fits together
+
+<MindsDiagram />
+
+**The sim decides, and the model speaks.** The sim works out what someone can do, what it would cost, and what
+happened. A small language model words it, and turns what you type into one act from a fixed list. An awake person
+can't do anything a sleeping one couldn't. They just choose better, because you can see more than they can.
+
+## Words
+
+| Word | Means |
+| --- | --- |
+| **Townsperson** | One of the sim's residents, with a household, a job and a plan for the day |
+| **Asleep** | How every townsperson starts: they don't know they're simulated |
+| **Extract** | To pick a townsperson and open the bond. They stay in town and carry on with their life |
+| **Awake** | A townsperson who has accepted the truth. Only they and their player know it |
+| **Partner** | An awake townsperson, as their player sees them |
+| **Inner mind** | Who you talk to in the app: the partner's own thoughts, not what they'd say aloud in the street |
+| **Release** | Ending the bond. They go back to sleep |
+
+The game's own player characters are a different thing: you walk around as them. A partner is someone who lives in
+the town.
+
+## The rules in one place
+
+- **Up to three partners per account,** and nobody can be awake for two accounts at once.
+- **No children.** They take no commands anywhere in the sim.
+- **Up to 2% of a town awake at once,** so a town stays mostly asleep and its story stays readable.
+- **Partners are persuaded, never ordered.** They can say no, and duties come first.
+- **One command per partner every ten minutes.** Questions are free.
+- **Questions never change the town; commands do.** They're separate calls.
+- **Every fact comes from the sim.** The model never invents a reason.
+
+## In this section
+
+- [Finding someone](/docs/extraction/finding): the filters, and the new gender trait.
+- [Waking them up](/docs/extraction/waking): the revelation, what being awake changes, and releasing them.
+- [Inside a mind](/docs/extraction/minds): how the conversation works, and why we use a 1B model.
+- [Working together](/docs/extraction/together): proposals, trust, and what you can ask a partner to do.
+- [Money and a happy life](/docs/extraction/goals): the goal, and how a partner gets ahead.
+- [Many players](/docs/extraction/many-players): the butterfly effect, the caps, and seeing who else is awake.
+- [The app](/docs/extraction/app): signing in, and the screens, by Apple's Human Interface Guidelines.
+- [The API](/docs/extraction/api): the proposed routes.
+- [Limits and open questions](/docs/extraction/limits).
+
+## The order of work
+
+| Phase | What | Done when |
+| --- | --- | --- |
+| **0. Decide** | The open questions; the API contract; the revelation's beats; the model measured on them | A chosen model gets 20 of 20 test revelations through without a wrong fact |
+| **1. Sign in from the app** | The app's sign-in sheet and Keychain (started), Sign in with Apple, account deletion | Sign in, out and delete work on TestFlight on iPhone, iPad and Mac |
+| **2. Groundwork** | Habits, commands and the input log, saved books, saved memory | A restarted sim keeps every partner's money and memories |
+| **3. Waking someone** | The bond, the filters, the revelation, questions with facts | 200 test wake-ups pass; a fourth partner is refused; nobody is awake for two accounts |
+| **4. Working together** | Proposals, trust, saying no, notifications and Live Activities | Over 200 approved cards, every one happens or is refused with a reason |
+| **5. Getting ahead** | Happiness each night; the money acts as the economy's steps land | A year with 20 scripted partners: books sum to zero every night, and the inequality check passes |
+| **6. Many players** | Presence, meeting other partners, attribution across accounts, the cap | Ten accounts with three partners each for a week: every ripple traces to its command |
+| **7. Live** | The model's server, the text check, the safety protocol, App Review | Passes review; a week of outside testers with no unanswered safety report |

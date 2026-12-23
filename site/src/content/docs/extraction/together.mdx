@@ -1,0 +1,58 @@
+---
+title: Working together
+description: Proposal cards, trust, and saying no; every act a partner can be asked to do; and what happens between visits.
+order: 4
+---
+
+<Note kind="warning">Planned, not built.</Note>
+
+## What you can do in the chat
+
+| You | What happens |
+| --- | --- |
+| Ask anything | A question. It never changes the town, and the facts behind the answer come with it |
+| Suggest a plan in your own words | The model turns it into one act from the list, or says it can't be done |
+| Ask what they'd do | The sim scores what's possible and offers the best two or three, as cards |
+| Approve a card | It becomes a command with `manner: ask`. They may still say no |
+| Ask "what changed?" | The ripple trace, and a replay of the day without it if you want the full comparison |
+
+A **proposal card** says what the act is and what the sim expects from it: *Apply at Mill Street Books: about $310 more
+a week, 25 minutes more on the commute.* It has two buttons, **Approve** and **Not now**.
+
+## The acts
+
+| Act | What the sim does |
+| --- | --- |
+| `go_to` + place | Drops the trip they're on (they stay where they stand, the trip marked "changed their mind"), goes there, stays a while, then picks the day back up |
+| `go_home` | The same, to home |
+| `wait_here` | Held where they stand, for up to 10 minutes |
+| `skip_next` | Takes the next trip out of today's plan; tomorrow's is unchanged |
+| `resume_day` | Back to what the plan has them doing now, or the next trip if it came due |
+| `follow_player`, `stop_following` | Walks with you, as when you ask someone along |
+| `surprise_me` | They agree, and the sim picks a whim from the best few, weighted by their character |
+| Money acts | See [getting ahead](/docs/extraction/goals#ways-to-get-ahead), added as the economy grows |
+
+Their car stays where it's parked. If they're sent somewhere on foot, the existing trip code walks them back to it
+later.
+
+## Who decides
+
+- **They can say no.** Before the model writes a word, the sim rolls it from their character, mood, how busy they are
+  and how much they trust you. If it's a no, the acts are left out of the schema, so they can't agree by mistake. A
+  refusal says why.
+- **Trust** starts low. It grows when your plans work out for them, and falls when they don't, or when you push again
+  after a no. It's one number, and the app shows it.
+- **Nobody is ordered.** `manner: order` stays admin-only. A partner is someone you persuade.
+- **Duties hold:** the school run, a shift they've started, a stall on market day, home by night. A child is never left
+  at school: if the other parent can't come either, the command is refused.
+- **One command per partner every ten minutes.** Questions are free.
+- **Commands are idempotent.** Each carries an `Idempotency-Key`, so one sent twice after a network drop happens once.
+
+## Between visits
+
+Their day goes on while the app is closed.
+
+- **Notifications** when something needs you, such as a decision card. You can approve or decline from the notification
+  itself. At most three a day, and never between 10 p.m. and 8 a.m. your time.
+- **A Live Activity** for a trip you set going, such as "to the job interview", until they get there.
+- **Commands outlive the chat** by up to seven days, because their ripples do.

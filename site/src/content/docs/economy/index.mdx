@@ -1,0 +1,51 @@
+---
+title: The economy
+description: How a town's money, goods and prices work. People are paid as they get in to work and spend on trips they were already making, shops reprice weekly, and vans restock them. Every account sums to zero.
+order: 6.5
+---
+
+Every town has an economy. People are paid when they get in to work, and they spend it on shopping trips they were
+already making. Shops run down their shelves and reorder, and the vans already on the streets bring the goods.
+Prices and how popular each shop is shift a little each week, which changes where people shop.
+
+It's all in one file, `unity/Assets/Porchlight/Runtime/Shared/Life/Economy.cs`, with small hooks where someone
+arrives at a place (`People.cs`), where a van calls (`Rounds.cs`) and at the end of the day (`TownLife.cs`). The
+nightly work is one pass over the people, households and businesses, and nothing runs per tick.
+`LifeOptions.economy = false` turns it all off.
+
+<Note>The economy is built and running. The books aren't saved yet: they last as long as the sim process, so a deploy
+or a restart opens them afresh. See [checks and limits](/docs/economy/checks).</Note>
+
+## The ideas, and where they're from
+
+Everything here is our own implementation, written from papers, manuals and project descriptions. No project's source
+was opened, copied or translated. [Research and sources](/docs/economy/sources) lists all 20 projects we looked at.
+
+| Taken | From | In the game |
+| --- | --- | --- |
+| Every payment moves money between two accounts, and the accounts sum to nothing | Stock-flow consistent models: Caiani et al. 2016 ([JMAB](https://github.com/S120/jmab)) | `Economy.Pay`, in whole cents |
+| Small, bounded price steps, taken only some of the time | Lengnick 2013 ([baseline-economy](https://github.com/newwayland/baseline-economy)) | A shop's weekly review |
+| Change the price *or* the amount ordered, never both | Delli Gatti et al. 2011, the BAM model ([bam-engine](https://github.com/kganitis/bam-engine)) | The same review |
+| Dearer shops lose custom smoothly: e^(−β·p/p̄) | Gualdi et al. 2015, Mark-0 ([Mark0](https://github.com/KarlNaumann/Mark0)) | A factor on the Huff model that already picks shops |
+| A shop's draw follows its trade | Harris & Wilson 1978 ([cities_and_regions](https://github.com/lellam/cities_and_regions)) | `Business.draw` |
+| Reorder points, and an order size that balances delivery against shelf cost | Harris 1913; Snyder's [stockpyl](https://github.com/LarrySnyder/stockpyl) | Shops' orders, brought by the vans |
+
+**Left out on purpose:** auctions, banks and credit, bankruptcy cascades, order books, research and development, and
+learned policies. They either need a national scale, or they're known for instability a small town doesn't need.
+
+## In this section
+
+- [Money and a day](/docs/economy/money): the accounts, what moves when, and the figures pay and spending come from.
+- [Shops and prices](/docs/economy/shops): a shop's weekly review, and how people choose where to shop.
+- [Stock and deliveries](/docs/economy/deliveries): reorder points, orders, and the vans.
+- [Checks and limits](/docs/economy/checks): what CI checks, how the starter towns came out, and what isn't done.
+- [Research and sources](/docs/economy/sources): the projects and papers, with licences.
+
+## Where you can see it
+
+- **Manage › a town › Economy:** pay, sales, purchases, shortages, deliveries and taxes, today and yesterday; the
+  price level; orders waiting and on vans.
+- **Manage › a building:** a shop's sales, its prices against the town's, and its shelves.
+- **Hovering a van:** whether it's collecting or bringing a shop's order.
+- **The API:** `summary.economy` in [`GET /mp/sim/life`](/docs/api/life#the-economy), and `business` in
+  [`GET /mp/sim/building`](/docs/api/building).

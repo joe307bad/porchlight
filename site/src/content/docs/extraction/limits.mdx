@@ -1,0 +1,57 @@
+---
+title: Limits and open questions
+description: What stands in the way, the main risks, and the decisions still to make, each with a suggestion.
+order: 9
+---
+
+## What has to come first
+
+- **Saved books and memory.** The economy's books, and any memory of a changed day, last only as long as the sim
+  process. A partner who forgets you, or loses their savings, at every deploy isn't a partner.
+- **Habits.** Ripples need friends and routines to travel along. Today almost nobody has regular friends or a usual
+  time to leave.
+- **Commands** (`Life/Orders.cs`): dropping a trip mid-way, picking the day back up, and the input log that replays
+  need.
+- **The economy's next steps** (hiring, rents, players with money) for most of the money acts.
+
+## Limits we know about
+
+- **Small models get facts wrong.** That's why the sim answers questions about the day, and the model only words them.
+- **Capacity.** About 3 s a reply means some 20 replies a minute per machine: enough for a handful of people talking at
+  once, not a hundred.
+- **The production server has 2 GB, and it's full.** Going live needs a second machine (about $53–58 a month, on
+  demand prices still to check) or a bigger one.
+- **A replay starts from the beginning of the day.** The sim can't copy a running town. Two whole Porchlight days side
+  by side took 83 s on a busy desktop.
+- **Only someone out on foot can be held** for a chat in the street. Inner minds don't need that, but walking with
+  someone does.
+- **A park isn't a place yet,** so "go to the park" needs new work.
+
+## Risks
+
+- **Too much happens to follow.** Many partners at R 0.8 could make a town's story hard to read. The 2% cap, bands
+  instead of exact numbers, and attribution in the trace are there for that. Lower the cap if needed.
+- **Information as an exploit.** If one kind of plan always wins, the weekly reviews have to move against it. The
+  year-long check with 20 scripted partners is where that will show.
+- **A replay that drifts.** One missed input spoils a twin. That's why each twin checks itself first, and why inputs
+  are logged as commands arrive, not afterwards.
+- **The model's cost,** if Granite isn't enough for an inner mind.
+
+## Decisions to make
+
+| Question | Suggested |
+| --- | --- |
+| Do partners keep the secret in the street? | Yes, unless you ask them not to. Then others may hear "I'm awake" as news |
+| How long before a released slot can be used again? | 24 hours |
+| What does someone remember after release? | A faint memory, plus what they learned. Money and job stay |
+| When does a bond nobody opens release itself? | 30 days, with a week's warning |
+| How many notifications a day? | At most three, and never between 10 p.m. and 8 a.m. |
+| How much of a town can be awake? | 2% of residents |
+| Can awake people recognise each other? | Yes, when both players allow it |
+| Money and happiness on others' cards? | Bands, not figures |
+| The inequality limit | One household at most 5% of the town's money, to start |
+| Chat retention | 30 days, then only the partner's saved memory |
+| Which model for inner minds? | Decide in phase 0, from the measurement |
+| Legal review of the companion-chatbot rules | Before going live |
+| What share of people are non-binary? | 2%, drawn only among names faker doesn't mark female or male |
+| Should looks in the game follow gender? | Later, as the game's own art work |

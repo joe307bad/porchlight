@@ -1,95 +1,216 @@
 ---
 title: She just found out her town isn't real
-description: Designing the chat you have with a townsperson once they know they're simulated, by Apple's Human Interface Guidelines, on iPhone, iPad and the Mac.
+description: How a Porchlight townsperson's money works, how we'd hold a conversation inside her mind with a 1B model the simulation keeps honest, what you can ask her to do, and the chat on iPhone, iPad and the Mac, by Apple's HIG.
 date: 2026-12-23
 author: The Porchlight team
 ---
 
 Nora Pell sells books in Lanternport. She leaves for work at 8:12 every weekday and buys bread at Rosa's on
-Tuesdays. A minute ago, you showed her both of those facts, to the minute, and she believed you.
+Tuesdays. You've just shown her both facts, to the minute, and she believes you: her town is a simulation, and you're
+outside it.
 
-Now she knows her town is a simulation, and you're outside it. She wants to know what happens next, and so do you.
+This post is about what happens next. How her money works, how we'd hold a conversation inside her head, what you can
+get her to do, and what the screen for it looks like.
 
-This post is about the screen where that conversation happens: the chat with someone's inner mind after you've
-[extracted them](https://github.com/joe307bad/porchlight/blob/main/docs/extraction.md). None of it ships yet. It's
-the design, and the rules we're holding it to. Most of those rules come from Apple's
-[Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/designing-for-ios).
+**What's built and what isn't.** The economy is in the game and running now. So is the native app it'll live in. The
+conversation, waking someone up, and everything to do with partners are designed but not built.
+[The extraction docs](/docs/extraction) have the full design.
 
-## Make it look like texting
+## How the three parts fit
 
-The tempting version is a green terminal, scan lines, and a blinking cursor that says WAKE UP.
+There are three systems, and a partner sits where all three overlap. Tap a region, or step through what a question
+or a plan touches:
 
-We're not building that. The guidelines ask for system features "in familiar, consistent ways", and the most
-familiar thing on any phone is a text conversation. So Nora's replies are plain bubbles in the system font. They
-grow with your text size, and they flip to dark with the rest of your phone. You already know how to use this
-screen before you've seen it.
+<MindsDiagram />
 
-The strangeness belongs in what she says, not in how it looks.
+The rule that holds it together: **the simulation decides, and the model only speaks.** Nothing a language model
+writes can move anyone or spend a cent.
 
-## Glass for controls, not for her words
+## The economy
 
-Liquid Glass is lovely, and it's easy to use too much of it. Apple's guidance on
-[materials](https://developer.apple.com/design/human-interface-guidelines/materials) is blunt: "Don't use Liquid
-Glass in the content layer."
+Everything here is our own code (`Life/Economy.cs`). We wrote it from papers and project descriptions, not from
+anyone's source. The full study, with 20 projects and their licences, is in
+[the economy docs](/docs/economy).
 
-So the chat gets exactly one piece of glass: the bar at the bottom, holding the text field, the send button and a
-few suggested replies. The conversation is content and stays solid. The glass floats over it, and that's how your
-eye knows which part is for you to touch.
+**Money only moves.** Every account is whole cents: each household, each business, the town, and *beyond the gates*.
+A payment takes from one account and adds to another, so the accounts always sum to exactly zero. That's the
+stock-flow-consistent discipline of Caiani et al. ([JMAB](https://github.com/S120/jmab),
+[doi:10.1016/j.jedc.2016.06.001](https://doi.org/10.1016/j.jedc.2016.06.001)). Floating-point money drifts, and
+cents can't.
 
-## She shows her work
+**A day** is built from trips the sim was already making:
 
-Nora knows things: where she's going, what bread costs, who told her the café was shut. Under any reply you can tap
-**Why do you say that?** to see the facts behind it, straight from the simulation.
+1. Getting in to work pays the day's wage, from the employer to the household, less 12% tax.
+2. A shopping trip already in the plan buys at that shop's price, if the goods are on the shelf.
+3. A shop at its reorder point orders. Three in ten buy from a workshop in town, and the rest from beyond the gates.
+4. A van already on its rounds carries the order. If the van gets taken, or gives up in traffic, the order waits for
+   the next one.
+5. At midnight come pensions, housing, and tomorrow's shopping money.
 
-It does two jobs. You can trust her, because she can't make things up and you can check. And she can be wrong the way
-people are: if the café has reopened since she heard, she'll still tell you it's shut. The facts will show you
-exactly why she thinks so.
+**A shop's week** borrows from three models:
 
-## Plans are cards, and she can say no
+- **Price** steps of up to 2%, taken three times in four, kept between a 10% and 60% mark-up. From Lengnick's baseline
+  model ([baseline-economy](https://github.com/newwayland/baseline-economy),
+  [doi:10.1016/j.jebo.2012.12.021](https://doi.org/10.1016/j.jebo.2012.12.021)).
+- **Change the price or the order size, never both,** as in the BAM model
+  ([bam-engine](https://github.com/kganitis/bam-engine),
+  [doi:10.1007/978-88-470-1971-3](https://doi.org/10.1007/978-88-470-1971-3)).
+- **Order sizes** from inventory theory. The reorder point is `μL + z√(μL·basket)` and the order is Harris's
+  `√(2μS/H)` from 1913 ([doi:10.1287/opre.38.6.947](https://doi.org/10.1287/opre.38.6.947)), via Snyder's
+  [stockpyl](https://github.com/LarrySnyder/stockpyl). Goods already on the way always count, which stops the
+  bullwhip effect ([Lee et al.](https://doi.org/10.1287/mnsc.43.4.546)).
 
-At some point the two of you start scheming:
+**Choosing a shop** extends the Huff model the town already used:
 
-> **You:** The bookshop on Mill Street is hiring. Pays better.
->
-> **Nora:** It's a long walk. Let me think about it.
+```
+pull = size ÷ distance² × e^(−2·(price ÷ average − 1)) × draw^0.95
+```
 
-Then a card slides into the chat: *Apply at Mill Street Books. About $310 more a week, 25 minutes more on the
-commute.* It has two buttons, **Approve** and **Not now**, both of them verbs, so you always know what a tap will do.
+The price term is Mark-0's smooth loss of custom ([Mark0](https://github.com/KarlNaumann/Mark0),
+[doi:10.1016/j.jedc.2014.08.003](https://doi.org/10.1016/j.jedc.2014.08.003)). `draw` follows a shop's trade, by
+Harris and Wilson's retail equation ([cities_and_regions](https://github.com/lellam/cities_and_regions),
+[doi:10.1068/a100371](https://doi.org/10.1068/a100371)). We keep its power at 0.95, just under the point where one shop
+can take over the whole town.
 
-Approving doesn't make her do it. She decides, going by her mood, how busy she is and how much she trusts you. If
-she says no, she tells you why. It's a partnership, so the screen never offers you an Obey button.
+**What we didn't use.** bazaarBot's auctions are the best-known economy for games
+([bazaarBot](https://github.com/larsiusprime/bazaarBot), [Doran & Parberry](https://ianparberry.com/pubs/econ.pdf)).
+But a billionth of a coin can change who goes bankrupt, and a Porchlight town has to come out identically on every
+machine.
 
-## The big moment gets the whole screen
+**It's checked.** CI runs Juniper Falls' books for a year and Lanternport's for half of one. The check fails if the
+books stop summing to zero, if prices leave 85–115% of where they started, if the middle household's money halves or
+doubles, or if the same year doesn't come out the same twice. For Juniper Falls, prices stayed between 99.9 and 102.4.
 
-Waking someone up happens once, so it gets its own space. The revelation opens full screen, with nothing else in view,
-and when it's over it folds into the ordinary chat you'll use from then on. With Reduce Motion on, it's a simple
-fade.
+## Inside a mind
 
-## When you're not looking
+The model never runs anyone's day. Every resident already has a name, a household, a job and a plan. It only runs
+when you say something, and its whole job is to fill in a short form.
 
-Nora's day goes on without you. She'll message you when she needs a decision, but only a few times a day and never at
-night. You can answer from the notification itself. Send her across town to an interview and her walk shows as a
-Live Activity on your Lock Screen until she arrives.
+```
+ app ── "Where are you off to?" ──▶ server ── ASK brain ──▶ sim worker
+                                      │  facts, places, acts ◀───┘
+                                      ├──▶ llama-server (JSON schema)
+                                      │  { say, act, place } ◀───┘
+                                      ├── act? ── ORDER ──▶ sim worker: checks it, does it
+ app ◀── say + the facts behind it ───┘
+```
 
-Fewer notifications mean that each one is worth reading. The guidelines say the same.
+1. **The sim picks the facts.** Each mind is a list: their own day, what they saw, what they were told and by whom.
+   For each question the sim picks the few that bear on it.
+2. **The prompt always has the same order**: rules, examples, who they are, then now. Only the end changes, so
+   `llama-server` reuses what it has already read. Reading the prompt starts when you open the chat, not when you
+   press Send.
+3. **The reply is held to a JSON schema** of what they say, one act, and a place. The schema lists only the acts and
+   places that are possible right now, so "drive to Paris" can't come out. Without a schema, small models are poor at
+   this: one CPU study got valid JSON from only 5 of 1,000 raw replies
+   ([arXiv 2609.07370](https://arxiv.org/abs/2609.07370)). With one, all 328 replies in our benchmark parsed.
+4. **The sim has the last word.** If the shop shut while she was thinking, her line is replaced with a plain one, so
+   what she says never contradicts what she does.
+5. **"Why did you…?" comes from the record, not the model.** Models often give a plausible reason that isn't the real
+   one ([Turpin et al.](https://arxiv.org/abs/2305.04388)). So the cause comes from the sim's trace, and the API
+   returns the facts beside every answer.
 
-## Finding her in the first place
+**Questions and commands are separate calls.** A question can't change the town, however it's worded. A command
+carries an `Idempotency-Key`, so a retried request doesn't make her go twice. Every random choice (whims, news,
+moods) uses its own seeded stream, `{seed}::<what>::<day>::<person>`. That means a day can be replayed exactly with
+and without your command, and the difference is entirely your doing
+([common random numbers](https://arxiv.org/abs/2409.02086)).
 
-Before any of this, you have to pick someone out of thousands. Each filter you choose, like *Woman*, *30–39* or
-*Short of money*, becomes a token in the search field, so you can see what you asked for and remove it with one tap.
-On the map, everyone who matches stays lit and the rest of the town fades to grey. Or tap **Surprise me** and meet
-whoever turns up.
+## Why a 1B model
 
-## Bigger screens, same Nora
+We tested the models against the case we care about: a neighbour asking Nora to skip work. That's 40 lines, 16 of
+them held out, run on a 2015 desktop CPU with no GPU.
 
-On iPad the app opens into three columns: your partners, the chat, and the town. On the Mac each partner can have a
-window of their own, ⌘1 to ⌘3 jumps between them, and ⌘↩ sends. It's one app built from the platform's own parts, so
-it looks right on each device without us redesigning it three times.
+| Model | File | Right action | Typical reply | Licence |
+| --- | --- | --- | --- | --- |
+| **Granite 4.0 H 1B** | 0.9 GB | **36 of 40** | **3.4 s** | Apache 2.0 |
+| Qwen3.5 4B | 2.7 GB | 36 of 40 | 8.8 s | Apache 2.0 |
+| LFM3 1.7B | 1.1 GB | 31 of 40 | 3.5 s | Under $10M revenue |
+| Qwen3.5 2B | 1.3 GB | 27 of 40 | 3.8 s | Apache 2.0 |
+
+[Granite](https://huggingface.co/ibm-granite/granite-4.0-h-1b) matched a model three times its size, at well under
+half the wait. It's open, it runs on our own CPU, and it costs nothing per message. We don't need a big model's
+knowledge, because the sim supplies every fact. What we need is a model that picks the right act and speaks in
+character, which is the part a small model does well. The same split works in a shipped game: PUBG Ally's 2B model
+decides, and a behaviour tree does the moving
+([NVIDIA](https://developer.nvidia.com/blog/how-krafton-built-pubg-ally-a-co-playable-character-powered-by-nvidia-ace/)).
+
+We'd also rather not have a model think for everyone all day. Generative Agents cost thousands of dollars for two
+simulated days with 25 people ([arXiv 2304.03442](https://arxiv.org/abs/2304.03442)). Our 15,000-person towns cost
+nothing until someone speaks.
+
+An inner mind talks for longer than a passer-by does, so whether Granite is enough there is the one open question.
+It'll be measured on the waking-up scene before anything ships. Because the model only words what the sim has decided,
+swapping it changes none of the design.
+
+## What you can ask her to do
+
+| Act | What the sim does |
+| --- | --- |
+| `go_to` a place | Drops the trip she's on, goes there, stays a while, then picks her day back up |
+| `go_home`, `wait_here`, `skip_next` | The same machinery: home, held where she stands, or the next trip taken out |
+| `resume_day` | Back to her plan |
+| `follow_player`, `stop_following` | Walks with you, as when you ask someone along |
+| `surprise_me` | She agrees, and the sim picks a whim from the best few, weighted by her character |
+| Money acts | Shop around and work extra hours first. Then change jobs, ask for a raise, invest in a shop, open one, or move home, as each economy step lands |
+
+She can say no. Before the model writes a word, the sim rolls whether she's willing, from her character, her mood,
+how busy she is and how much she trusts you. Duties come first: the school run, a shift she's started, home by night.
+Children take no commands at all.
+
+## The goal: money and a happy life
+
+Your aim is both of these together. Money is her household's account in the books. Happiness is a nightly score that
+rises with the logarithm of income
+([Kahneman & Deaton](https://doi.org/10.1073/pnas.1011492107),
+[Killingsworth](https://doi.org/10.1073/pnas.2016976118)). It also counts security (how many days her savings would
+last), work, free time, a short commute ([the commuting paradox](https://doi.org/10.1111/j.1467-9442.2008.00542.x)),
+friends she actually sees, and her mood. She weights those by what she said she wanted when she woke up, so the best
+plan for Nora isn't the best plan for her neighbour.
+
+You're not alone in the town, either. Each account can wake up to three people. When other players' partners apply
+for the same job, move the same prices, or spread news about the café they just bought, your plans go wrong in ways
+nobody could predict. A trace shows who caused what. To keep it readable, one command can change at most 5% of a
+town's plans, and the spread is tuned to a reproduction number around 0.8. At that level most nudges die out, and now
+and then one runs through the whole town.
+
+## The chat, by the Human Interface Guidelines
+
+- **It looks like texting.** The guidelines ask for system features "in familiar, consistent ways", so Nora's replies
+  are plain bubbles in the system font. They stream in, grow with Dynamic Type, and go dark with your phone. The
+  strangeness belongs in what she says, not how it looks.
+- **Glass is only for the controls.** "Don't use Liquid Glass in the content layer"
+  ([materials](https://developer.apple.com/design/human-interface-guidelines/materials)). One glass bar holds the text
+  field, the send button and suggested replies. The conversation stays solid.
+- **She shows her work.** **Why do you say that?** under any reply shows the sim facts behind it.
+- **Plans are cards.** *Apply at Mill Street Books: about $310 more a week, 25 minutes more on the commute.* The
+  buttons are **Approve** and **Not now**, and there's no Obey.
+- **The reveal gets the whole screen,** then folds into the ordinary chat. With Reduce Motion on, it's a fade.
+- **Notifications are few,** and you can act on them in place. A trip you set going shows as a Live Activity.
+- **Finding someone:** each filter you pick (Woman, 30–39, Short of money) becomes a token in the search field, and the
+  map greys out everyone who doesn't match.
+- **Bigger screens:** three columns on iPad. On the Mac, a window per partner, ⌘1 to ⌘3 to switch, and ⌘↩ to send.
+
+## Limitations
+
+- **The books aren't saved yet.** A deploy opens them afresh, and that has to change before anyone can have a partner.
+- **Nobody is hired or fired yet,** there's one kind of goods, rents don't move, and players hold no money. Most of
+  the money acts wait on these.
+- **It has only been run for a year.** The published models run for decades.
+- **Small models get facts wrong.** Granite once had Nora take Ivy to school after work instead of before. That's why
+  the sim answers questions about the day, not the model.
+- **Speed and capacity.** 3.4 s a reply on a busy CPU, about 20 replies a minute per machine. That's enough for a
+  handful of people talking at once, not a hundred. It also doesn't fit on the production server's 2 GB, so going
+  live needs a second machine.
+- **A replay starts from the beginning of the day.** The sim can't copy a running town, so working out "what did this
+  change?" means running the day again.
+- **Before the App Store,** the app needs Sign in with Apple beside Google, a way to delete your account inside the
+  app, and a review of California's rules on companion chatbots.
 
 ## Where it stands
 
-The app this grows from already runs. It's a small SwiftUI app for iPhone, iPad and the Mac that reads the county and
-draws its towns, and here it is running its own Human Interface Guidelines tour, recorded by a script on every change:
+The app this grows from already runs on iPhone, iPad and the Mac. Here it is running its Human Interface Guidelines
+tour, recorded by a script on every change:
 
 <video
   src="/docs/media/porchlight-county-hig.mp4"
@@ -101,8 +222,7 @@ draws its towns, and here it is running its own Human Interface Guidelines tour,
   className="mx-auto my-6 max-h-[80vh] rounded-2xl border border-gray-300"
 />
 
-Everything else in this post is the plan. Signing in comes first, then waking someone up, then the chat. All of it
-is in [the extraction plan](https://github.com/joe307bad/porchlight/blob/main/docs/extraction.md), along with how
-many players' partners can share one town without anyone being able to predict how it'll turn out.
+Next comes signing in from the app, then saving the books and memories, then waking someone up.
+[The extraction docs](/docs/extraction) have the full plan and the API we'd build it on.
 
 Nora will be ready when you are. She's already wondering what the bookshop on Mill Street pays.

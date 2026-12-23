@@ -1,0 +1,66 @@
+---
+title: Money and a day
+description: The town's accounts in whole cents, what moves between them at work, at the shops and at midnight, and the published figures behind pay and spending.
+order: 1
+---
+
+## The accounts
+
+Money is whole cents, in these accounts:
+
+| Account | Holds |
+| --- | --- |
+| Each household | Its money, the shopping money set aside from it, and what it expects to have coming in a day |
+| Each business | Its takings, less pay and stock |
+| The town | Taxes in, civic pay out |
+| Owners | Profits due to the households that hold a share |
+| Beyond the gates | Everything outside the town: commuters' homes, suppliers, pensions, rent |
+
+**Money only moves.** `Pay(from, to, cents)` takes from one account and adds to another, so the accounts always sum to
+exactly zero. A town is an open economy, so *beyond the gates* is an account like any other. It starts by lending the
+town its opening money.
+
+Floating-point money makes a run fragile: rounding drifts, and two machines can disagree. Whole cents can't.
+
+## A day
+
+1. **Work.** Someone getting in to work is paid for the day, once. What they earn depends on the place: a shop, a
+   supermarket, an office, a workshop, the school or the fire station. Each person's pay is within 20% either side
+   of their trade's. 12% goes to the town as tax. The town pays its civic staff. Commuters take their pay home beyond
+   the gates.
+2. **Shopping.** A shopping trip that was already in someone's plan now buys something. It spends half of the
+   household's shopping money, at that shop's price, if the goods are on the shelf. If there's too little, they go
+   without and the money stays put by (`wentWithout`). Lunch, or a shop visited on an outing, buys a little ($14).
+3. **Restocking.** A shop at its reorder point orders. See [stock and deliveries](/docs/economy/deliveries).
+4. **Delivery.** An order that's ready becomes the next call for a van that was going round anyway.
+5. **The end of the day.**
+   - In: pensions, and home workers' pay.
+   - Out: housing, and everything bought outside the town.
+   - Tomorrow's shopping money is set aside.
+   - Offices and workshops are paid from beyond the gates for the day's work.
+   - The town's budget is balanced from outside.
+
+**Saving.** A household likes to have 30 days of income put by. Its spending bends towards that, between half and one
+and a half times its income. A household with nobody earning gets $40 a day from beyond the gates.
+
+## Where the numbers come from
+
+| What | Value | Source |
+| --- | --- | --- |
+| Yearly pay: retail, cashiers | $37,310, $33,220 | BLS, Occupational Employment and Wages, May 2025 |
+| Office support, business and finance | $51,560, $95,230 | The same |
+| Production, education, protective service | $51,600, $67,540, $60,720 | The same |
+| All occupations: other civic, and beyond the gates | $69,770 | The same |
+| A retired worker's benefit | $2,093 a month | Social Security Administration, November 2026 |
+| Housing's share of spending | 33.9% | BLS, Consumer Expenditures 2025 |
+| Bought in the town's shops | 20% | The same, for food (13.0%) and clothing (2.5%); 4.5% for the rest is ours |
+| Working days a year | 260 | |
+
+**Ours, chosen to play well:** the 12% tax, the 30 days put by, the share of adults working from home (60%), support for
+households with no earner ($40 a day), and lunch ($14). In `Economy.cs` each is marked "ours".
+
+## Opening the books
+
+Some shops employ more people than their own sales could pay for, most of all in Lanternport. Each of those gets a
+fixed daily income from visitors, for things that aren't stock, which covers the gap on the day the books open. After
+that it's on its own. Most shops in the other starter towns need none.

@@ -1,0 +1,103 @@
+---
+title: Many players
+description: How many players' partners change one town in ways nobody can predict. What one nudge does today, how choices will ripple, the caps that keep it readable, attribution, replays, and seeing who else is awake.
+order: 6
+---
+
+<Note kind="warning">Planned, not built. The measurements below were run with the game's own code.</Note>
+
+## What one nudge does today
+
+We ran a weekday (13 October 2026) with the game's code. Then we ran it again with one person nudged after 7 a.m.:
+stopped for ten minutes while walking, or sent to a shop instead of work.
+
+| | Juniper Falls (1,111 people) | Lanternport (3,681 people) |
+| --- | --- | --- |
+| Nudges | 24 | 7 |
+| Faded: at most one person a minute or more off | 15 | 0 |
+| Spread: people a minute or more off by midnight | 9 nudges, 74 to 286 people | 7 nudges, 105 to 1,380 people |
+| Anyone else who went somewhere different | 0 | 0 |
+| Control: no nudge | No difference | No difference |
+
+The town already has a butterfly effect, but only in its *timing*. Nobody went anywhere different, because nobody can
+react to anyone yet. Two runs with no nudge matched to the millisecond, so every difference is real.
+
+## Making choices ripple
+
+Three things let people affect each other's choices:
+
+- **News.** A fact is a small record: what, when, who from, and how many hands it's been through. People stop
+  telling it once those they tell already know, which in the classic rumour model leaves about 20% never hearing it.
+  One telling is enough for news, but joining in with something costly takes two or three people. We simulated how
+  far news travels using everyone's real planned days:
+
+  | Chance of telling, an hour | Juniper Falls, day 7 | Lanternport, day 7 |
+  | --- | --- | --- |
+  | 5% | 28 people (3%) | 44 (1%) |
+  | 10% | 175 (17%) | 628 (18%) |
+  | 20% | 787 (74%) | 2,857 (81%) |
+
+  Between 10% and 20%, news goes from a local story to the whole town. The rate goes by how interesting the news is:
+  5% for small talk, 20% for a street party.
+- **Plans that depend on people.** Lunch with a friend (they wait ten minutes, then go alone), a shopkeeper opening up
+  (the shop opens late), a lift (they walk or take the bus), a visit (the host may have gone out).
+- **Memory that lasts.** A small saved record per *changed* person: what they know, who they've fallen out with or
+  befriended, and their mood. It nudges the odds in tomorrow's plan.
+
+## With partners in town
+
+- **They compete.** Two partners apply for the one opening, and the sim chooses one.
+- **They move prices.** A partner tells friends about the cheap shop. Trade goes there, and at the next review its
+  prices go up, for everyone.
+- **News carries their doings.** "Nora's opened a café" spreads at small-talk rates. If the people who go are the other
+  café's regulars, that shop's owner, perhaps someone else's partner, has a quiet week.
+- **They meet.** Awake people can recognise each other in the street, if both players allow it. Two partners can work
+  together, for example sharing a shop, if both players approve.
+
+## Keeping it in bounds
+
+Each changed plan leads to R more on average. Below 1, a cascade dies out after about 1 ÷ (1 − R) people:
+
+| R | People whose plans change, on average |
+| --- | --- |
+| 0.5 | 2 |
+| 0.8 | 5 |
+| 0.9 | 10 |
+| 1 or more | No limit |
+
+- **Aim for R ≈ 0.8.** Most commands touch a few people, and now and then one runs through the town.
+- **A hard stop:** one command changes the plans of at most 5% of the town. The trace says so when it's hit (`capped`).
+- **A town-wide cap:** at most 2% of residents awake at once (about 22 in Juniper Falls and 70 in Lanternport).
+- **The inequality check:** the economy check fails if one household holds more than 5% of the town's money, or if a
+  partner's money grows faster than any shop's profit could explain.
+
+## Tracing and replaying
+
+- **The live trace.** Each change records what caused it: `{ cause, depth, person, kind, what }`. It's nearly free,
+  and it finds news, changed plans and people stood up.
+- **The twin.** "What would have happened without it?" The day is replayed without the command and compared. This
+  needs every outside input logged with its time (players stopping people, player cars in the way, every partner's
+  commands). It runs at low priority, one at a time, and replays itself *with* the command first, throwing the result
+  away if that doesn't match (`control_ok`).
+- **Fair dice.** Every decision gets its own random stream, named by what it is:
+  `{seed}::<what>::<day>::<person>::<other person>::<nth today>`. Never the time to the second, a list position or a
+  running count. This is damage spreading with common random numbers
+  ([Bagnoli](https://arxiv.org/abs/cond-mat/9508106), [Klein et al.](https://arxiv.org/abs/2409.02086)).
+- **Attribution across accounts.** When another player's command reaches your partner, the trace names that player's
+  character, never their account or email: "Rosa closed early: someone else's partner bought her stock."
+
+## Who else is awake
+
+Each town lists who's awake there right now, and they show on its map.
+
+| Shown | Not shown |
+| --- | --- |
+| The partner's name and what they're doing ("at work", "walking to the market") | What's said in any chat |
+| The player who woke them, by character name | Account names or emails |
+| Whether that player is talking to them now (a dot) | Their plans before they happen |
+| Their money and happiness, as bands ("comfortable", "struggling") | Exact figures |
+
+- **Presence** reuses what the game's rooms already track (`isOnline` and `presence` in `CityRoom.ts`), plus a heartbeat
+  every 30 s from an app with a chat open.
+- **Opting out** hides your character's name ("someone"), not the partner, whose doings are part of the town.
+- **Following:** tap someone else's partner to see their public card, and to have your partner hear about them.

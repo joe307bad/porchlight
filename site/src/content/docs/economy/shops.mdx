@@ -1,0 +1,60 @@
+---
+title: Shops and prices
+description: A shop's weekly review of its price, its order size, its draw and its profit, and the pull formula people use to choose a shop.
+order: 2
+---
+
+## A shop's week
+
+Each shop is reviewed once a week, a seventh of them each night.
+
+**Price.** It moves only if the week's trade was at least 5% off what the shop reckoned on:
+
+- busier than expected, or it ran out, and it's no dearer than the town's average: the price may go up;
+- quieter than expected, and it's no cheaper than the average: it may come down.
+
+Each step is up to 2%, taken three times in four, as in Lengnick's baseline model (ϑ = 0.02, θ = 0.75). The mark-up over
+a unit's cost ($5) stays between 10% and 60%. Books open at 31.9%, give or take 4%, from Caiani et al.'s benchmark.
+
+**Price or order, never both.** Following the BAM model, a shop changes one lever a week. Changing both at once makes a
+shop chase its own tail.
+
+**What it reckons on** moves a quarter of the way to what it was actually asked for (adaptive expectations, 0.25, from
+Caiani et al.).
+
+**Draw.** How much a shop has grown on people. It follows the shop's share of the town's trade:
+
+```
+draw += 0.05 × (share of trade ÷ opening share − draw)      kept between 0.6 and 1.6
+```
+
+That's Harris and Wilson's `dW/dt = ε(D − κW)`, with the opening town taken as in balance.
+
+**Profit.** A shop keeps four weeks' pay and a full shelf. The rest goes to households in proportion to their money,
+as in Lengnick. A shop that falls as far into debt is sold to an owner from outside, who clears it. The shop itself
+never stands empty.
+
+## Choosing a shop
+
+People already chose shops by the Huff model ([town shops](https://github.com/joe307bad/porchlight/blob/main/docs/town-shops.md)):
+bigger and closer pulls harder. The economy adds price and draw:
+
+```
+pull = size ÷ distance² × e^(−2 · (price ÷ average − 1)) × draw^0.95
+```
+
+- **e^(−β(p/p̄ − 1)), β = 2,** is Mark-0's intensity of choice. A shop 10% dearer than average keeps about 82% of its
+  pull, so there's no cliff edge.
+- **draw^0.95** stays just under the power where the model tips. At α ≥ 1 one shop that's ahead can take the whole
+  town (Dearden et al. 2019).
+- When the books open, no draw has moved and prices are within about 4% of the usual, so a town's first days are
+  close to what they were before the economy existed.
+
+**Prices are posted two nights ahead.** People plan a day no earlier than the midnight before it starts. So a plan
+drawn up again comes out as they had it, for example when Manage shows someone's whole day.
+
+## In the API
+
+`business` in [`GET /mp/sim/building`](/docs/api/building) has a shop's `price`, `againstTown` (%), `stock`,
+`fullShelf`, `onOrder`, `salesToday`, `salesYesterday`, `draw`, and whether it's `local` (supplied by a workshop in
+town).

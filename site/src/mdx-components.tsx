@@ -3,6 +3,7 @@
 
 import type { ComponentProps, ReactNode } from 'react';
 import { Link } from 'react-router';
+import { MindsDiagram } from './components/MindsDiagram';
 
 type P<T extends keyof React.JSX.IntrinsicElements> = ComponentProps<T>;
 
@@ -13,6 +14,8 @@ function A({ href = '', ...props }: P<'a'>) {
 }
 
 export const components = {
+  /** How the simulation, the economy and a person's inner mind overlap (blog, extraction docs). */
+  MindsDiagram,
   h1: (p: P<'h1'>) => <h1 className="mt-2 mb-4 text-3xl font-bold" {...p} />,
   h2: (p: P<'h2'>) => <h2 className="mt-10 mb-3 text-2xl font-bold" {...p} />,
   h3: (p: P<'h3'>) => <h3 className="mt-8 mb-2 text-xl font-semibold" {...p} />,
