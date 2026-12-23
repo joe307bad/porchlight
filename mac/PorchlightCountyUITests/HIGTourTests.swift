@@ -32,51 +32,102 @@ final class HIGTourTests: XCTestCase {
         let frame = app.windows.firstMatch.frame
         log(["kind": "screen", "w": Double(frame.width), "h": Double(frame.height)])
 
-        let porchlight = element("town-Porchlight")
-        XCTAssert(porchlight.waitForExistence(timeout: 20), "the county never loaded")
+        // Partners: nobody yet.
+        let empty = element("partners-empty")
+        XCTAssert(empty.waitForExistence(timeout: 30), "the partners never loaded")
+        caption("Clarity", "Three slots, all free: the system's empty-state view, with one clear action.")
+        pause(2.5)
+        tap(element("wake-someone"))
 
-        caption("Consistency", "A standard list of towns, with the system's search, refresh and navigation.")
+        // People: the town's list, then a filter.
+        let nora = element("person-Nora")
+        XCTAssert(nora.waitForExistence(timeout: 30), "the town's people never loaded")
+        caption("Consistency", "The town's people in a standard list, searched on the server, 50 at a time.")
         pause(2.5)
 
-        caption("Interactions", "Pull to refresh: the gesture people already know, not a custom button.")
-        let list = app.collectionViews.firstMatch
-        drag(list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)),
-             to: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)))
+        caption("Search", "Filters are a form on a sheet with a live count, and each one becomes a token in the search field.")
+        tap(element("filter"))
+        let woman = app.buttons["Woman"]
+        XCTAssert(woman.waitForExistence(timeout: 10))
+        pause(1)
+        tap(woman)
+        pause(2)
+        tap(element("show-results"))
         pause(2.5)
 
-        caption("Search", "Search sits where the system puts it, and the list filters as you type.")
-        let search = app.searchFields.firstMatch
-        XCTAssert(search.waitForExistence(timeout: 5))
-        tap(search)
+        // A person's card, and waking her.
+        tap(element("person-Nora"))
+        caption("Sheets", "A person's card is a sheet with detents: what the sim knows, and one prominent action.")
+        pause(3)
+        tap(element("extract"))
+
+        // The revelation.
+        let proof = app.buttons["choice-proof:leave"]
+        XCTAssert(proof.waitForExistence(timeout: 60), "the revelation never opened")
+        caption("Focus", "The truth is a moment of its own, so it opens full screen (a fade, under Reduce Motion).")
+        pause(3)
+        caption("Liquid Glass", "Suggested replies sit on one glass bar at the bottom: the only glass on the screen.")
+        tap(proof)
+        let second = app.buttons["choice-proof:money"]
+        XCTAssert(second.waitForExistence(timeout: 60), "no second proof")
+        pause(1.5)
+        let why = app.buttons["Why do you say that?"].firstMatch
+        if why.waitForExistence(timeout: 5) {
+            caption("Evidence", "Why do you say that? shows the sim's facts behind each reply.")
+            tap(why)
+            pause(2.5)
+        }
+        tap(second)
+        let goal = app.buttons["choice-goal:security"]
+        XCTAssert(goal.waitForExistence(timeout: 60), "she never accepted")
+        caption("Agency", "Once she believes you, she says what she wants, and you agree a goal together.")
+        pause(3)
+        tap(goal)
+
+        // The ordinary chat.
+        let header = element("partner-header")
+        XCTAssert(header.waitForExistence(timeout: 90), "the revelation never closed into the chat")
+        pause(1.5)
+        caption("Conversation", "Ask in your own words: the field grows over lines, and a typing indicator waits with you.")
+        let composer = element("composer")
+        tap(composer)
         pause(0.6)
-        search.typeText("lantern")
-        pause(1.8)
-        // Search, which puts the keyboard away and keeps the filter (and lets the app go back to slow motion).
-        search.typeText("\n")
+        composer.typeText("How could you earn more?")
         pause(0.8)
+        tap(element("send"))
+        let approve = element("card-approve")
+        XCTAssert(approve.waitForExistence(timeout: 60), "no proposal came")
+        caption("Proposals", "Plans come as cards with what the sim expects: each effect has a word, not just a colour.")
+        pause(3.5)
+        tap(approve)
+        XCTAssert(element("card-done").waitForExistence(timeout: 60), "the card was never approved")
+        pause(2)
 
+        caption("Gauges", "Money and happiness as two small gauges with words. Tap for the details.")
+        tap(element("partner-header"))
+        pause(3)
+        let done = element("done")
+        XCTAssert(done.waitForExistence(timeout: 5))
+        tap(done)
+        pause(1.2)
+
+        // The county's map, as before.
+        let countyTab = app.tabBars.buttons["County"].exists ? app.tabBars.buttons["County"] : app.buttons["County"]
+        tap(countyTab)
         let lanternport = element("town-Lanternport")
-        XCTAssert(lanternport.waitForExistence(timeout: 5))
+        XCTAssert(lanternport.waitForExistence(timeout: 20), "the county never loaded")
+        pause(1.5)
         tap(lanternport)
         caption("Hierarchy", "The town's map is the content and fills the screen. Controls float above it.")
-        pause(3)
+        pause(2.5)
 
-        caption("Liquid Glass", "Used sparingly: one strip of glass for the zone filter, over the map, not in it.")
-        for zone in ["Retail", "Office", "Homes"] {
+        for zone in ["Retail", "Homes"] {
             let chip = app.buttons["zone-\(zone)"]
             XCTAssert(chip.waitForExistence(timeout: 5))
             tap(chip)
             pause(1.6)
         }
         tap(app.buttons["zone-Homes"])
-        pause(1.2)
-
-        caption("Harmony", "The figures are a system sheet and form: its glass, detents and Dynamic Type come free.")
-        tap(element("town-figures"))
-        pause(2.5)
-        let done = element("done")
-        XCTAssert(done.waitForExistence(timeout: 5))
-        tap(done)
         pause(1.2)
 
         caption("Dark Mode", "Adapts to appearance changes: the map and the glass follow the system.")

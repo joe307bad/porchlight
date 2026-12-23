@@ -190,6 +190,30 @@ final class CountyStore {
         }
     }
 
+    /// The server said the session has ended: back to the sign-in screen, saying why.
+    func sessionEnded() {
+        guard fixed == nil else { return }
+        account.signOut()
+        browsingSample = false
+        county = nil
+        error = "Your session ended. Please sign in again."
+    }
+
+    /// The minds service for where the county comes from: the server's, or the sample town.
+    func mindsService() -> any MindsService {
+        if case .server(let origin, let cookie) = source { return LiveMinds(origin: origin, cookie: cookie) }
+        return SampleMinds()
+    }
+
+    /// Changes when the session (or the sample) does, so the app's state starts afresh.
+    var sessionKey: String {
+        switch source {
+        case .server(let origin, let cookie): "\(origin.absoluteString)|\(cookie)"
+        case .sample: "sample"
+        case nil: "none"
+        }
+    }
+
     func signOut() {
         account.signOut()
         browsingSample = false

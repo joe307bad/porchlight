@@ -10,7 +10,8 @@ struct RootView: View {
             if store.source == nil {
                 SignInView()
             } else {
-                CountyView()
+                MainView(service: store.mindsService(), signedOut: { [store] in store.sessionEnded() })
+                    .id(store.sessionKey)
             }
         }
         .task { await store.account.settleChannel() }

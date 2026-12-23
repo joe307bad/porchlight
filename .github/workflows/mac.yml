@@ -27,8 +27,9 @@ concurrency:
 jobs:
   apple:
     # Liquid Glass needs the iOS 26 / macOS 26 SDKs: Xcode 26.
-    runs-on: macos-26
-    timeout-minutes: 45
+    # Intel: the same macOS 26 and Xcode; the Apple-silicon runners (macos-26) kept turning jobs away for capacity.
+    runs-on: macos-26-intel
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: mac
