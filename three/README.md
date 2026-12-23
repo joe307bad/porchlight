@@ -84,9 +84,14 @@ a sky with clouds and a low sun, a haze the far towns melt into, farmland and wo
 them; streets with pavements (slabs), kerbs, lane markings and zebra crossings at junctions; the railway on ballast and
 sleepers, platforms and shelters; houses with pitched roofs, chimneys, front doors facing the street, driveways with a
 car on some, brick flats, shop fronts, glass offices, sheds and stone civic buildings, each wall with its windows; the
-sun's shadows of every building laid on the ground, and the ground darkened where it meets a wall. Traffic, people,
-trains and signals swap to street models: cars with glass, wheels, plates and tail lamps that light when they stop,
-people whose legs and arms swing as they walk, carriages with windows, signals with three lenses, the lit one glowing.
+sun's shadows of every building laid on the ground, and the ground darkened where it meets a wall. Clouds' shadows
+drift over everything, and what moves darkens as it passes through a building's shadow. Residential streets have a
+grass verge between kerb and pavement with the street trees in it; houses have fascia under the eaves, shutters on
+some, a mailbox at the end of the path and a picket fence on some; shops have striped awnings; hydrants stand along
+the pavements; tree crowns are lumpy and sway; blades of grass grow on the lawns round the player. Traffic, people,
+trains and signals swap to street models: rounded cars with glass, wheels, hubs, plates and tail lamps that light
+when they stop, people with shoulders, hands, hair and eyes whose legs and arms swing as they walk, carriages with
+windows, signals with three lenses, the lit one glowing.
 
 How it stays at 60:
 
@@ -96,8 +101,12 @@ How it stays at 60:
 - The sun doesn't move, so building shadows are polygons laid on the ground once (overlapping ones drawn once a
   pixel, by depth), and each moving thing carries a soft shadow quad in its own draw call.
 - Buildings are merged into 64-tile cells, so whatever's behind the camera or past the haze isn't drawn; trees, firs,
-  lamps and driveway cars are instanced, refilled each frame with only those near and ahead, and past 60 tiles drawn
-  with a lighter model.
+  lamps, hydrants, mailboxes and driveway cars are instanced, refilled each frame with only those near and ahead, and
+  past 45 tiles drawn with a lighter model; traffic and townspeople likewise (light models past 45 and 30 tiles, none
+  behind the camera). Street ribbons are a mesh a town, so towns behind are skipped, with joints only where a line
+  turns: about 0.5–0.65M triangles a frame in town.
+- The grass blades are one instanced draw over a 7-tile patch round the camera, on a fixed lattice (so it doesn't
+  swim), regrown every 1.6 tiles and shrinking to nothing at its edge; none at the lowest quality.
 - Every street shader is compiled when play starts, so nothing stalls the first time it's seen.
 - The governor first drops pixels (as on the map); if a GPU is still slow at the fewest, the street draws less (2 to
   0: nearer, in a thicker haze) and climbs back when it can. `?quality=0`–`2` pins it.
