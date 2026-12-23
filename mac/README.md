@@ -12,6 +12,8 @@ up in the blog post [She just found out her town isn't real](../site/src/content
 | --- | --- |
 | `PorchlightCounty/County.swift` | The answer's types, the request, and the app's one store. |
 | `PorchlightCounty/CountyView.swift` | The split view: towns in the sidebar, search, pull to refresh. |
+| `PorchlightCounty/Account.swift` | Signing in: the system's sign-in sheet, the server's one-time code, the session in the Keychain, and which servers a build may use. |
+| `PorchlightCounty/SignInView.swift` | The sign-in screen, with the server menu in test builds. |
 | `PorchlightCounty/TownView.swift` | A town's map (a `Canvas`), the glass zone filter over it, and the figures sheet. |
 | `PorchlightCounty/SampleCounty.json` | The towns that come with the game, as the dev server answered for them. |
 | `PorchlightCountyUITests/HIGTourTests.swift` | The tour the demo video records; each step names the guideline it shows. |
@@ -23,19 +25,27 @@ up in the blog post [She just found out her town isn't real](../site/src/content
 
 ## Running it
 
-Open `PorchlightCounty.xcodeproj`, pick an iPhone simulator or **My Mac**, and run. With nothing else set it shows
-the bundled sample county.
+Open `PorchlightCounty.xcodeproj`, pick an iPhone simulator or **My Mac**, and run. The app opens on its sign-in
+screen: **Sign In** opens the system's sign-in sheet on the server's own page (Keycloak, then Google in production),
+and **Look Around First** shows the bundled sample county without signing in.
 
-To read a real server, edit the scheme (Product ▸ Scheme ▸ Edit Scheme ▸ Run ▸ Arguments) and turn on the two
-environment variables, the same pair the Unity editor reads:
+Signing in uses the server's native handoff (`/auth/login?native=app`): the sheet comes back to
+`porchlight-county://auth` with a one-time code, and the app trades it, with a PKCE verifier only it knows, for the
+session (`POST /auth/native`). The session goes in the Keychain, one per server, and is sent as the `pl_session`
+cookie with no `Origin` header, which is what the server's
+[two rules for /mp](https://porchlight.joebad.com/docs/signing-in#the-two-rules-for-mp) need.
+
+**Which server.** An App Store build signs in to `https://porchlight.joebad.com` and offers nothing else. A build
+compiled with `PORCHLIGHT_SERVER_CHOICE` (every Debug build, and the TestFlight workflow's testflight channel) has a
+**Server** menu under the buttons: Porchlight, jbhs (dev) at `https://jbhs.tail0d2644.ts.net:8443` (the device
+needs Tailscale), or any other https address. Each server keeps its own sign-in. As a second guard, a build that
+StoreKit says came from the App Store hides the menu even if it was compiled with the flag.
+
+For development, the scheme's two environment variables still skip signing in (Product ▸ Scheme ▸ Edit Scheme ▸
+Run ▸ Arguments):
 
 - `PORCHLIGHT_ORIGIN`: the server, such as `https://porchlight.joebad.com`
 - `PORCHLIGHT_COOKIE`: `pl_session=…`, copied from a signed-in browser (devtools ▸ Application ▸ Cookies)
-
-The app sends that cookie and no `Origin` header, which is what the server's
-[two rules for /mp](https://porchlight.joebad.com/docs/signing-in#the-two-rules-for-mp) need. A shipping app would
-sign in with `ASWebAuthenticationSession` instead, which needs the server to accept a callback to the app; that's
-out of scope for a prototype.
 
 To run on a real iPhone, choose your team under Signing & Capabilities.
 
@@ -87,8 +97,12 @@ Setting it up, once:
 4. **Testers.** In the app's TestFlight tab, add an internal group with yourself in it and turn on automatic
    distribution, so each upload reaches your devices on its own.
 
+**Two channels.** Every push builds the **testflight** channel, whose sign-in screen has the server menu, so you
+can test against jbhs. For the App Store, run the workflow by hand with **channel: appstore** (Actions ▸ TestFlight ▸
+Run workflow, or `gh workflow run testflight.yml -f channel=appstore`): that build signs in to production only.
+Both land in TestFlight; submit only an appstore build for review.
+
 After that each run uploads build `<run>.<attempt>` of version `MARKETING_VERSION`, and TestFlight offers it a few
 minutes later, once App Store Connect has processed it. The app declares no encryption beyond HTTPS
-(`ITSAppUsesNonExemptEncryption = NO`), so builds don't wait on the export-compliance question. The TestFlight build
-shows the bundled sample county: the server and cookie are only read from Xcode's scheme.
+(`ITSAppUsesNonExemptEncryption = NO`), so builds don't wait on the export-compliance question. 
 

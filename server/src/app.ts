@@ -18,6 +18,11 @@
 //        the app trades the code (one use, two minutes) and the verifier only
 //        it knows for the session value, which it then sends as the cookie
 //
+// The phone and Mac app (mac/) does the same from the system's sign-in sheet
+// (ASWebAuthenticationSession), which can't listen on a port: it asks with
+// native=app, and the browser comes back to its own URL scheme instead,
+// porchlight-county://auth?code=… (fixed here, so it can't be sent anywhere else).
+//
 // A desktop sign-in's handshake is also kept here, under its state, not only
 // in the pl_signin cookie: the app may be set to another address for this
 // server than APP_URL (http://devbox:5173 behind https://devbox.<tailnet>.ts.net),
@@ -42,10 +47,15 @@ const SIGNIN_TTL = 600;
 /** How long the desktop app has to trade its code for the session (ms). */
 const HANDOFF_MS = 120_000;
 
+/** Where a native sign-in goes back to: the desktop app's loopback port, or the Apple app's URL scheme. */
 interface Native {
-  port: number;
+  port?: number;
+  app?: true;
   challenge: string;
 }
+
+/** The Apple app's way back (mac/PorchlightCounty/SignIn.swift). */
+export const APP_CALLBACK = 'porchlight-county://auth';
 
 interface Pending {
   state: string;
@@ -62,11 +72,13 @@ interface Handoff {
   until: number;
 }
 
-/** The desktop app's loopback port and PKCE challenge, if this is its sign-in; null if it isn't, 'bad' if they're malformed. */
+/** A native app's way back (a loopback port, or `app`) and PKCE challenge, if this is its sign-in; null if it isn't, 'bad' if they're malformed. */
 export function nativeOf(port: string | null, challenge: string | null): Native | null | 'bad' {
   if (port === null && challenge === null) return null;
+  if (!challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) return 'bad';
+  if (port === 'app') return { app: true, challenge };
   const n = Number(port);
-  if (!Number.isInteger(n) || n < 1024 || n > 65535 || !challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) return 'bad';
+  if (!Number.isInteger(n) || n < 1024 || n > 65535) return 'bad';
   return { port: n, challenge };
 }
 
@@ -185,7 +197,7 @@ export function createHandler(
         if (state) nativeSignins.delete(state);
         const pending = fromCookie && fromCookie.state === state ? fromCookie : (held?.pending ?? fromCookie);
         const done = clearCookie(SIGNIN_COOKIE, signinCookie);
-        const back = pending?.native ? `http://127.0.0.1:${pending.native.port}/` : null;
+        const back = pending?.native?.app ? APP_CALLBACK : pending?.native ? `http://127.0.0.1:${pending.native.port}/` : null;
         const fail = (message: string) =>
           redirect(back ? `${back}?error=${encodeURIComponent(message)}` : `${config.appUrl}/?auth_error=${encodeURIComponent(message)}`, [done]);
 
@@ -212,7 +224,7 @@ export function createHandler(
         // Keycloak's admin role, in step with ADMIN_EMAILS (granted to an admin, taken from anyone else).
         roles?.syncQuietly(identity.sub, isAdmin(payload, config.adminEmails));
         if (back && pending.native) {
-          // The desktop app: a one-time code to its loopback address, and no cookie in this browser.
+          // A native app: a one-time code to its loopback address or URL scheme, and no cookie in this browser.
           sweep();
           const handoff = randomToken();
           handoffs.set(handoff, { payload, seconds: identity.sessionSeconds, challenge: pending.native.challenge, until: now() + HANDOFF_MS });

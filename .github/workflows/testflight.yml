@@ -9,6 +9,11 @@ name: TestFlight
 #   APPLE_TEAM_ID, APPSTORE_KEY_ID, APPSTORE_ISSUER_ID, APPSTORE_KEY_P8
 # Without them (or on a pull request from a fork) it archives unsigned, which
 # still checks that both platforms build for release, and uploads nothing.
+#
+# Two channels. testflight (every push, and the default) is compiled with
+# PORCHLIGHT_SERVER_CHOICE: its sign-in screen can choose the server, such as
+# the dev server on jbhs. appstore (run by hand) isn't: it signs in to
+# production and shows no choice. Submit only an appstore build for review.
 
 on:
   push:
@@ -21,6 +26,12 @@ on:
       - 'mac/**'
       - '.github/workflows/testflight.yml'
   workflow_dispatch:
+    inputs:
+      channel:
+        description: 'testflight: the sign-in screen can choose a server. appstore: production only, for review.'
+        type: choice
+        options: [testflight, appstore]
+        default: testflight
 
 concurrency:
   group: testflight-${{ github.ref }}
@@ -41,6 +52,7 @@ jobs:
         working-directory: mac
     env:
       PLATFORM: ${{ matrix.platform }}
+      CHANNEL: ${{ inputs.channel || 'testflight' }}
       # CFBundleVersion: unique for every run and retry, and always rising.
       BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
       TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -73,6 +85,10 @@ jobs:
           args=(-project PorchlightCounty.xcodeproj -scheme PorchlightCounty -configuration Release
                 -destination "generic/platform=$PLATFORM" -archivePath "build/$PLATFORM.xcarchive"
                 CURRENT_PROJECT_VERSION="$BUILD_NUMBER")
+          if [[ "$CHANNEL" == testflight ]]; then
+            args+=(PORCHLIGHT_EXTRA_CONDITIONS=PORCHLIGHT_SERVER_CHOICE)
+          fi
+          echo "Channel: $CHANNEL"
           if [[ "$UPLOAD" == true ]]; then
             args+=(DEVELOPMENT_TEAM="$TEAM_ID" -allowProvisioningUpdates
                    -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID")
@@ -107,7 +123,7 @@ jobs:
             -exportOptionsPlist build/ExportOptions.plist -exportPath "build/export-$PLATFORM" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
-          echo "::notice title=TestFlight::$PLATFORM build $BUILD_NUMBER uploaded. It shows in TestFlight once App Store Connect has processed it (usually 5 to 15 minutes)."
+          echo "::notice title=TestFlight::$PLATFORM build $BUILD_NUMBER ($CHANNEL) uploaded. It shows in TestFlight once App Store Connect has processed it (usually 5 to 15 minutes)."
 
       - name: Forget the key
         if: always()

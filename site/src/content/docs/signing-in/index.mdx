@@ -99,3 +99,16 @@ list, and check `location.hostname === '127.0.0.1'` if it needs to tell them apa
 no sign-in page in the desktop app: the game is already signed in, so `/auth/me` answers for its player.
 
 On the web, the game shows Manage in a frame over itself instead. See [Embedding](/docs/recipes/embedding).
+
+## The Apple app
+
+The SwiftUI app in `mac/` signs in the same way, from the system's sign-in sheet (`ASWebAuthenticationSession`),
+which can't listen on a port. It asks with `native=app` instead of a port:
+
+```
+GET /auth/login?native=app&challenge=<S256 of a verifier>
+```
+
+At the end the sheet goes to `porchlight-county://auth?code=<one-time code>` (or `?error=…`), an address fixed on the
+server, so a sign-in can't be sent anywhere else. The app trades the code at `POST /auth/native` exactly as the
+desktop app does, and sends the session it gets back as the `pl_session` cookie.

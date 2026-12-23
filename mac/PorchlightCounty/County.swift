@@ -138,7 +138,7 @@ enum CountyError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noSample: "The sample county is missing from the app."
-        case .status(401): "Not signed in. The session cookie has expired; copy a new one from a signed-in browser."
+        case .status(401): "Not signed in."
         case .status(403): "The server turned this account away."
         case .status(503): "The server is starting up. Try again in a moment."
         case .status(let code): "The server answered \(code)."
@@ -146,22 +146,54 @@ enum CountyError: LocalizedError {
     }
 }
 
-/// The app's one piece of state: the county, and whether it's loading.
+/// The app's one piece of state: where the county comes from, the county, and whether it's loading.
 @Observable
 final class CountyStore {
-    let source = CountySource.fromEnvironment
+    let account = Account()
+    /// Looking around with the bundled county, without signing in.
+    var browsingSample = false
     private(set) var county: CountyMap?
     private(set) var error: String?
     private(set) var loading = false
 
+    /// The scheme's `PORCHLIGHT_ORIGIN` and `PORCHLIGHT_COOKIE`, for development; the sample for the HIG tour.
+    private let fixed: CountySource? = {
+        if ProcessInfo.processInfo.environment["HIGDEMO_LOG"] != nil { return .sample }
+        if case .server = CountySource.fromEnvironment { return CountySource.fromEnvironment }
+        return nil
+    }()
+
+    /// Whether the county comes from the scheme or the tour, not from signing in.
+    var isFixed: Bool { fixed != nil }
+
+    /// Where the county comes from now; nil when nobody's signed in (the app shows its sign-in screen).
+    var source: CountySource? {
+        if let fixed { return fixed }
+        if let cookie = account.cookie { return .server(account.server.url, cookie: cookie) }
+        return browsingSample ? .sample : nil
+    }
+
     func load() async {
+        guard let source else { county = nil; return }
         loading = true
         defer { loading = false }
         do {
             county = try await source.fetch()
             error = nil
+        } catch CountyError.status(401) where fixed == nil {
+            // The session has ended: back to the sign-in screen, saying why.
+            account.signOut()
+            county = nil
+            error = "Your session ended. Please sign in again."
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    func signOut() {
+        account.signOut()
+        browsingSample = false
+        county = nil
+        error = nil
     }
 }

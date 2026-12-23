@@ -145,6 +145,39 @@ test('the desktop app signs in through a loopback address and trades a one-time 
   assert.match(r.headers.get('location')!, /^http:\/\/127\.0\.0\.1:50123\/\?error=/);
 });
 
+test('the Apple app signs in through its URL scheme, and nowhere else', async () => {
+  const { codeChallenge } = await import('../src/oidc.ts');
+  const verifier = 'a'.repeat(43);
+  const challenge = codeChallenge(verifier);
+
+  for (const q of ['native=app', 'native=app&challenge=short', 'native=apps&challenge=' + challenge]) {
+    const bad = await fetch(`${base}/auth/login?${q}`, { redirect: 'manual' });
+    assert.equal(bad.status, 400, q);
+  }
+
+  let r = await fetch(`${base}/auth/login?native=app&challenge=${challenge}&returnTo=//evil.example`, { redirect: 'manual' });
+  assert.equal(r.status, 302);
+  const state = new URL(r.headers.get('location')!).searchParams.get('state');
+  const jar = cookiesOf(r)[0].split(';')[0];
+  r = await fetch(`${base}/auth/callback?code=the-code&state=${state}`, { redirect: 'manual', headers: { cookie: jar } });
+  const back = r.headers.get('location')!;
+  assert.match(back, /^porchlight-county:\/\/auth\?code=/);
+  assert.ok(!cookiesOf(r).some((c) => c.startsWith(`${SESSION_COOKIE}=`) && !c.includes('Max-Age=0')));
+
+  const code = new URL(back).searchParams.get('code')!;
+  r = await fetch(`${base}/auth/native`, { method: 'POST', body: JSON.stringify({ code, verifier }) });
+  assert.equal(r.status, 200);
+  const got = await r.json();
+  r = await fetch(`${base}/auth/me`, { headers: { cookie: `${SESSION_COOKIE}=${got.session}` } });
+  assert.equal(r.status, 200);
+
+  // A failed sign-in goes back to the app, to say so.
+  r = await fetch(`${base}/auth/login?native=app&challenge=${challenge}`, { redirect: 'manual' });
+  const state2 = new URL(r.headers.get('location')!).searchParams.get('state')!;
+  r = await fetch(`${base}/auth/callback?error=access_denied&state=${state2}`, { redirect: 'manual' });
+  assert.match(r.headers.get('location')!, /^porchlight-county:\/\/auth\?error=/);
+});
+
 test('a desktop code runs out after two minutes', async () => {
   const { codeChallenge } = await import('../src/oidc.ts');
   let clock = Date.now();

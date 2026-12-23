@@ -30,9 +30,12 @@ struct CountyView: View {
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.load() } }
                         .disabled(store.loading)
                 }
+                if !store.isFixed {
+                    ToolbarItem { accountMenu }
+                }
             }
             .safeAreaInset(edge: .bottom) {
-                Label(store.source.label, systemImage: store.county?.sim == true ? "dot.radiowaves.left.and.right" : "shippingbox")
+                Label(store.source?.label ?? "", systemImage: store.county?.sim == true ? "dot.radiowaves.left.and.right" : "shippingbox")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
@@ -44,6 +47,24 @@ struct CountyView: View {
                 ContentUnavailableView("Choose a town", systemImage: "map", description: Text("Its streets and buildings appear here."))
             }
         }
+    }
+
+    /// Who's signed in, where, and the way out (or in, when looking around with the sample).
+    private var accountMenu: some View {
+        Menu {
+            if let name = store.account.name {
+                Section {
+                    Text(name)
+                    Text(store.account.server.url.host() ?? store.account.server.name)
+                }
+                Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { store.signOut() }
+            } else {
+                Button("Sign In", systemImage: "person.crop.circle.badge.plus") { store.signOut() }
+            }
+        } label: {
+            Label("Account", systemImage: "person.crop.circle")
+        }
+        .accessibilityIdentifier("account")
     }
 
     @ViewBuilder private var placeholder: some View {

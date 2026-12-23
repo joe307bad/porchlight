@@ -6,7 +6,7 @@ struct PorchlightCountyApp: App {
 
     var body: some Scene {
         WindowGroup {
-            CountyView()
+            RootView()
                 .environment(store)
                 #if os(iOS)
                 .overlay(alignment: .topLeading) {
