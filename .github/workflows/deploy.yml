@@ -185,6 +185,7 @@ jobs:
         run: |
           dotnet run --project "unity/Tools~/Checks" -c Release -- economy server/towns juniper-falls 364
           dotnet run --project "unity/Tools~/Checks" -c Release -- economy server/towns lanternport 182
+          dotnet run --project "unity/Tools~/Checks" -c Release -- minds server/towns juniper-falls
       # The county clock (US Eastern, daylight saving and all, on a 12-hour clock) and the junctions' signals
       # and stop signs: one on the drivers' kerb at every lane in, the lights amber then red in step with the cars.
       - name: Game — Eastern time on a 12-hour clock; a signal or stop sign at every lane in, lit as the cars go
