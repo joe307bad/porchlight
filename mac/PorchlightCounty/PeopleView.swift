@@ -4,7 +4,6 @@ import SwiftUI
 /// the search field, 50 at a time.
 struct PeopleView: View {
     @Environment(MindsStore.self) private var minds
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var text = ""
     @State private var filters = PeopleFilters()
     @State private var people: [Person] = []
@@ -13,8 +12,8 @@ struct PeopleView: View {
     @State private var failure: MindsError?
     @State private var showingFilters = false
     @State private var chosen: Person?
-    /// Set when someone's been woken from their card: once the card has gone, their first conversation opens.
-    @State private var woke: String?
+    /// Set when someone's been possessed from their sheet: once the sheet has gone, their chat opens.
+    @State private var possessed: String?
 
     private var query: PeopleQuery? {
         minds.townKey.map { PeopleQuery(town: $0, text: text, filters: filters) }
@@ -80,9 +79,9 @@ struct PeopleView: View {
                 FilterSheet(filters: $filters, town: town, text: text)
             }
         }
-        .sheet(item: $chosen, onDismiss: openRevelation) { person in
+        .sheet(item: $chosen, onDismiss: openChat) { person in
             PersonCard(person: person) { partner in
-                woke = partner.id
+                possessed = partner.id
                 chosen = nil
             }
         }
@@ -167,21 +166,18 @@ struct PeopleView: View {
         }
     }
 
-    /// Their first conversation, once the card is out of the way: full screen, or a fade under Reduce Motion.
-    private func openRevelation() {
-        guard let id = woke else { return }
-        woke = nil
+    /// Their chat, starting with the narrator's first line, once the sheet is out of the way.
+    private func openChat() {
+        guard let id = possessed else { return }
+        possessed = nil
         minds.show(partner: id)
-        var transaction = Transaction()
-        transaction.disablesAnimations = reduceMotion
-        withTransaction(transaction) { minds.revelation = id }
     }
 }
 
 struct PersonRow: View {
     let person: Person
 
-    private var available: Bool { person.extractable || person.mine }
+    private var available: Bool { person.possessable || person.mine }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -312,14 +308,14 @@ struct FilterSheet: View {
     }
 }
 
-/// A person's card: what the sim knows about them, and the way to wake them.
+/// A person's sheet: what the sim knows about them, and the way to possess them.
 struct PersonCard: View {
     let person: Person
-    let woke: (Partner) -> Void
+    let possessed: (Partner) -> Void
     @Environment(MindsStore.self) private var minds
     @Environment(\.dismiss) private var dismiss
     @State private var detail: Person?
-    @State private var extracting = false
+    @State private var possessing = false
     @State private var refusal: MindsError?
     @State private var releasing: Partner?
 
@@ -381,7 +377,7 @@ struct PersonCard: View {
                 }
                 if full {
                     Section {
-                        Text("You can have \(minds.limit) partners at once. Release one, and they go back to sleep with their money and job as they are.")
+                        Text("You can possess \(minds.limit) people at once. Let one go, and they carry on with their money and job as they are.")
                         ForEach(minds.partners) { partner in
                             HStack {
                                 VStack(alignment: .leading) {
@@ -389,9 +385,9 @@ struct PersonCard: View {
                                     Text(partner.doing ?? "").font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Button("Release", role: .destructive) { releasing = partner }
+                                Button("Let Go", role: .destructive) { releasing = partner }
                                     .buttonStyle(.bordered)
-                                    .accessibilityLabel("Release \(partner.name)")
+                                    .accessibilityLabel("Let \(partner.name) go")
                             }
                         }
                     } header: {
@@ -408,23 +404,23 @@ struct PersonCard: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .safeAreaInset(edge: .bottom) { extractBar }
+            .safeAreaInset(edge: .bottom) { possessBar }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done", systemImage: "xmark") { dismiss() }
                         .accessibilityIdentifier("done")
                 }
             }
-            .confirmationDialog("Release \(releasing?.first ?? "them")?", isPresented: Binding(
+            .confirmationDialog("Let \(releasing?.first ?? "them") go?", isPresented: Binding(
                 get: { releasing != nil }, set: { if !$0 { releasing = nil } }), titleVisibility: .visible, presenting: releasing) { partner in
-                Button("Release \(partner.first)", role: .destructive) {
+                Button("Let \(partner.first) Go", role: .destructive) {
                     Task {
                         await minds.release(partner.id)
                         refusal = nil
                     }
                 }
             } message: { partner in
-                Text("\(partner.first) goes back to sleep. You can't undo this.")
+                Text("You stop possessing \(partner.first). You can't undo this.")
             }
         }
         .presentationDetents([.medium, .large])
@@ -444,28 +440,28 @@ struct PersonCard: View {
     }
 
     private var slotLine: String {
-        if shown.mine { return "\(shown.first) is already your partner." }
-        if let why = shown.whyNot, !shown.extractable { return why }
-        if full { return "Release a partner to free a slot." }
+        if shown.mine { return "You already possess \(shown.first)." }
+        if let why = shown.whyNot, !shown.possessable { return why }
+        if full { return "Let someone go to free a slot." }
         let left = minds.slotsLeft - 1
         return left == 1 ? "You'll have 1 slot left." : left == 0 ? "That fills your last slot." : "You'll have \(left) slots left."
     }
 
-    private var extractBar: some View {
+    private var possessBar: some View {
         VStack(spacing: 6) {
             Button {
-                Task { await extract() }
+                Task { await possess() }
             } label: {
                 Group {
-                    if extracting { ProgressView() } else { Text("Extract \(shown.first)") }
+                    if possessing { ProgressView() } else { Text("Possess \(shown.first)") }
                 }
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.glassProminent)
             .controlSize(.large)
-            .disabled(!shown.extractable || extracting || full)
-            .accessibilityIdentifier("extract")
-            .accessibilityHint("Wakes \(shown.first): you'll show \(shown.pronouns?.object ?? "them") the truth about the town.")
+            .disabled(!shown.possessable || possessing || full)
+            .accessibilityIdentifier("possess")
+            .accessibilityHint("You take over \(shown.first)'s life and tell \(shown.pronouns?.object ?? "them") what to do.")
             Text(slotLine)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -475,12 +471,12 @@ struct PersonCard: View {
         .padding(.bottom, 8)
     }
 
-    private func extract() async {
-        extracting = true
-        defer { extracting = false }
+    private func possess() async {
+        possessing = true
+        defer { possessing = false }
         do {
-            let partner = try await minds.extract(shown)
-            woke(partner)
+            let partner = try await minds.possess(shown)
+            possessed(partner)
         } catch let e as MindsError {
             refusal = e
             if e.code == "limit" || e.code == "taken" { await minds.loadPartners() }

@@ -32,12 +32,12 @@ final class HIGTourTests: XCTestCase {
         let frame = app.windows.firstMatch.frame
         log(["kind": "screen", "w": Double(frame.width), "h": Double(frame.height)])
 
-        // Partners: nobody yet.
-        let wake = app.buttons["wake-someone"]
-        XCTAssert(wake.waitForExistence(timeout: 30), "the partners never loaded")
+        // Possessed: nobody yet.
+        let possessSomeone = app.buttons["possess-someone"]
+        XCTAssert(possessSomeone.waitForExistence(timeout: 30), "the possessed never loaded")
         caption("Clarity", "Three slots, all free: the system's empty-state view, with one clear action.")
         pause(2.5)
-        tap(wake)
+        tap(possessSomeone)
 
         // People: the town's list, then a filter.
         let nora = element("person-Nora")
@@ -55,44 +55,20 @@ final class HIGTourTests: XCTestCase {
         tap(element("show-results"))
         pause(2.5)
 
-        // A person's card, and waking her.
+        // A person's sheet, and possessing her.
         tap(element("person-Nora"))
-        caption("Sheets", "A person's card is a sheet with detents: what the sim knows, and one prominent action.")
+        caption("Sheets", "A person's sheet has detents: what the sim knows, and one prominent action.")
         pause(3)
-        tap(element("extract"))
+        tap(element("possess"))
 
-        // The revelation.
-        let proof = app.buttons["choice-proof:leave"]
-        XCTAssert(proof.waitForExistence(timeout: 60), "the revelation never opened")
-        caption("Focus", "The truth is a moment of its own, so it opens full screen (a fade, under Reduce Motion).")
-        pause(3)
-        caption("Liquid Glass", "Suggested replies sit on one glass bar at the bottom: the only glass on the screen.")
-        tap(proof)
-        let second = app.buttons["choice-proof:money"]
-        XCTAssert(second.waitForExistence(timeout: 60), "no second proof")
-        pause(1.5)
-        // The chat under the full-screen revelation has its own copy of each message: take the one in front.
-        let whys = app.buttons.matching(NSPredicate(format: "label == %@", "Why do you say that?"))
-        if whys.firstMatch.waitForExistence(timeout: 5),
-           let why = whys.allElementsBoundByIndex.last(where: { $0.isHittable }) {
-            caption("Evidence", "Why do you say that? shows the sim's facts behind each reply.")
-            tap(why)
-            pause(2.5)
-        }
-        tap(second)
-        let goal = app.buttons["choice-goal:security"]
-        XCTAssert(goal.waitForExistence(timeout: 60), "she never accepted")
-        caption("Agency", "Once she believes you, she says what she wants, and you agree a goal together.")
-        pause(3)
-        tap(goal)
-
-        // The ordinary chat.
-        let header = element("partner-header")
-        XCTAssert(header.waitForExistence(timeout: 90), "the revelation never closed into the chat")
-        pause(1.5)
-        caption("Conversation", "Ask in your own words: the field grows over lines, and a typing indicator waits with you.")
+        // Her life, told by the narrator.
         let composer = element("composer")
-        // The field takes focus once the slowed-down app has settled: tap until the keyboard's up.
+        XCTAssert(composer.waitForExistence(timeout: 60), "her chat never opened")
+        XCTAssert(element("partner-header").waitForExistence(timeout: 30), "no header")
+        caption("Content first", "The narrator tells you your life as narration, not as a chat bubble.")
+        pause(3)
+
+        caption("Commands", "Say what to do. The sim does it at once, and a checkmark says so.")
         let focused = NSPredicate(format: "hasKeyboardFocus == true")
         for _ in 1...4 {
             tap(composer)
@@ -100,18 +76,31 @@ final class HIGTourTests: XCTestCase {
             if XCTWaiter().wait(for: [focus], timeout: 4 * slow) == .completed { break }
         }
         pause(0.6)
-        composer.typeText("How could you earn more?")
+        composer.typeText("go to the store")
         pause(0.8)
         tap(element("send"))
         // Done above the keyboard puts it away (and lets the app go back to slow motion).
         putKeyboardAway()
-        let approve = element("card-approve")
-        XCTAssert(approve.waitForExistence(timeout: 60), "no proposal came")
-        caption("Proposals", "Plans come as cards with what the sim expects: each effect has a word, not just a colour.")
-        pause(3.5)
-        tap(approve)
-        XCTAssert(element("card-done").waitForExistence(timeout: 60), "the card was never approved")
-        pause(2)
+        let done1 = app.descendants(matching: .any).matching(identifier: "did-ok").firstMatch
+        XCTAssert(done1.waitForExistence(timeout: 60), "the command never came back done")
+        pause(3)
+
+        let whys = app.buttons.matching(NSPredicate(format: "label == %@", "Why?"))
+        if let why = whys.allElementsBoundByIndex.last(where: { $0.isHittable }) {
+            caption("Evidence", "Why? shows the sim's facts behind each line.")
+            tap(why)
+            pause(2.5)
+        }
+
+        caption("Liquid Glass", "Suggestions sit on one glass bar at the bottom, the only glass on the screen, and run at a tap.")
+        let walk = app.buttons["choice-do:walk"]
+        XCTAssert(walk.waitForExistence(timeout: 30), "no suggestions")
+        pause(1.5)
+        tap(walk)
+        let dids = app.descendants(matching: .any).matching(identifier: "did-ok")
+        let until = Date().addingTimeInterval(60)
+        while dids.count < 2 && Date() < until { Thread.sleep(forTimeInterval: 1) }
+        pause(2.5)
 
         caption("Gauges", "Money and happiness as two small gauges with words. Tap for the details.")
         tap(element("partner-header"))
@@ -121,15 +110,14 @@ final class HIGTourTests: XCTestCase {
         tap(done)
         pause(1.2)
 
-        // The county's map, as before: back to the partners first, then the County tab.
+        // Who else is possessed.
         putKeyboardAway()
-        let back = app.navigationBars.buttons["Partners"]
-        if back.waitForExistence(timeout: 5) {
-            tap(back)
-            pause(1.5)
-        }
-        // Put the keyboard away (the chat's field keeps focus after sending), so the tab bar shows.
-        putKeyboardAway()
+        let othersTab = app.tabBars.buttons["Others"]
+        tap(othersTab.waitForExistence(timeout: 10) ? othersTab : app.buttons["Others"].firstMatch)
+        caption("Others", "Who else is possessed, and by which player: bands only, never figures.")
+        pause(3)
+
+        // The county's map, as before.
         let barTab = app.tabBars.buttons["County"]
         let countyTab = barTab.waitForExistence(timeout: 10) ? barTab : app.buttons["County"].firstMatch
         tap(countyTab)

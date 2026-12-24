@@ -1,6 +1,6 @@
 import Foundation
 
-// The extraction game's half of the server: every route under /mp/minds (docs/extraction-contract.md), its types, and
+// The possession game's half of the server: every route under /mp/minds (docs/possession-contract.md), its types, and
 // the two ways of answering them: the server itself (`LiveMinds`), and a small town that comes with the app
 // (`SampleMinds`), for looking around without signing in and for the HIG tour.
 
@@ -26,7 +26,7 @@ struct MindsTown: Codable, Hashable, Identifiable {
     var key: String
     var name: String
     var people: Int
-    var awake: Int
+    var possessed: Int
     var running: Bool
 
     var id: String { key }
@@ -62,7 +62,7 @@ struct Person: Codable, Hashable, Identifiable {
     var at: [Double]?
     var taken: Bool
     var mine: Bool
-    var extractable: Bool
+    var possessable: Bool
     var whyNot: String?
     /// Only from `GET /mp/minds/people/<id>`.
     var today: [DayStep]?
@@ -102,12 +102,7 @@ struct Happiness: Codable, Hashable {
     var parts: [Part]
 }
 
-struct Proofs: Codable, Hashable {
-    var given: Int
-    var needed: Int
-}
-
-/// Someone you've extracted.
+/// Someone you've possessed.
 struct Partner: Codable, Hashable, Identifiable {
     var id: String
     var town: String
@@ -118,12 +113,7 @@ struct Partner: Codable, Hashable, Identifiable {
     var gender: String?
     var pronouns: Pronouns?
     var age: Int?
-    /// `told` (still being shown the truth) or `awake`.
-    var stage: String
-    var proofs: Proofs?
-    /// `security`, `money`, `time` or `people`, once awake and agreed.
-    var goal: String?
-    var trust: Int
+    var stage: String?
     var money: Int?
     var moneyDays: Int?
     var pay: Int?
@@ -134,14 +124,8 @@ struct Partner: Codable, Hashable, Identifiable {
     var at: [Double]?
     var since: String?
     var model: String?
-    /// Seconds until another plan can be approved.
-    var cooldown: Int?
 
-    var isAwake: Bool { stage == "awake" }
-    /// The first conversation is still going: not yet awake, or awake but with no goal agreed.
-    var inRevelation: Bool { !isAwake || goal == nil }
     var moneyBand: MoneyBand? { moneyDays.map(MoneyBand.init(days:)) }
-    var goalLabel: String? { goal.flatMap { Goal(rawValue: $0)?.label } }
 }
 
 struct PartnersAnswer: Codable {
@@ -153,7 +137,7 @@ struct PartnerAnswer: Codable {
     var partner: Partner
 }
 
-struct ExtractAnswer: Codable {
+struct PossessAnswer: Codable {
     var partner: Partner
     var messages: [Message]
 }
@@ -163,14 +147,7 @@ struct ConversationAnswer: Codable {
     var partner: Partner
 }
 
-/// A card's answer: what followed, the card as it now stands, and the partner.
-struct CardAnswer: Codable {
-    var messages: [Message]
-    var card: Card?
-    var partner: Partner
-}
-
-/// Why they said something: a fact from the sim (`how: "sim"`), or what they remember.
+/// Why the narrator said something: a fact from the sim (`how: "sim"`).
 struct Fact: Codable, Hashable {
     var says: String
     var how: String?
@@ -181,63 +158,41 @@ struct Choice: Codable, Hashable, Identifiable {
     var label: String
 }
 
-struct Effect: Codable, Hashable {
-    var label: String
-    var value: String
-    var good: Bool
-}
-
-/// A plan to approve: what they'd do, and what the sim expects from it.
-struct Card: Codable, Hashable, Identifiable {
-    var id: String
+/// A command, and what the sim did with it: already carried out when the message arrives.
+struct Did: Codable, Hashable {
     var act: String
-    var title: String
-    var detail: String?
-    var effects: [Effect]
-    /// `open`, `done`, `declined` or `refused`.
-    var state: String
-    var reason: String?
-
-    var symbol: String {
-        switch act {
-        case "go_home": "house"
-        case "go_to": "figure.walk"
-        case "skip_next": "forward"
-        case "extra_hours": "clock.badge.plus"
-        case "normal_hours": "clock"
-        case "change_job": "briefcase"
-        case "ask_raise": "chart.line.uptrend.xyaxis"
-        case "save_more": "banknote"
-        case "spend_normally": "cart"
-        default: "lightbulb"
-        }
-    }
+    var place: Int?
+    var label: String
+    var ok: Bool
+    /// What happened, or why not.
+    var what: String?
 }
 
 struct Message: Codable, Hashable, Identifiable {
     var id: String
-    /// `you`, `them`, or `town` (the sim reporting something).
+    /// `you` or `narrator`.
     var from: String
     var text: String
     var at: String?
     var clock: String?
     var facts: [Fact]?
-    var card: Card?
+    var did: Did?
     var choices: [Choice]?
 }
 
-/// `GET /mp/minds/awake`: bands only, never figures.
-struct AwakeEntry: Codable, Hashable {
+/// `GET /mp/minds/possessed`: who else is possessed. Bands only, never figures.
+struct OtherEntry: Codable, Hashable {
     var name: String
     var doing: String?
     var player: String?
     var money: String?
     var happiness: String?
     var mine: Bool
+    var at: [Double]?
 }
 
-struct AwakeAnswer: Codable {
-    var awake: [AwakeEntry]
+struct PossessedAnswer: Codable {
+    var possessed: [OtherEntry]
 }
 
 // MARK: Words for the contract's values
@@ -345,18 +300,6 @@ enum SortOrder: String, CaseIterable, Identifiable {
         case .age: "Age"
         case .pay: "Pay"
         case .money: "Savings"
-        }
-    }
-}
-
-enum Goal: String, CaseIterable {
-    case security, money, time, people
-    var label: String {
-        switch self {
-        case .security: "Security for the household"
-        case .money: "More money"
-        case .time: "More free time"
-        case .people: "More time with people"
         }
     }
 }
@@ -482,12 +425,11 @@ protocol MindsService: AnyObject {
     func person(_ id: Int, town: String) async throws -> Person
     func partners() async throws -> PartnersAnswer
     func partner(_ id: String) async throws -> Partner
-    func extract(_ person: Int, town: String) async throws -> ExtractAnswer
+    func possess(_ person: Int, town: String) async throws -> PossessAnswer
     func release(_ id: String) async throws
     func messages(_ partner: String) async throws -> ConversationAnswer
     func send(_ partner: String, text: String?, choice: String?) async throws -> ConversationAnswer
-    func decide(_ partner: String, card: String, approve: Bool) async throws -> CardAnswer
-    func awake(town: String) async throws -> [AwakeEntry]
+    func others(town: String) async throws -> [OtherEntry]
 }
 
 /// The server: JSON with the `pl_session` cookie and no `Origin` header, as every `/mp` route wants.
@@ -533,7 +475,7 @@ final class LiveMinds: MindsService {
         return answer.partner
     }
 
-    func extract(_ person: Int, town: String) async throws -> ExtractAnswer {
+    func possess(_ person: Int, town: String) async throws -> PossessAnswer {
         struct Body: Encodable { var town: String; var person: Int }
         return try await call("POST", "partners", body: Body(town: town, person: person))
     }
@@ -551,14 +493,9 @@ final class LiveMinds: MindsService {
         return try await call("POST", "partners/\(partner)/messages", body: Body(text: text, choice: choice))
     }
 
-    func decide(_ partner: String, card: String, approve: Bool) async throws -> CardAnswer {
-        struct Body: Encodable { var approve: Bool }
-        return try await call("POST", "partners/\(partner)/cards/\(card)", body: Body(approve: approve))
-    }
-
-    func awake(town: String) async throws -> [AwakeEntry] {
-        let answer: AwakeAnswer = try await call("GET", "awake", query: [("town", town)])
-        return answer.awake
+    func others(town: String) async throws -> [OtherEntry] {
+        let answer: PossessedAnswer = try await call("GET", "possessed", query: [("town", town)])
+        return answer.possessed
     }
 
     // MARK: The one request

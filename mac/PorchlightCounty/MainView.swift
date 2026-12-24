@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The app once someone's signed in (or looking around): tabs on an iPhone, a sidebar on an iPad and a Mac.
-/// Partners, the town's people, who else is awake, and the county's map.
+/// The people you've possessed, the town's people, who else is possessed, and the county's map.
 struct MainView: View {
     @Environment(CountyStore.self) private var store
     @State private var minds: MindsStore
@@ -28,8 +28,7 @@ struct MainView: View {
         .environment(minds)
         .focusedSceneValue(\.minds, minds)
         .task { await minds.refresh() }
-        .errorAlert(minds, enabled: minds.revelation == nil)
-        .revelationCover(minds)
+        .errorAlert(minds)
         .background { slotShortcuts }
     }
 
@@ -37,7 +36,7 @@ struct MainView: View {
 
     private var tabs: some View {
         TabView(selection: $minds.tab) {
-            Tab("Partners", systemImage: "person.2.fill", value: MainTab.partners) {
+            Tab("Possessed", systemImage: "person.fill.viewfinder", value: MainTab.possessed) {
                 NavigationStack(path: $minds.partnersPath) {
                     PartnersList()
                         .navigationDestination(for: String.self) { id in ChatView(partnerID: id) }
@@ -46,8 +45,8 @@ struct MainView: View {
             Tab("People", systemImage: "person.3", value: MainTab.people) {
                 NavigationStack { PeopleView() }
             }
-            Tab("Awake", systemImage: "sun.max", value: MainTab.awake) {
-                NavigationStack { AwakeView() }
+            Tab("Others", systemImage: "person.2", value: MainTab.others) {
+                NavigationStack { OthersView() }
             }
             Tab("County", systemImage: "map", value: MainTab.county) {
                 CountyView()
@@ -60,7 +59,7 @@ struct MainView: View {
     private var split: some View {
         NavigationSplitView {
             List(selection: $minds.sidebar) {
-                Section("Partners") {
+                Section("Possessed") {
                     ForEach(minds.partners) { partner in
                         NavigationLink(value: SidebarItem.partner(partner.id)) {
                             PartnerRow(partner: partner)
@@ -71,14 +70,14 @@ struct MainView: View {
                         Button {
                             minds.showPeople()
                         } label: {
-                            Label("Wake Someone", systemImage: "person.crop.circle.badge.plus")
+                            Label("Possess Someone", systemImage: "person.crop.circle.badge.plus")
                         }
-                        .accessibilityHint("Opens the town's people, to choose someone to wake")
+                        .accessibilityHint("Opens the town's people, to choose someone to possess")
                     }
                 }
                 Section(minds.town?.name ?? "Town") {
                     NavigationLink(value: SidebarItem.people) { Label("People", systemImage: "person.3") }
-                    NavigationLink(value: SidebarItem.awake) { Label("Awake", systemImage: "sun.max") }
+                    NavigationLink(value: SidebarItem.others) { Label("Others", systemImage: "person.2") }
                     NavigationLink(value: SidebarItem.county) { Label("County", systemImage: "map") }
                 }
             }
@@ -97,22 +96,22 @@ struct MainView: View {
                 NavigationStack { ChatView(partnerID: id) }.id(id)
             case .people:
                 NavigationStack { PeopleView() }
-            case .awake:
-                NavigationStack { AwakeView() }
+            case .others:
+                NavigationStack { OthersView() }
             case .county:
                 CountyView()
             case nil:
                 ContentUnavailableView("Choose something", systemImage: "sidebar.left",
-                                       description: Text("Your partners, the town's people, and the county are in the sidebar."))
+                                       description: Text("The people you possess, the town's people, and the county are in the sidebar."))
             }
         }
     }
 
-    /// ⌘1 to ⌘3 open the partners, on an iPad with a keyboard as on a Mac (where the Partners menu has them too).
+    /// ⌘1 to ⌘3 open the people you possess, on an iPad with a keyboard as on a Mac (where the Possessed menu has them too).
     @ViewBuilder private var slotShortcuts: some View {
         #if os(iOS)
         ForEach(0..<3, id: \.self) { k in
-            Button("Partner \(k + 1)") { minds.show(slot: k) }
+            Button("Possessed \(k + 1)") { minds.show(slot: k) }
                 .keyboardShortcut(KeyEquivalent(Character(String(k + 1))), modifiers: .command)
                 .disabled(!minds.partners.indices.contains(k))
         }
@@ -123,7 +122,7 @@ struct MainView: View {
     }
 }
 
-/// Your partners, and a slot for each one free.
+/// The people you possess, and a slot for each one free.
 struct PartnersList: View {
     @Environment(MindsStore.self) private var minds
     @Environment(CountyStore.self) private var store
@@ -140,9 +139,9 @@ struct PartnersList: View {
                         ContentUnavailableView {
                             Label("A free slot", systemImage: "person.crop.circle.badge.plus")
                         } description: {
-                            Text("Wake someone else in town.")
+                            Text("Possess someone else in town.")
                         } actions: {
-                            Button("Wake Someone") { minds.showPeople() }
+                            Button("Possess Someone") { minds.showPeople() }
                         }
                     }
                 }
@@ -152,20 +151,20 @@ struct PartnersList: View {
             if minds.partners.isEmpty {
                 if minds.loadedPartners {
                     ContentUnavailableView {
-                        Label("No partners yet", systemImage: "person.2")
+                        Label("Nobody possessed yet", systemImage: "person.fill.viewfinder")
                     } description: {
-                        Text("You have \(minds.limit) slots. Choose someone in town, and show them their town isn't what it seems.")
+                        Text("You have \(minds.limit) slots. Choose someone in town and live their life for a while.")
                     } actions: {
-                        Button("Wake Someone") { minds.showPeople() }
+                        Button("Possess Someone") { minds.showPeople() }
                             .buttonStyle(.borderedProminent)
-                            .accessibilityIdentifier("wake-someone")
+                            .accessibilityIdentifier("possess-someone")
                     }
                 } else {
                     ProgressView()
                 }
             }
         }
-        .navigationTitle("Partners")
+        .navigationTitle("Possessed")
         .refreshable { await minds.refresh() }
         .toolbar {
             if !store.isFixed {
@@ -180,23 +179,19 @@ struct PartnerRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: partner.isAwake ? "person.crop.circle.fill" : "person.crop.circle.badge.questionmark")
+            Image(systemName: "person.crop.circle.fill")
                 .font(.largeTitle)
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(partner.name).font(.headline)
-                if partner.isAwake {
-                    Text(partner.doing ?? "").font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                    HStack(spacing: 10) {
-                        if let happiness = partner.happiness { Label(happiness.band, systemImage: "face.smiling") }
-                        if let band = partner.moneyBand { Label(band.shortLabel, systemImage: band.symbol) }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                } else {
-                    Text(wakingLine(partner)).font(.subheadline).foregroundStyle(.secondary)
+                Text(partner.doing ?? "").font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                HStack(spacing: 10) {
+                    if let happiness = partner.happiness { Label(happiness.band, systemImage: "face.smiling") }
+                    if let band = partner.moneyBand { Label(band.shortLabel, systemImage: band.symbol) }
                 }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 2)
@@ -204,37 +199,9 @@ struct PartnerRow: View {
     }
 }
 
-/// "Waking up: 1 of 2 proofs".
-func wakingLine(_ partner: Partner) -> String {
-    guard let proofs = partner.proofs else { return "Waking up" }
-    return "Waking up: \(proofs.given) of \(proofs.needed) proofs"
-}
-
-// MARK: The revelation's cover, and errors
-
-struct RevelationID: Identifiable {
-    let id: String
-}
+// MARK: Errors
 
 extension View {
-    /// The first conversation, full screen on an iPhone and an iPad (a moment of its own), a large sheet on a Mac.
-    func revelationCover(_ minds: MindsStore) -> some View {
-        let binding = Binding<RevelationID?>(
-            get: { minds.revelation.map(RevelationID.init) },
-            set: { minds.revelation = $0?.id })
-        #if os(iOS)
-        return fullScreenCover(item: binding) { item in
-            RevelationView(partnerID: item.id).environment(minds)
-        }
-        #else
-        return sheet(item: binding) { item in
-            RevelationView(partnerID: item.id)
-                .environment(minds)
-                .frame(minWidth: 560, idealWidth: 640, minHeight: 640, idealHeight: 760)
-        }
-        #endif
-    }
-
     /// What went wrong, in the server's words.
     func errorAlert(_ minds: MindsStore, enabled: Bool = true) -> some View {
         alert("Something went wrong",
@@ -246,7 +213,7 @@ extension View {
     }
 }
 
-/// The town People and Awake show, from the towns this account may enter.
+/// The town People and Others show, from the towns this account may enter.
 struct TownMenu: View {
     @Environment(MindsStore.self) private var minds
 

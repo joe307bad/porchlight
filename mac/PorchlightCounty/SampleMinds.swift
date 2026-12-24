@@ -1,7 +1,7 @@
 import Foundation
 
-/// A small town that comes with the app and answers as the server would: a dozen of Lanternport's people, a canned
-/// revelation with proofs and goals, and canned replies and cards. It's what "Look Around First" and the HIG tour
+/// A small town that comes with the app and answers as the server would: a dozen of Lanternport's people, and a
+/// narrator that carries out a handful of commands ("go to the store", "go for a walk", "work longer hours"…). It's what "Look Around First" and the HIG tour
 /// play with, so neither needs a server. Nothing here is the sim: the figures are written by hand.
 final class SampleMinds: MindsService {
     var isSample: Bool { true }
@@ -13,8 +13,6 @@ final class SampleMinds: MindsService {
     private var partnersByID: [String: Partner] = [:]
     private var order: [String] = []
     private var conversations: [String: [Message]] = [:]
-    private var proofsGiven: [String: [String]] = [:]
-    private var cooldownUntil: [String: Date] = [:]
     private var counter = 0
     private var minutes = 12 * 60 + 4
 
@@ -26,10 +24,10 @@ final class SampleMinds: MindsService {
 
     func towns() async throws -> [MindsTown] {
         try await beat(0.3)
-        let awake = 1 + partnersByID.count
+        let possessed = 1 + partnersByID.count
         return [
-            MindsTown(key: Self.townKey, name: Self.townName, people: people.count, awake: awake, running: true),
-            MindsTown(key: "seed=juniper-falls", name: "Juniper Falls", people: 325, awake: 0, running: false),
+            MindsTown(key: Self.townKey, name: Self.townName, people: people.count, possessed: possessed, running: true),
+            MindsTown(key: "seed=juniper-falls", name: "Juniper Falls", people: 325, possessed: 0, running: false),
         ]
     }
 
@@ -71,34 +69,33 @@ final class SampleMinds: MindsService {
 
     func partner(_ id: String) async throws -> Partner {
         try await beat(0.2)
-        guard var p = partnersByID[id] else { throw noSuchPerson }
-        p.cooldown = max(0, Int((cooldownUntil[id]?.timeIntervalSinceNow ?? 0).rounded(.up)))
+        guard let p = partnersByID[id] else { throw noSuchPerson }
         return p
     }
 
-    func extract(_ id: Int, town: String) async throws -> ExtractAnswer {
+    func possess(_ id: Int, town: String) async throws -> PossessAnswer {
         try await beat(1.0)
         guard let person = people.first(where: { $0.id == id }).map(current) else { throw noSuchPerson }
         if person.role == "child" {
-            throw MindsError(status: 403, message: "Children can't be woken.", code: "child")
+            throw MindsError(status: 403, message: "Children can't be possessed.", code: "child")
         }
         if person.taken || person.mine {
-            throw MindsError(status: 409, message: "\(person.first) is already awake with someone.", code: "taken")
+            throw MindsError(status: 409, message: "\(person.first) is already possessed.", code: "taken")
         }
         if partnersByID.count >= 3 {
-            throw MindsError(status: 409, message: "You already have three partners. Release one to wake someone new.", code: "limit")
+            throw MindsError(status: 409, message: "You already possess three people. Let one go to possess someone new.", code: "limit")
         }
         let partner = Self.partner(from: person)
         partnersByID[partner.id] = partner
         order.append(partner.id)
         let opening = [
-            message("town", "You've reached \(person.first). \(person.doing ?? "They're out and about.")"),
-            message("them", "Oh! Sorry, were you talking to me? I'm in a bit of a hurry.",
-                    facts: [Fact(says: person.doing ?? "Out and about", how: "sim")],
-                    choices: proofChoices(for: person, given: [])),
+            message("You are \(person.name), \(person.age). \(person.doing ?? "You're out and about."). The air smells of the harbour, and your purse feels light.",
+                    facts: [Fact(says: person.doing ?? "Out and about", how: "sim"),
+                            Fact(says: "Household money: \(dollars(person.money ?? 0)), \(person.moneyDays ?? 0) days of income", how: "sim")],
+                    choices: choices),
         ]
         conversations[partner.id] = opening
-        return ExtractAnswer(partner: partner, messages: opening)
+        return PossessAnswer(partner: partner, messages: opening)
     }
 
     func release(_ id: String) async throws {
@@ -106,7 +103,6 @@ final class SampleMinds: MindsService {
         partnersByID[id] = nil
         order.removeAll { $0 == id }
         conversations[id] = nil
-        proofsGiven[id] = nil
     }
 
     func messages(_ id: String) async throws -> ConversationAnswer {
@@ -116,201 +112,112 @@ final class SampleMinds: MindsService {
     }
 
     func send(_ id: String, text: String?, choice: String?) async throws -> ConversationAnswer {
-        guard var partner = partnersByID[id], let person = people.first(where: { $0.id == partner.person }) else {
-            throw noSuchPerson
-        }
-        // The model's few seconds, so the typing indicator shows.
+        guard var partner = partnersByID[id] else { throw noSuchPerson }
+        // The narrator's second or two, so "it's coming" shows.
         try await beat(1.0)
         let label = choice.flatMap { c in conversations[id]?.last?.choices?.first(where: { $0.id == c })?.label }
-        let mine = message("you", label ?? text ?? "")
-        var replies: [Message] = []
-
-        if !partner.isAwake {
-            replies = revelation(&partner, person: person, choice: choice)
-        } else if partner.goal == nil {
-            replies = agreeGoal(&partner, choice: choice, text: text)
-        } else {
-            replies = conversation(&partner, person: person, choice: choice, text: text ?? label ?? "")
-        }
+        let mine = message("you", label ?? text ?? "", from: "you")
+        let reply = narrate(&partner, command: choice ?? text ?? "")
         partnersByID[id] = partner
         conversations[id, default: []].append(mine)
-        conversations[id, default: []].append(contentsOf: replies)
-        return ConversationAnswer(messages: [mine] + replies, partner: partner)
+        conversations[id, default: []].append(reply)
+        return ConversationAnswer(messages: [mine, reply], partner: partner)
     }
 
-    func decide(_ id: String, card cardID: String, approve: Bool) async throws -> CardAnswer {
-        guard var partner = partnersByID[id], var list = conversations[id],
-              let k = list.firstIndex(where: { $0.card?.id == cardID }), var card = list[k].card else { throw noSuchPerson }
-        try await beat(1.0)
-        guard card.state == "open" else {
-            return CardAnswer(messages: [], card: card, partner: partner)
-        }
-        if approve, let until = cooldownUntil[id], until > .now {
-            let left = Int(until.timeIntervalSinceNow.rounded(.up))
-            throw MindsError(status: 429, message: "One plan at a time: \(partner.first) can take on another in \(left) seconds.",
-                             code: "cooldown", retryAfter: left)
-        }
-        var replies: [Message] = []
-        if approve {
-            card.state = "done"
-            apply(card, to: &partner)
-            partner.trust = min(100, partner.trust + 6)
-            cooldownUntil[id] = .now.addingTimeInterval(120)
-            partner.cooldown = 120
-            replies.append(message("town", Self.townLine(for: card, partner: partner)))
-            replies.append(message("them", "Done. I'll tell you how it goes.",
-                                   choices: askChoices))
-        } else {
-            card.state = "declined"
-            replies.append(message("them", "Fair enough. We'll think of something else.", choices: askChoices))
-        }
-        list[k].card = card
-        list.append(contentsOf: replies)
-        conversations[id] = list
-        partnersByID[id] = partner
-        return CardAnswer(messages: replies, card: card, partner: partner)
-    }
-
-    func awake(town: String) async throws -> [AwakeEntry] {
+    func others(town: String) async throws -> [OtherEntry] {
         try await beat(0.3)
         guard town == Self.townKey else { return [] }
-        var list = [AwakeEntry(name: "Wren Okafor", doing: "Opening the bakery", player: "Rosa",
-                               money: "Comfortable", happiness: "Content", mine: false)]
+        var list = [OtherEntry(name: "Wren Okafor", doing: "Opening the bakery", player: "Rosa",
+                               money: "Comfortable", happiness: "Content", mine: false, at: [96, 70])]
         for id in order {
             guard let p = partnersByID[id] else { continue }
-            list.append(AwakeEntry(name: p.name, doing: p.doing, player: "You", money: p.moneyBand?.shortLabel ?? "",
-                                   happiness: p.happiness?.band, mine: true))
+            list.append(OtherEntry(name: p.name, doing: p.doing, player: "You", money: p.moneyBand?.shortLabel ?? "",
+                                   happiness: p.happiness?.band, mine: true, at: p.at))
         }
         return list
     }
 
-    // MARK: The revelation
+    // MARK: The narrator
 
-    private func revelation(_ partner: inout Partner, person: Person, choice: String?) -> [Message] {
-        guard let choice, choice.hasPrefix("proof:") else {
-            return [message("them", "That's the sort of thing anyone could say. If you know me, tell me something only I'd know.",
-                            choices: proofChoices(for: person, given: given(partner.id)))]
-        }
-        var proofs = partner.proofs ?? Proofs(given: 0, needed: 2)
-        proofsGiven[partner.id, default: []].append(choice)
-        proofs.given += 1
-        partner.proofs = proofs
-        partner.trust = min(100, partner.trust + 10)
-        let fact = Self.proofFact(choice, person: person)
-        if proofs.given < proofs.needed {
-            return [message("them", "How could you know that? Lucky guess. Go on, then: what else?",
-                            facts: [Fact(says: fact, how: "sim")],
-                            choices: proofChoices(for: person, given: given(partner.id)))]
-        }
-        partner.stage = "awake"
-        return [
-            message("them", "Nobody knows that. Not even me, not to the minute… So the town isn't real. And you can see all of it.",
-                    facts: [Fact(says: fact, how: "sim")]),
-            message("them", "All right. If you can see more than I can, help me. What should we go after?",
-                    choices: [
-                        Choice(id: "goal:security", label: "Security for your household"),
-                        Choice(id: "goal:money", label: "More money"),
-                        Choice(id: "goal:time", label: "More free time"),
-                        Choice(id: "goal:people", label: "More time with the people you love"),
-                    ]),
-        ]
-    }
-
-    private func agreeGoal(_ partner: inout Partner, choice: String?, text: String?) -> [Message] {
-        guard let choice, choice.hasPrefix("goal:"), let goal = Goal(rawValue: String(choice.dropFirst(5))) else {
-            return [message("them", "Pick one to start with. We can change it later.",
-                            choices: conversations[partner.id]?.last?.choices)]
-        }
-        partner.goal = goal.rawValue
-        let line: String = switch goal {
-        case .security: "Security. Yes. I'd sleep better knowing we could last a few months."
-        case .money: "Money, then. Let's see what's out there."
-        case .time: "Time. I'd like an evening that's mine."
-        case .people: "People. I've let a lot of friends drift."
-        }
-        return [message("them", line + " Ask me anything, or what I'd do.", choices: askChoices)]
-    }
-
-    // MARK: Working together
-
-    private func conversation(_ partner: inout Partner, person: Person, choice: String?, text: String) -> [Message] {
-        let lower = text.lowercased()
-        if choice == "ask:plans" || ["earn", "hours", "more", "pay", "raise"].contains(where: { lower.contains($0) }) {
-            return [message("them", "I could ask \(partner.work?.place ?? "work") for more hours. It'd cost me my evenings, though.",
-                            facts: [Fact(says: "Pay at \(partner.work?.place ?? "work"): \(dollars(partner.pay ?? 0)) a year", how: "sim"),
-                                    Fact(says: "\(partner.moneyDays ?? 0) days of income put by", how: "sim")],
-                            card: card(.extraHours, partner: partner))]
-        }
-        if choice == "ask:money" || lower.contains("save") {
-            return [message("them", "We've \(dollars(partner.money ?? 0)) put by. That's about \(partner.moneyDays ?? 0) days if the pay stopped.",
-                            facts: [Fact(says: "Household money: \(dollars(partner.money ?? 0))", how: "sim")],
-                            card: card(.saveMore, partner: partner))]
-        }
-        if choice == "ask:day" || lower.contains("day") || lower.contains("today") {
-            let steps = Self.today(for: person)
-            let next = steps.first { !$0.done }
-            return [message("them", next.map { "Next I'm \($0.what.lowercased()) at \($0.clock)." } ?? "Nothing else planned today.",
-                            facts: steps.map { Fact(says: "\($0.clock): \($0.what)", how: "sim") },
-                            choices: askChoices)]
-        }
-        if lower.contains("home") {
-            return [message("them", "I could head home now.", card: card(.goHome, partner: partner))]
-        }
-        return [message("them", "I'm not sure I can do that. Ask me what I'd do, and I'll tell you what's possible.",
-                        choices: askChoices)]
-    }
-
-    private enum CardKind { case extraHours, saveMore, goHome }
-
-    private func card(_ kind: CardKind, partner: Partner) -> Card {
-        counter += 1
+    /// What a typed line or a picked suggestion does: a command the sim carries out at once (or can't), or a question.
+    private func narrate(_ partner: inout Partner, command: String) -> Message {
+        let said = command.lowercased()
         let place = partner.work?.place ?? "work"
-        switch kind {
-        case .extraHours:
-            let more = (partner.pay ?? 30000) / 4
-            return Card(id: "c_\(counter)", act: "extra_hours", title: "Work longer hours",
-                        detail: "Ask \(place) for 10 more hours a week.",
-                        effects: [Effect(label: "Pay", value: "+\(dollars(more)) a year", good: true),
-                                  Effect(label: "Free time", value: "−10 hours a week", good: false)],
-                        state: "open", reason: nil)
-        case .saveMore:
-            return Card(id: "c_\(counter)", act: "save_more", title: "Save more",
-                        detail: "Cook at home and skip the café for a while.",
-                        effects: [Effect(label: "Savings", value: "+$60 a week", good: true),
-                                  Effect(label: "Mood", value: "A little lower", good: false)],
-                        state: "open", reason: nil)
-        case .goHome:
-            return Card(id: "c_\(counter)", act: "go_home", title: "Go home",
-                        detail: "Head home now and skip the rest of today's errands.",
-                        effects: [Effect(label: "Free time", value: "+2 hours today", good: true),
-                                  Effect(label: "Errands", value: "Left for tomorrow", good: false)],
-                        state: "open", reason: nil)
-        }
-    }
+        func has(_ words: String...) -> Bool { words.contains { said.contains($0) } }
 
-    private func apply(_ card: Card, to partner: inout Partner) {
-        guard var happiness = partner.happiness else { return }
-        func nudge(_ key: String, _ by: Int, note: String? = nil) {
-            if let k = happiness.parts.firstIndex(where: { $0.key == key }) {
-                happiness.parts[k].score = max(0, min(100, happiness.parts[k].score + by))
-                if let note { happiness.parts[k].note = note }
-            }
+        if has("look") {
+            return message("You look around. Quay Street is busy: gulls on the railings, a queue outside Okafor's Bakery, Rosa's Café across the road with its chalkboard out.",
+                           facts: [Fact(says: "Shops near you: Rosa's Café (4 minutes), Okafor's Bakery (6 minutes)", how: "sim"),
+                                   Fact(says: "Wren Okafor is possessed by Rosa", how: "sim")],
+                           choices: choices)
         }
-        switch card.act {
-        case "extra_hours":
+        if has("store", "shop", "rosa", "café", "cafe", "do:go_to") {
+            partner.doing = "Walking to Rosa's Café"
+            nudge(&partner, "money", 1)
+            return message("You pull on your coat and head for Rosa's Café, four minutes away. It's the cheapest near home.",
+                           facts: [Fact(says: "Rosa's Café: 6% cheaper than most shops in town", how: "sim")],
+                           did: Did(act: "go_to", place: 3, label: "Go to Rosa's Café", ok: true, what: "Off to Rosa's Café."),
+                           choices: choices)
+        }
+        if has("walk", "outside", "do:walk") {
+            partner.doing = "Out for a walk by the river"
+            nudge(&partner, "mood", 4)
+            return message("You step outside and take the river path. The wind's up, and it's good to be out.",
+                           did: Did(act: "walk", place: nil, label: "Go for a walk", ok: true, what: "Out for a walk."),
+                           choices: choices)
+        }
+        if has("home", "back", "do:go_home") {
+            partner.doing = "Walking home"
+            nudge(&partner, "time", 3)
+            return message("You turn for home. The kettle's waiting.",
+                           did: Did(act: "go_home", place: nil, label: "Go home", ok: true, what: "Heading home."),
+                           choices: choices)
+        }
+        if has("raise") {
+            return message("You ask at \(place) about a raise. The manager winces: it's been a slow month.",
+                           facts: [Fact(says: "\(place): takings down 8% this month", how: "sim")],
+                           did: Did(act: "ask_raise", place: nil, label: "Ask for a raise", ok: false,
+                                    what: "Business at \(place) has been slow this month."),
+                           choices: choices)
+        }
+        if has("longer", "hours", "more work") {
             let more = (partner.pay ?? 30000) / 4
             partner.pay = (partner.pay ?? 0) + more
             partner.work?.pay = partner.pay
-            nudge("money", 9, note: "\(dollars(partner.pay ?? 0)) a year")
-            nudge("time", -8, note: "10 more hours at work each week")
-            partner.doing = "Asking \(partner.work?.place ?? "work") about more hours"
-        case "save_more":
-            nudge("security", 5)
-            nudge("mood", -2)
-        case "go_home":
-            nudge("time", 4)
-            partner.doing = "Walking home"
-        default: break
+            nudge(&partner, "money", 9, note: "\(dollars(partner.pay ?? 0)) a year")
+            nudge(&partner, "time", -8, note: "10 more hours at work each week")
+            return message("You tell \(place) you'll take the extra shifts. More pay, fewer evenings.",
+                           facts: [Fact(says: "Pay at \(place): now \(dollars(partner.pay ?? 0)) a year", how: "sim")],
+                           did: Did(act: "extra_hours", place: nil, label: "Work longer hours", ok: true,
+                                    what: "Ten more hours a week, a quarter more pay."),
+                           choices: choices)
+        }
+        if has("job") {
+            return message("You look at the job board in the library. Nobody in Lanternport is hiring this week.",
+                           did: Did(act: "change_job", place: nil, label: "Find a better job", ok: false,
+                                    what: "Nobody's hiring right now."),
+                           choices: choices)
+        }
+        if has("save") {
+            nudge(&partner, "security", 5)
+            return message("You put the café money in the jar. The household will spend a fifth less for a while.",
+                           did: Did(act: "save_more", place: nil, label: "Save more", ok: true, what: "Spending a fifth less."),
+                           choices: choices)
+        }
+        if has("money", "afford", "savings") {
+            return message("You've \(dollars(partner.money ?? 0)) put by: about \(partner.moneyDays ?? 0) days if the pay stopped.",
+                           facts: [Fact(says: "Household money: \(dollars(partner.money ?? 0))", how: "sim")],
+                           choices: choices)
+        }
+        return message("You think about that, but nothing comes of it. Try telling yourself what to do: go somewhere, work, save.",
+                       choices: choices)
+    }
+
+    private func nudge(_ partner: inout Partner, _ key: String, _ by: Int, note: String? = nil) {
+        guard var happiness = partner.happiness else { return }
+        if let k = happiness.parts.firstIndex(where: { $0.key == key }) {
+            happiness.parts[k].score = max(0, min(100, happiness.parts[k].score + by))
+            if let note { happiness.parts[k].note = note }
         }
         happiness.score = happiness.parts.isEmpty ? happiness.score
             : happiness.parts.map(\.score).reduce(0, +) / happiness.parts.count
@@ -320,39 +227,18 @@ final class SampleMinds: MindsService {
 
     // MARK: Pieces
 
-    private var askChoices: [Choice] {
-        [Choice(id: "ask:plans", label: "What would you do?"),
-         Choice(id: "ask:money", label: "How's the money?"),
-         Choice(id: "ask:day", label: "What's your day like?")]
+    private var choices: [Choice] {
+        [Choice(id: "do:go_to:3", label: "Go to Rosa's Café"),
+         Choice(id: "do:walk", label: "Go for a walk"),
+         Choice(id: "look", label: "Look around")]
     }
 
-    private func given(_ partner: String) -> [String] { proofsGiven[partner] ?? [] }
-
-    private func proofChoices(for person: Person, given: [String]) -> [Choice] {
-        let all = [
-            Choice(id: "proof:leave", label: "You leave home at 7:42 every weekday."),
-            Choice(id: "proof:money", label: "Your household has \(dollars(person.money ?? 0)) put by."),
-            Choice(id: "proof:neighbour", label: "Your neighbour just came round the corner with a dog."),
-        ]
-        let left = all.filter { !given.contains($0.id) }
-        return left.isEmpty ? all : left
-    }
-
-    private static func proofFact(_ choice: String, person: Person) -> String {
-        switch choice {
-        case "proof:leave": "Leaves home at 7:42 am on weekdays"
-        case "proof:money": "Household money: \(dollars(person.money ?? 0))"
-        default: "Ines Marlow turned onto Quay Street at 12:03 pm with her dog"
-        }
-    }
-
-    private func message(_ from: String, _ text: String, facts: [Fact] = [], card: Card? = nil,
+    private func message(_ text: String, from: String = "narrator", facts: [Fact] = [], did: Did? = nil,
                          choices: [Choice]? = nil) -> Message {
         counter += 1
         minutes += 1
-        let clock = Self.clock(minutes)
         return Message(id: "m_\(counter)", from: from, text: text, at: ISO8601DateFormatter().string(from: .now),
-                       clock: clock, facts: facts, card: card, choices: choices)
+                       clock: Self.clock(minutes), facts: facts, did: did, choices: choices)
     }
 
     /// A person as they are now: whether they're one of yours.
@@ -360,8 +246,8 @@ final class SampleMinds: MindsService {
         var p = p
         if partnersByID.values.contains(where: { $0.person == p.id }) {
             p.mine = true
-            p.extractable = false
-            p.whyNot = "Already your partner"
+            p.possessable = false
+            p.whyNot = "Already yours"
         }
         return p
     }
@@ -380,7 +266,7 @@ final class SampleMinds: MindsService {
 
     private static func clock(_ minutes: Int) -> String {
         let h = minutes / 60 % 24, m = minutes % 60
-        return String(format: "%d:%02d %@", h % 12 == 0 ? 12 : h % 12, m, h < 12 ? "am" : "pm")
+        return String(format: "%d:%02d %@", h % 12 == 0 ? 12 : h % 12, m, h < 12 ? "AM" : "PM")
     }
 
     private static func band(_ score: Int) -> String {
@@ -392,15 +278,6 @@ final class SampleMinds: MindsService {
         if p.role == "child" { return .student }
         guard let work = p.work else { return .none }
         return work.place == "Home" ? .home : .working
-    }
-
-    private static func townLine(for card: Card, partner: Partner) -> String {
-        switch card.act {
-        case "extra_hours": "\(partner.first) asked \(partner.work?.place ?? "work") for 10 more hours a week. They said yes."
-        case "save_more": "\(partner.first) put the café money in the jar."
-        case "go_home": "\(partner.first) set off for home."
-        default: "\(partner.first) did as you agreed."
-        }
     }
 
     private static func today(for p: Person) -> [DayStep] {
@@ -430,11 +307,11 @@ final class SampleMinds: MindsService {
         let score = parts.map(\.score).reduce(0, +) / parts.count
         return Partner(id: UUID().uuidString.lowercased(), town: SampleMinds.townKey, townName: SampleMinds.townName,
                        person: p.id, name: p.name, first: p.first, gender: p.gender, pronouns: p.pronouns, age: p.age,
-                       stage: "told", proofs: Proofs(given: 0, needed: 2), goal: nil, trust: 30,
+                       stage: "possessed",
                        money: p.money, moneyDays: p.moneyDays, pay: p.work?.pay, work: p.work,
                        happiness: Happiness(score: score, band: band(score), parts: parts),
-                       doing: p.doing, clock: "12:04 pm", at: p.at,
-                       since: ISO8601DateFormatter().string(from: .now), model: nil, cooldown: 0)
+                       doing: p.doing, clock: "12:04 PM", at: p.at,
+                       since: ISO8601DateFormatter().string(from: .now), model: nil)
     }
 
     // MARK: The town's people
@@ -451,8 +328,8 @@ final class SampleMinds: MindsService {
                           gender: gender, pronouns: pronouns, age: age, role: role, household: household,
                           householdKind: kind, work: work, money: money, moneyDays: days, doing: doing,
                           at: [Double(40 + id * 7 % 140), Double(30 + id * 13 % 130)], taken: taken, mine: false,
-                          extractable: !child && !taken,
-                          whyNot: child ? "Children can't be woken" : taken ? "Awake with Rosa" : nil, today: nil)
+                          possessable: !child && !taken,
+                          whyNot: child ? "Children can't be possessed" : taken ? "Possessed by Rosa" : nil, today: nil)
         }
         return [
             p(417, "Nora Pell", "woman", 34, "Lives with a partner and two children", "family",

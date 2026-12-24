@@ -2,16 +2,16 @@ import SwiftUI
 
 /// The iPhone's tabs.
 enum MainTab: Hashable {
-    case partners, people, awake, county
+    case possessed, people, others, county
 }
 
 /// The sidebar's rows on an iPad and a Mac.
 enum SidebarItem: Hashable {
     case partner(String)
-    case people, awake, county
+    case people, others, county
 }
 
-/// The extraction game's state: the towns, your partners, each conversation, and where the app is showing. One per
+/// The possession game's state: the towns, the people you've possessed, each conversation, and where the app is showing. One per
 /// signed-in session (or the sample), made fresh when that changes.
 @Observable
 final class MindsStore {
@@ -24,21 +24,17 @@ final class MindsStore {
     private(set) var partners: [Partner] = []
     private(set) var loadedPartners = false
     private(set) var conversations: [String: [Message]] = [:]
-    /// Partners whose message (or card) is with the server now.
+    /// The possessed whose message is with the server now.
     private(set) var busy: Set<String> = []
     var error: String?
 
-    /// The town People and Awake show.
+    /// The town People and Others show.
     var townKey: String?
 
     // Where the app is.
-    var tab: MainTab = .partners
+    var tab: MainTab = .possessed
     var partnersPath: [String] = []
     var sidebar: SidebarItem? = .people
-    /// The partner whose first conversation is open full screen.
-    var revelation: String?
-    /// Set as a person's card closes after waking them: the revelation opens once the card has gone.
-    var pendingRevelation: String?
 
     init(service: any MindsService, signedOut: @escaping () -> Void) {
         self.service = service
@@ -53,7 +49,7 @@ final class MindsStore {
     // MARK: Going places
 
     func show(partner id: String) {
-        tab = .partners
+        tab = .possessed
         partnersPath = [id]
         sidebar = .partner(id)
     }
@@ -92,7 +88,6 @@ final class MindsStore {
             let answer = try await service.partners()
             limit = answer.limit
             partners = answer.partners
-            partners.forEach(noteCooldown)
             loadedPartners = true
             if case .some(.partner(let id)) = sidebar, partner(id) == nil { sidebar = .people }
             if sidebar == .people, let first = partners.first, !loadedSidebarOnce { sidebar = .partner(first.id) }
@@ -130,9 +125,9 @@ final class MindsStore {
 
     // MARK: Acting
 
-    /// Wakes them. Throws the server's refusal (409 `limit`, `taken`, 403 `child`…) for the card to explain.
-    func extract(_ person: Person) async throws -> Partner {
-        let answer = try await service.extract(person.id, town: person.town)
+    /// Possesses them. Throws the server's refusal (409 `limit`, `taken`, 403 `child`…) for the sheet to explain.
+    func possess(_ person: Person) async throws -> Partner {
+        let answer = try await service.possess(person.id, town: person.town)
         if let k = partners.firstIndex(where: { $0.id == answer.partner.id }) {
             partners[k] = answer.partner
         } else {
@@ -150,7 +145,6 @@ final class MindsStore {
             conversations[id] = nil
             partnersPath.removeAll { $0 == id }
             if sidebar == .partner(id) { sidebar = .people }
-            if revelation == id { revelation = nil }
         } catch {
             handle(error)
         }
@@ -164,7 +158,7 @@ final class MindsStore {
         busy.insert(id)
         defer { busy.remove(id) }
         let draft = Message(id: "draft-\(UUID().uuidString)", from: "you", text: choice?.label ?? text ?? "",
-                            at: nil, clock: nil, facts: nil, card: nil, choices: nil)
+                            at: nil, clock: nil, facts: nil, did: nil, choices: nil)
         let before = conversations[id] ?? []
         // The suggestions go once one is used (or something typed instead).
         conversations[id] = clearingChoices(before) + [draft]
@@ -181,48 +175,6 @@ final class MindsStore {
         }
     }
 
-    func decide(_ id: String, card: Card, approve: Bool) async {
-        guard !busy.contains(id) else { return }
-        if await decided(id, card: card, approve: approve) == false {
-            // The answer didn't include the card as it is now: read the conversation again.
-            await loadConversation(id)
-        }
-    }
-
-    /// Whether the answer said what became of the card (nil when it failed).
-    private func decided(_ id: String, card: Card, approve: Bool) async -> Bool? {
-        busy.insert(id)
-        defer { busy.remove(id) }
-        do {
-            let answer = try await service.decide(id, card: card.id, approve: approve)
-            var list = conversations[id] ?? []
-            // The card as it now stands, in the message that carried it.
-            let now = answer.card ?? answer.messages.compactMap(\.card).first(where: { $0.id == card.id })
-            if let now, let k = list.firstIndex(where: { $0.card?.id == card.id }) { list[k].card = now }
-            for message in answer.messages {
-                if let k = list.firstIndex(where: { $0.id == message.id }) {
-                    list[k] = message
-                } else {
-                    list = clearingChoices(list) + [message]
-                }
-            }
-            conversations[id] = list
-            update(answer.partner)
-            announce(answer.messages.filter { $0.from != "you" && $0.card?.id != card.id })
-            return now != nil
-        } catch let e as MindsError where e.code == "cooldown" {
-            cooldownUntil[id] = .now.addingTimeInterval(Double(e.retryAfter ?? 60))
-            error = e.message
-            return true
-        } catch {
-            handle(error)
-            return nil
-        }
-    }
-
-    /// When the partner can next take on a plan (from `partner.cooldown`, or a 429's `retryAfter`).
-    private(set) var cooldownUntil: [String: Date] = [:]
-
     // MARK: Pieces
 
     private func clearingChoices(_ list: [Message]) -> [Message] {
@@ -231,21 +183,14 @@ final class MindsStore {
 
     private func update(_ partner: Partner) {
         if let k = partners.firstIndex(where: { $0.id == partner.id }) { partners[k] = partner }
-        noteCooldown(partner)
-    }
-
-    private func noteCooldown(_ partner: Partner) {
-        if let seconds = partner.cooldown {
-            cooldownUntil[partner.id] = seconds > 0 ? .now.addingTimeInterval(Double(seconds)) : nil
-        }
     }
 
     /// Says new messages aloud with VoiceOver.
     private func announce(_ messages: [Message]) {
         for message in messages where message.from != "you" {
-            let speaker = partners.first(where: { conversations[$0.id]?.contains(message) == true })?.first ?? "They"
-            let who = message.from == "town" ? "" : "\(speaker) says: "
-            AccessibilityNotification.Announcement(who + message.text).post()
+            var words = message.text
+            if let did = message.did { words = (did.ok ? "Done: \(did.label). " : "Couldn't: \(did.what ?? did.label). ") + words }
+            AccessibilityNotification.Announcement(words).post()
         }
     }
 
