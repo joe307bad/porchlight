@@ -22,7 +22,7 @@ namespace Porchlight.Life
         public static int FirstCount => FIRST.Length;
         public static int LastCount => LAST.Length;
 
-        /// <summary>Of everyone whose name doesn't settle it, this share is non-binary (docs/extraction.md §2.1).</summary>
+        /// <summary>Of everyone whose name doesn't settle it, this share is non-binary (docs/possession.md §2.1).</summary>
         public const double NONBINARY = 0.02;
 
         /// <summary>

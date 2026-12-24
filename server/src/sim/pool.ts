@@ -365,7 +365,7 @@ export class SimPool {
   }
 
   /**
-   * Extraction (sim/src/SimTown.cs Minds, docs/extraction-contract.md): 'people', a search of a town's residents;
+   * Possession (sim/src/SimTown.cs Minds, docs/possession-contract.md): 'people', a search of a town's residents;
    * 'mind', what one person's mind can draw on; 'order', one act done for them. Null if the town isn't running or
    * there's no answer.
    */

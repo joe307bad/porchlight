@@ -230,7 +230,7 @@ export const notices = pgTable(
 );
 
 /**
- * A townsperson an account has woken (docs/extraction.md): at most three an account, one account a townsperson
+ * A townsperson an account has woken (docs/possession.md): at most three an account, one account a townsperson
  * (the unique town and person). `data` is the bond: where the revelation's got to, the goal, trust, what's
  * changed in the sim for them (restored if the sim starts again), and the conversation.
  */

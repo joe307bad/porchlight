@@ -14,12 +14,12 @@ export interface Llm {
   /** What the app shows as speaking for them (`partner.model`). */
   readonly name: string;
   /** The reply as the schema has it, and as the model wrote it (`raw`: to give it back word for word), or null (no answer in time, or it didn't parse). */
-  reply(turns: Turn[], schema: object, maxTokens?: number): Promise<{ data: Record<string, unknown>; raw: string } | null>;
+  reply(turns: Turn[], schema: object, maxTokens?: number, slot?: number): Promise<{ data: Record<string, unknown>; raw: string } | null>;
   /**
    * Read `turns` ahead of time, so the reply that follows them only reads its own turn. Done when nothing else is:
    * a reply that comes along stops it.
    */
-  warm(turns: Turn[]): void;
+  warm(turns: Turn[], slot?: number): void;
 }
 
 /** A reply that takes longer than this gets a plain line instead (a conversation read from cold, on a busy CPU). */
@@ -54,13 +54,14 @@ export function llmFrom(url: string | undefined, name = process.env.LLM_NAME ?? 
 
   // Reading ahead: the latest conversation asked for only, and only while no reply is waiting.
   let warming: AbortController | null = null;
-  let nextWarm: Turn[] | null = null;
+  let nextWarm: { turns: Turn[]; slot: number } | null = null;
   const post = (path: string, body: unknown, signal: AbortSignal) =>
     fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, signal, body: JSON.stringify(body) });
   async function warmNow(): Promise<void> {
-    const turns = nextWarm;
+    const next = nextWarm;
     nextWarm = null;
-    if (!turns || running > 0 || waiting.length) return;
+    if (!next || running > 0 || waiting.length) return;
+    const { turns, slot } = next;
     running++;
     const ctl = (warming = new AbortController());
     const timer = setTimeout(() => ctl.abort(), REPLY_MS * 2);
@@ -71,7 +72,7 @@ export function llmFrom(url: string | undefined, name = process.env.LLM_NAME ?? 
       const prompt = ((await t.json()) as { prompt?: string }).prompt ?? '';
       const cut = prompt.indexOf(MARK);
       if (cut < 0) return;
-      const r = await post('/completion', { prompt: prompt.slice(0, cut), n_predict: 0, cache_prompt: true }, ctl.signal);
+      const r = await post('/completion', { prompt: prompt.slice(0, cut), n_predict: 0, cache_prompt: true, id_slot: slot }, ctl.signal);
       const timings = ((await r.json()) as { timings?: { prompt_n?: number; cache_n?: number } }).timings;
       if (timings && (timings.prompt_n ?? 0) > 8) console.log(`minds: read ahead ${timings.prompt_n} tokens (${timings.cache_n ?? 0} already read) in ${Date.now() - began} ms`);
     } catch {
@@ -85,11 +86,11 @@ export function llmFrom(url: string | undefined, name = process.env.LLM_NAME ?? 
 
   return {
     name,
-    warm(turns) {
-      nextWarm = turns;
+    warm(turns, slot = 0) {
+      nextWarm = { turns, slot };
       if (running === 0) void warmNow();
     },
-    async reply(turns, schema, maxTokens = MAX_TOKENS) {
+    async reply(turns, schema, maxTokens = MAX_TOKENS, slot = 0) {
       await turn();
       const began = Date.now();
       const abort = new AbortController();
@@ -105,6 +106,9 @@ export function llmFrom(url: string | undefined, name = process.env.LLM_NAME ?? 
             top_p: 0.9,
             max_tokens: maxTokens,
             cache_prompt: true,
+            // Its own slot each (llama-server -np 2): the narrator's conversations in 0, reading commands in 1, whose
+            // instructions never change, so they're read once and kept.
+            id_slot: slot,
             response_format: { type: 'json_schema', json_schema: { name: 'reply', strict: true, schema } },
           }),
         });

@@ -292,7 +292,7 @@ export function rehouse<K>(households: { key: K; x: number; y: number }[], house
   return out;
 }
 
-/** A townsperson an account has woken (tables.ts `partners`); `data` is the bond (minds/). */
+/** A townsperson an account has possessed (tables.ts `partners`); `data` is the bond (minds/). */
 export interface PartnerRow {
   id: string;
   accountId: string;
@@ -303,7 +303,7 @@ export interface PartnerRow {
   createdAt: string;
 }
 
-/** The most townsfolk one account can have awake at once (docs/extraction.md). */
+/** The most townsfolk one account can possess at once (docs/possession.md). */
 export const MAX_PARTNERS = 3;
 
 export class PartnerError extends Error {
@@ -331,9 +331,9 @@ export interface Persistence {
   save(rows: Snapshot[]): Promise<void>;
   /** The account's partners, oldest first. */
   partners(accountId: string): Promise<PartnerRow[]>;
-  /** Everyone awake in a town (or every town: null), anyone's. */
+  /** Everyone possessed in a town (or every town: null), anyone's. */
   partnersIn(townKey: string | null): Promise<PartnerRow[]>;
-  /** Wake someone: PartnerError 409 `limit` (MAX_PARTNERS already) or `taken` (someone else's). */
+  /** Possess someone: PartnerError 409 `limit` (MAX_PARTNERS already) or `taken` (someone else's). */
   addPartner(accountId: string, townKey: string, person: number, name: string, data: Record<string, unknown>): Promise<PartnerRow>;
   /** Keep a partner's bond. */
   savePartner(id: string, data: Record<string, unknown>): Promise<void>;
@@ -588,9 +588,9 @@ export class PgPersistence implements Persistence {
 
   async addPartner(accountId: string, townKey: string, person: number, name: string, data: Record<string, unknown>): Promise<PartnerRow> {
     const [{ n }] = await this.db.select({ n: count() }).from(partners).where(eq(partners.playerId, accountId));
-    if (n >= MAX_PARTNERS) throw new PartnerError(`You can have ${MAX_PARTNERS} people awake at once. Release one first.`, 409, 'limit');
+    if (n >= MAX_PARTNERS) throw new PartnerError(`You can possess ${MAX_PARTNERS} people at once. Release one first.`, 409, 'limit');
     const rows = await this.db.insert(partners).values({ playerId: accountId, townKey, person, name, data }).onConflictDoNothing().returning();
-    if (rows.length === 0) throw new PartnerError('Someone else has woken them already.', 409, 'taken');
+    if (rows.length === 0) throw new PartnerError('Someone else has possessed them already.', 409, 'taken');
     return partnerRow(rows[0]);
   }
 
@@ -1161,8 +1161,8 @@ export class MemoryPersistence implements Persistence {
 
   async addPartner(accountId: string, townKey: string, person: number, name: string, data: Record<string, unknown>): Promise<PartnerRow> {
     this.check();
-    if (this.partnerRows.filter((p) => p.accountId === accountId).length >= MAX_PARTNERS) throw new PartnerError(`You can have ${MAX_PARTNERS} people awake at once. Release one first.`, 409, 'limit');
-    if (this.partnerRows.some((p) => p.townKey === townKey && p.person === person)) throw new PartnerError('Someone else has woken them already.', 409, 'taken');
+    if (this.partnerRows.filter((p) => p.accountId === accountId).length >= MAX_PARTNERS) throw new PartnerError(`You can possess ${MAX_PARTNERS} people at once. Release one first.`, 409, 'limit');
+    if (this.partnerRows.some((p) => p.townKey === townKey && p.person === person)) throw new PartnerError('Someone else has possessed them already.', 409, 'taken');
     const row: PartnerRow = { id: crypto.randomUUID(), accountId, townKey, person, name, data: structuredClone(data), createdAt: new Date().toISOString() };
     this.partnerRows.push(row);
     return structuredClone(row);

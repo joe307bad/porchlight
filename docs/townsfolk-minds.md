@@ -8,7 +8,7 @@ This builds on [talking to townsfolk](townsfolk-chat.md) (the model) and
 [townsfolk-minds.openapi.yaml](townsfolk-minds.openapi.yaml).
 
 **Nothing here is built yet.** This is research, two experiments run for this doc, a contract and a plan.
-[extraction.md](extraction.md) builds a game on it: waking someone up and working with them, from the phone app.
+[possession.md) builds a game on it: waking someone up and working with them, from the phone app.
 
 ## The short version
 
