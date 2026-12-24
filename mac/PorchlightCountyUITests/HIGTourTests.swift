@@ -93,9 +93,11 @@ final class HIGTourTests: XCTestCase {
         caption("Conversation", "Ask in your own words: the field grows over lines, and a typing indicator waits with you.")
         let composer = element("composer")
         // The field takes focus once the slowed-down app has settled: tap until the keyboard's up.
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
         for _ in 1...4 {
             tap(composer)
-            if app.keyboards.firstMatch.waitForExistence(timeout: 4 * slow) { break }
+            let focus = XCTNSPredicateExpectation(predicate: focused, object: composer)
+            if XCTWaiter().wait(for: [focus], timeout: 4 * slow) == .completed { break }
         }
         pause(0.6)
         composer.typeText("How could you earn more?")

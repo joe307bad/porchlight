@@ -24,6 +24,9 @@ enum DemoMode {
     private static weak var scene: UIWindowScene?
     private static let model = DemoOverlayModel()
     private static var keyboardUp = false
+    /// A text field or view is being edited: its cursor blinks, keyboard or not (a simulator with a hardware
+    /// keyboard shows none), and a slowed cursor keeps XCUITest from seeing the app settle.
+    private static var editing = false
 
     /// Starts it, if the tour asked; call once the app's scene is up.
     static func start() {
@@ -46,6 +49,16 @@ enum DemoMode {
         center.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { keyboardUp = false; tick() }
         }
+        for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { editing = true; tick() }
+            }
+        }
+        for name in [UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { editing = false; tick() }
+            }
+        }
         tick()
 
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
@@ -57,7 +70,7 @@ enum DemoMode {
     /// and the log for captions.
     private static func tick() {
         guard let log, let scene else { return }
-        let speed = Float(keyboardUp ? 1 : 1 / Presentation.slow)
+        let speed = Float(keyboardUp || editing ? 1 : 1 / Presentation.slow)
         for w in scene.windows where w.layer.speed != speed { w.layer.speed = speed }
         for w in scene.windows where w !== overlay && !(w.gestureRecognizers ?? []).contains(where: { $0 is TouchObserver }) {
             w.addGestureRecognizer(TouchObserver(model: model))
