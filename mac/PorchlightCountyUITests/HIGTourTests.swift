@@ -169,9 +169,15 @@ final class HIGTourTests: XCTestCase {
 
     /// The keyboard's Done, if the keyboard's up; a swipe down the conversation if Done isn't there.
     private func putKeyboardAway() {
-        guard app.keyboards.firstMatch.exists else { return }
+        // Done shows over the keyboard, or alone at the bottom when the simulator has a hardware keyboard.
         let done = app.buttons["keyboard-done"]
-        if done.exists { tap(done) } else { app.scrollViews.firstMatch.swipeDown() }
+        if done.exists {
+            tap(done)
+        } else if app.keyboards.firstMatch.exists {
+            app.scrollViews.firstMatch.swipeDown()
+        } else {
+            return
+        }
         _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5 * slow)
         pause(1)
     }
