@@ -116,7 +116,7 @@ final class SampleMinds: MindsService {
         // The narrator's second or two, so "it's coming" shows.
         try await beat(1.0)
         let label = choice.flatMap { c in conversations[id]?.last?.choices?.first(where: { $0.id == c })?.label }
-        let mine = message("you", label ?? text ?? "", from: "you")
+        let mine = message(label ?? text ?? "", from: "you")
         let reply = narrate(&partner, command: choice ?? text ?? "")
         partnersByID[id] = partner
         conversations[id, default: []].append(mine)
