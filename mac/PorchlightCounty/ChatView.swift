@@ -49,6 +49,8 @@ struct ChatView: View {
             .simultaneousGesture(TapGesture().onEnded { composing = false }, isEnabled: composing)
             .onChange(of: messages.count) { scrollToEnd(proxy) }
             .onChange(of: busy) { scrollToEnd(proxy) }
+            // The details sheet takes the keyboard away, and it doesn't come back with focus on its own.
+            .onChange(of: showingDetail) { if showingDetail { composing = false } }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let partner {

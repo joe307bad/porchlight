@@ -119,7 +119,13 @@ final class HIGTourTests: XCTestCase {
         tap(done)
         pause(1.2)
 
-        // The county's map, as before.
+        // The county's map, as before: back to the partners first, then the County tab.
+        putKeyboardAway()
+        let back = app.navigationBars.buttons["Partners"]
+        if back.waitForExistence(timeout: 5) {
+            tap(back)
+            pause(1.5)
+        }
         // Put the keyboard away (the chat's field keeps focus after sending), so the tab bar shows.
         putKeyboardAway()
         let barTab = app.tabBars.buttons["County"]
