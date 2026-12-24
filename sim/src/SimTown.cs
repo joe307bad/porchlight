@@ -351,7 +351,7 @@ namespace Porchlight.Sim
         }
 
         /// <summary>
-        /// Extraction (docs/extraction-contract.md): "people", a search of the town's residents; "mind", everything one
+        /// Possession (docs/possession-contract.md): "people", a search of the town's residents; "mind", everything one
         /// person's mind can draw on; "order", one act done (`place`: a building by zoning's index, as Manage knows it).
         /// </summary>
         public object Minds(string kind, int i, PeopleQuery query, string act, int place, Dictionary<string, double> value)

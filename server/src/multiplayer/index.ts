@@ -86,8 +86,9 @@ export async function startGameServer(opts: GameServerOptions): Promise<GameServ
   // Days get a worker of their own: a day of Porchlight is over a minute's work, and plans mustn't wait behind it.
   const days = opts.draft !== undefined ? opts.draft : opts.sim ? new DraftWorker(opts.sim, 'days') : null;
   const edit = createEditRoutes(deps, { draft, days, rebuildSeconds: opts.rebuildSeconds });
-  // Extraction (../minds/): the Apple app's people, partners and their minds; LLM_URL is llama-server's (none: plain lines).
-  const minds = createMindRoutes(deps, simLink, llmFrom(process.env.LLM_URL));
+  // Possession (../minds/): the Apple app's people, who you've possessed and their narrator; LLM_URL is llama-server's (none: plain lines).
+  const minds = createMindRoutes(deps, simLink, llmFrom(process.env.LLM_URL), (key) =>
+    [...openRooms()].filter((r) => r.town === key).flatMap((r) => [...r.watchPlayers()].map((p) => ({ characterId: p.characterId, name: p.name, x: p.x, z: p.z }))));
 
   const httpServer = createServer();
   const server = new Server({

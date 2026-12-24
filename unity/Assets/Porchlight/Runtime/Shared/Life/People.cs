@@ -1032,6 +1032,8 @@ namespace Porchlight.Life
         bool WouldDrive(Person p, Car c, Place from, Place to)
         {
             if (from.border || to.border) return true;
+            // Told to take the car (Minds.cs): they do, if it's where they are.
+            if (driveNext.Contains(p.id) && !c.offMap && c.parkedBy == from.id) return true;
             if (Geo.Dist(Door(from), Door(to)) < WALK_TILES) return false;
             return !c.offMap && c.parkedBy == from.id;
         }
@@ -1067,7 +1069,8 @@ namespace Porchlight.Life
             trip.why.carHere = c != null && !c.offMap && c.parkedBy == from.id;
             // A walk is on foot, whatever's in the drive.
             bool stroll = why == Purpose.Walk;
-            if (c != null && !stroll && !rail && WouldDrive(p, c, from, to))
+            bool told = driveNext.Remove(p.id) && c != null && !stroll && !rail && !c.offMap && c.parkedBy == from.id;
+            if (told || (c != null && !stroll && !rail && WouldDrive(p, c, from, to)))
             {
                 trip.mode = Mode.Drive;
                 if (!from.border) trip.legs.Add(new Leg { kind = LegKind.Walk, from = origin });

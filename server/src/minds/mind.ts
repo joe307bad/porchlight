@@ -1,9 +1,10 @@
-// A partner's inner mind (docs/extraction.md §2–§4): the revelation, then working
-// together. The sim decides and the model speaks: every fact here comes from the
-// sim's answer (`Mind`, sim/…/Life/Minds.cs), the acts on offer are only those the
-// sim could do now, and an act happens only when the player approves its card and
-// the sim agrees. The model, when there is one, words the reply and picks from
-// those lists; without it, plain lines say the same.
+// Possession (docs/possession.md): a player possesses a townsperson, up to three at
+// once, and plays them through a narrator. What the player types is read as a
+// command the sim can carry out (keywords first, then the model, from a fixed list),
+// and the sim does it at once: no asking, no refusing, only what the town can't do
+// (it's late, someone's counting on them). The model narrates, in the second person,
+// from the sim's facts and the sim's answer; it never says anything happened that
+// the sim didn't do. Without a model, plain lines say the same.
 
 import type { Llm, Turn } from './llm.ts';
 
@@ -54,42 +55,55 @@ export interface Mind {
   family?: { name: string; age: number; role: string }[];
   shops: { building: number; name: string; minutes: number; againstTown: number; stock: boolean }[];
   openings: { building: number; name: string; kind: string; pay: number; minutes: number }[];
+  /** Everywhere in town with a name: its businesses, civic ones too. */
+  places?: { building: number; name: string; kind: string; minutes: number }[];
 }
 
-// --- What's kept of the bond (partners.data) --------------------------------------------------
+/** Someone playing the game in their town right now (the game's rooms), where they are. */
+export interface Player {
+  name: string;
+  x: number;
+  y: number;
+}
 
-export type Goal = 'security' | 'money' | 'time' | 'people';
-export type Act = 'go_home' | 'go_to' | 'skip_next' | 'extra_hours' | 'normal_hours' | 'change_job' | 'ask_raise' | 'save_more' | 'spend_normally';
+// --- What's kept (partners.data) ----------------------------------------------------------------
+
+export type Act = 'go_home' | 'go_to' | 'go_work' | 'go_near' | 'walk' | 'visit' | 'skip_next' | 'extra_hours' | 'normal_hours' | 'change_job' | 'ask_raise' | 'save_more' | 'spend_normally';
+export const ACTS: Act[] = ['go_home', 'go_to', 'go_work', 'go_near', 'walk', 'visit', 'skip_next', 'extra_hours', 'normal_hours', 'change_job', 'ask_raise', 'save_more', 'spend_normally'];
 
 export interface Fact {
   says: string;
   how: 'sim' | 'self';
 }
 
-export interface Card {
-  id: string;
+/** A command the player gave, and what the sim did with it. */
+export interface Did {
   act: Act;
   place?: number;
-  title: string;
-  detail: string;
-  effects: { label: string; value: string; good: boolean }[];
-  state: 'open' | 'done' | 'declined' | 'refused';
-  reason: string | null;
+  label: string;
+  ok: boolean;
+  /** What happened, or why it couldn't, in the sim's words. */
+  what: string;
+}
+
+export interface Choice {
+  id: string;
+  label: string;
 }
 
 export interface Message {
   id: string;
-  from: 'you' | 'them' | 'town';
+  from: 'you' | 'narrator';
   text: string;
   at: string;
   clock: string;
   facts?: Fact[];
-  card?: Card;
-  choices?: { id: string; label: string }[];
-  /** The model's turn that led to this reply, and the reply as it wrote it: kept so later turns give them back word for word (its server then reads only what's new). Never sent to the app. */
+  did?: Did;
+  choices?: Choice[];
+  /** The model's turn that led to this, and its reply as written: given back word for word in later turns. Never sent to the app. */
   asked?: string;
   raw?: string;
-  /** The facts that turn told the model (only what had changed since the turns before it): never sent to the app. */
+  /** The facts that turn told the model (what had changed since the turns before it). Never sent to the app. */
   sent?: Record<string, string>;
 }
 
@@ -97,67 +111,39 @@ export interface Message {
 export const shown = ({ asked: _a, raw: _r, sent: _s, ...m }: Message): Message => m;
 
 export interface Bond {
-  stage: 'told' | 'awake';
-  character: 'curious' | 'wary' | 'delighted';
-  proofs: { given: number; needed: number; used: string[] };
-  goal: Goal | null;
-  trust: number;
+  stage: 'possessed';
   /** What's changed in the sim for them, restored if it starts again (Minds.cs `restore`). */
   standing: { hours: number; raise: number; job: number; spend: number };
   messages: Message[];
   seq: number;
-  /** When a card was last approved (ms). */
-  lastApproved: number;
-  /** Their happiness as last seen, for the awake list's bands. */
+  /** A player they're following (kept up with as they move), and since when (ms). */
+  follow?: { player: string; since: number };
+  /** Their happiness as last seen, for others' list of who's possessed. */
   lastHappiness?: number;
   lastMoneyDays?: number;
 }
 
-/** Messages kept per partner: the oldest go. */
+/** Messages kept per person: the oldest go. */
 const KEPT = 300;
-/** An approved card per partner this often (ms): a plan takes the town's time to come good. */
-export const COOLDOWN_MS = 2 * 60_000;
 
-const GOAL_WORDS: Record<Goal, string> = {
-  security: 'never being short of money',
-  money: 'earning more and getting ahead',
-  time: 'more time for myself',
-  people: 'more time with the people I love',
-};
-
-export const GOAL_CHOICES: { id: string; label: string }[] = [
-  { id: 'goal:security', label: 'Make sure you’re never short' },
-  { id: 'goal:money', label: 'Get you ahead: earn more' },
-  { id: 'goal:time', label: 'Win you back some time' },
-  { id: 'goal:people', label: 'More time with your people' },
-];
-
-export const ASK_CHOICES: { id: string; label: string }[] = [
-  { id: 'ask:plans', label: 'What would you do?' },
-  { id: 'ask:money', label: 'How’s money?' },
-  { id: 'ask:day', label: 'What’s your day like?' },
-];
-
-/** Their character, from who they are: how they take the news, and how many proofs it takes. */
-export function characterOf(town: string, person: number): Bond['character'] {
-  let h = 2166136261;
-  for (const c of `${town}::character::${person}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
-  const r = h / 2 ** 32;
-  return r < 0.34 ? 'curious' : r < 0.67 ? 'wary' : 'delighted';
+export function newBond(): Bond {
+  return { stage: 'possessed', standing: { hours: 1, raise: 1, job: -1, spend: 1 }, messages: [], seq: 0 };
 }
 
-export function newBond(town: string, person: number): Bond {
-  const character = characterOf(town, person);
+/** A bond as stored, whatever version wrote it: extraction's partners (proofs, trust, cards) are possessed now. */
+export function bondOf(data: Record<string, unknown>): Bond {
+  const d = data as Partial<Omit<Bond, 'stage'>> & { stage?: string };
+  if (d.stage === 'possessed') return d as Bond;
   return {
-    stage: 'told',
-    character,
-    proofs: { given: 0, needed: character === 'delighted' ? 1 : character === 'curious' ? 2 : 3, used: [] },
-    goal: null,
-    trust: character === 'delighted' ? 45 : character === 'curious' ? 35 : 25,
-    standing: { hours: 1, raise: 1, job: -1, spend: 1 },
-    messages: [],
-    seq: 0,
-    lastApproved: 0,
+    stage: 'possessed',
+    standing: d.standing ?? { hours: 1, raise: 1, job: -1, spend: 1 },
+    // Their old words stay to read; none of them go back to the model, which reads a narrator now.
+    messages: ((d.messages ?? []) as unknown as (Omit<Message, 'from'> & { from: string; card?: unknown })[])
+      .filter((m) => m.from === 'you' || m.from === 'them')
+      .map(({ asked: _a, raw: _r, sent: _s, card: _c, choices: _ch, ...m }) => ({ ...m, from: m.from === 'you' ? 'you' : 'narrator' }) as Message),
+    seq: d.seq ?? 0,
+    lastHappiness: d.lastHappiness,
+    lastMoneyDays: d.lastMoneyDays,
   };
 }
 
@@ -167,15 +153,17 @@ export function pronouns(g: Mind['gender']): { subject: string; object: string; 
 
 const dollars = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 const lower = (s: string) => (s ? s[0].toLowerCase() + s.slice(1) : s);
+/** "1 minute", "4 minutes". */
+const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
 
 // --- Happiness ------------------------------------------------------------------------------
 
-/** One score from the sim's parts, the goal's counted more (docs/extraction.md §4). */
-export function happiness(parts: HappinessPart[], goal: Goal | null): { score: number; band: string; parts: HappinessPart[] } {
+/** One score from the sim's parts (mood counts a little less: it's the day's weather). */
+export function happiness(parts: HappinessPart[]): { score: number; band: string; parts: HappinessPart[] } {
   let total = 0;
   let weights = 0;
   for (const p of parts) {
-    const w = goal && p.key === goal ? 2.5 : p.key === 'mood' ? 0.75 : 1;
+    const w = p.key === 'mood' ? 0.75 : 1;
     total += p.score * w;
     weights += w;
   }
@@ -188,136 +176,193 @@ export const moneyBand = (days: number) => (days >= 60 ? 'Comfortable' : days >=
 
 // --- Facts ----------------------------------------------------------------------------------
 
-/** "1 minute", "4 minutes". */
-const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
-
 /** A day's entries that have happened, or are happening (Focus.cs Day: start, done, failed, met, now, next, later). */
 export const DONE = new Set(['done', 'failed', 'met', 'now']);
 
-/** The sim's place words as they'd say them: their own house is home, anyone else's a friend's. */
+/** The sim's place words as the player would have them: their own house is home, anyone else's a neighbour's. */
 export function placeWords(m: Pick<Mind, 'homeBuilding'>, text: string): string {
   return text
     .replace(new RegExp(`(going home|home|at home): (building ${m.homeBuilding}\\b|home\\b)`, 'gi'), '$1')
     .replace(new RegExp(`building ${m.homeBuilding}\\b`, 'g'), 'home')
-    .replace(/building \d+/g, "a friend's home");
+    .replace(/building \d+/g, "a neighbour's house");
 }
 
-/** Everything they know about themselves, each with an id the model can point at. */
-export function factsOf(m: Mind, bond: Bond | null): Map<string, string> {
+/** Everything about them, to the player who is them now: each with an id, for "Why?". */
+export function factsOf(m: Mind, players: Player[] = []): Map<string, string> {
   const f = new Map<string, string>();
-  f.set('who', `I'm ${m.name}, ${m.age}. ${m.household}.`);
-  if (m.work) f.set('work', m.work.place === 'Home' ? `I work from home, for ${dollars(m.work.pay)} a year.` : `I work at ${m.work.place} (${lower(m.work.kind)}), for ${dollars(m.work.pay)} a year.`);
-  else f.set('work', m.workKind === 'retired' ? "I'm retired." : m.workKind === 'student' ? 'I go to school.' : "I haven't got a job.");
-  f.set('money', `My household has ${dollars(m.money)} put by: ${m.moneyDays >= 9999 ? 'nothing much coming in' : `about ${m.moneyDays} days of what comes in`}.`);
-  if (m.leaves) f.set('leaves', `On working days I set off at ${m.leaves}.`);
-  if (m.next) f.set('next', `Next, at ${m.next.clock}: ${lower(m.next.what)}.`);
-  if (m.family?.length) f.set('family', `At home there's ${m.family.map((p) => `${p.name} (${p.age})`).join(', ')}.`);
+  f.set('who', `You're ${m.name}, ${m.age}. You ${lower(m.household).replace(/^lives/, 'live')}.`);
+  if (m.work) f.set('work', m.work.place === 'Home' ? `You work from home, for ${dollars(m.work.pay)} a year.` : `You work at ${m.work.place} (${lower(m.work.kind)}), for ${dollars(m.work.pay)} a year.`);
+  else f.set('work', m.workKind === 'retired' ? "You're retired." : m.workKind === 'student' ? 'You go to school.' : "You haven't got a job.");
+  if (m.leaves) f.set('leaves', `On working days you set off at ${m.leaves}.`);
+  if (m.family?.length) f.set('family', `At home: ${m.family.map((p) => `${p.name} (${p.age})`).join(', ')}.`);
+  const cheap = [...m.shops].sort((a, b) => a.againstTown - b.againstTown);
+  if (cheap.length) f.set('shops', `Shops near home: ${cheap.slice(0, 3).map((s) => `${s.name} (${mins(s.minutes)}, ${s.againstTown === 0 ? 'usual prices' : s.againstTown < 0 ? `${-s.againstTown}% cheaper than most` : `${s.againstTown}% dearer than most`})`).join('; ')}.`);
+  if (m.openings.length) f.set('jobs', `Jobs going that pay more: ${m.openings.map((o) => `${o.name} (${lower(o.kind)}, ${dollars(o.pay)} a year)`).join('; ')}.`);
+  // What changes from turn to turn, last: the model's server reuses what it's read before it.
+  f.set('money', `Your household has ${dollars(m.money)} put by: ${m.moneyDays >= 9999 ? 'nothing much coming in' : `about ${m.moneyDays} days of what comes in`}.`);
   const done = m.today.filter((e) => DONE.has(e.status) && !e.tomorrow).slice(-3);
   if (done.length) f.set('today', `Today so far: ${done.map((e) => `${e.time} ${lower(e.what)}`).join('; ')}.`);
+  if (m.next) f.set('next', `Next, at ${m.next.clock}: ${lower(m.next.what)}.`);
   const parts = [...m.happiness].sort((a, b) => a.score - b.score);
-  if (parts.length) f.set('feel', `What weighs on me most: ${lower(parts[0].label)} (${lower(parts[0].note)}). What's best: ${lower(parts[parts.length - 1].label)}.`);
-  const cheap = [...m.shops].sort((a, b) => a.againstTown - b.againstTown);
-  if (cheap.length) f.set('shops', `Shops near home: ${cheap.slice(0, 3).map((s) => `${s.name} (${s.minutes} min, ${s.againstTown === 0 ? 'usual prices' : s.againstTown < 0 ? `${-s.againstTown}% cheaper than most` : `${s.againstTown}% dearer than most`})`).join('; ')}.`);
-  if (m.openings.length) f.set('jobs', `Jobs going that pay more: ${m.openings.map((o) => `${o.name} (${lower(o.kind)}, ${dollars(o.pay)} a year)`).join('; ')}.`);
-  if (bond) f.set('stage', bond.stage === 'told'
-    ? `I don't believe the voice yet. It has told me ${bond.proofs.given} thing${bond.proofs.given === 1 ? '' : 's'} it couldn't know.`
-    : 'I know now that my town is a simulation. The voice and I are working on my life together.');
-  if (bond?.goal) f.set('goal', `What I want most: ${GOAL_WORDS[bond.goal]}.`);
-  // What changes from turn to turn, last: the model's server reuses what it's read before it.
-  f.set('now', `It's ${m.clock}. I'm ${lower(m.doing)}.`);
+  if (parts.length) f.set('feel', `What weighs on you most: ${lower(parts[0].label)} (${lower(parts[0].note)}). What's best: ${lower(parts[parts.length - 1].label)}.`);
+  f.set('players', players.length ? `Other players in town right now: ${players.slice(0, 4).map((p) => `${p.name} (${Math.max(1, Math.round(Math.hypot(p.x - m.at[0], p.y - m.at[1]) / 8))} min away)`).join(', ')}.` : 'No other players are in town right now.');
+  f.set('now', `It's ${m.clock}. You're ${lower(m.doing)}.`);
   for (const [k, v] of f) f.set(k, placeWords(m, v));
   return f;
 }
 
-// --- Proofs ---------------------------------------------------------------------------------
+// --- Commands -------------------------------------------------------------------------------
 
-/** What the player could tell them that only the sim could know. */
-export function proofsOf(m: Mind): { id: string; label: string; fact: string }[] {
-  const out: { id: string; label: string; fact: string }[] = [];
-  if (m.leaves) out.push({ id: 'proof:leave', label: `You leave home at ${m.leaves} every working day.`, fact: `They set off at ${m.leaves} on working days.` });
-  out.push({ id: 'proof:money', label: `Your household has exactly ${dollars(m.money)} put by.`, fact: `Their household has ${dollars(m.money)}.` });
-  if (m.next) out.push({ id: 'proof:next', label: `At ${m.next.clock} you'll be ${lower(placeWords(m, m.next.what)).replace(/: (.*)/, ' ($1)').replace(' (home)', '')}.`, fact: `Next at ${m.next.clock}: ${m.next.what}.` });
-  if (m.family?.length) out.push({ id: 'proof:family', label: `At home it's you and ${m.family.map((p) => p.name).join(', ')}.`, fact: `They live with ${m.family.map((p) => p.name).join(', ')}.` });
-  if (m.work && m.work.place !== 'Home') out.push({ id: 'proof:pay', label: `${m.work.place} pays you ${dollars(m.work.pay)} a year.`, fact: `They earn ${dollars(m.work.pay)} at ${m.work.place}.` });
-  out.push({ id: 'proof:now', label: `Right now you're ${lower(m.doing)}.`, fact: `It's ${m.clock}: ${lower(m.doing)}.` });
-  return out;
+export interface Command {
+  act: Act;
+  place?: number;
+  label: string;
+  /** How much it would help, by what weighs on them most: the best few are suggested. */
+  score: number;
 }
 
-// --- Cards ----------------------------------------------------------------------------------
+const choiceId = (c: { act: Act; place?: number }) => `do:${c.act}${c.place !== undefined ? `:${c.place}` : ''}`;
 
-/** Every act possible for them now, as cards (not yet offered), each scored for their goal. */
-export function cardsFor(m: Mind, bond: Bond): (Omit<Card, 'id' | 'state' | 'reason'> & { score: number })[] {
-  const out: (Omit<Card, 'id' | 'state' | 'reason'> & { score: number })[] = [];
-  const goal = bond.goal;
-  const g = (k: Goal, yes: number, no = 0) => (goal === k ? yes : no);
+/** The shop a plain "go shopping" means: the cheapest near home with stock, else the nearest. */
+function shopFor(m: Mind): Mind['shops'][number] | undefined {
+  const stocked = m.shops.filter((s) => s.stock);
+  return [...stocked].sort((a, b) => a.againstTown - b.againstTown || a.minutes - b.minutes)[0] ?? [...m.shops].sort((a, b) => a.minutes - b.minutes)[0];
+}
+
+/** What they could do now, each scored by what weighs on them most. */
+export function commandsFor(m: Mind, bond: Bond, players: Player[] = []): Command[] {
+  const worst = [...m.happiness].sort((a, b) => a.score - b.score)[0]?.key;
+  const w = (k: HappinessPart['key'], n: number) => (worst === k ? n : 0);
+  const out: Command[] = [];
   const working = m.workKind === 'working' || m.workKind === 'home';
-  const hours = bond.standing.hours;
-  const dayPay = m.pay / 260;
-  if (m.workKind === 'working' && m.openings.length) {
+  const free = !m.onTrip;
+  if (!m.atHome) out.push({ act: 'go_home', label: 'Go home', score: 1 + w('time', 2) + w('people', 2) });
+  if (players.length && free) out.push({ act: 'go_near', label: `Find ${players[0].name}`, score: 3 });
+  const shop = shopFor(m);
+  if (shop && free) out.push({ act: 'go_to', place: shop.building, label: `Go to ${shop.name}`, score: 1 + (shop.againstTown < 0 ? 1 : 0) + w('money', 1) });
+  if (free) out.push({ act: 'walk', label: 'Go for a walk', score: 1.5 + w('mood', 3) + w('time', 1) });
+  if (free) out.push({ act: 'visit', label: 'Visit the neighbours', score: 1 + w('people', 4) + w('mood', 1) });
+  if (m.next && !m.next.with && !/^going home/i.test(m.next.what)) out.push({ act: 'skip_next', label: `Skip ${lower(m.next.what.replace(/:.*/, ''))} at ${m.next.clock}`, score: 0.5 + w('time', 2) - (m.next.purpose === 'Work' ? 2 : 0) });
+  if (working && bond.standing.hours === 1) out.push({ act: 'extra_hours', label: 'Work longer hours', score: 1 + w('money', 3) + w('security', 2) - w('time', 3) });
+  if (working && bond.standing.hours > 1) out.push({ act: 'normal_hours', label: 'Back to usual hours', score: 1 + w('time', 4) + w('people', 3) });
+  if (m.workKind === 'working') out.push({ act: 'ask_raise', label: 'Ask for a raise', score: 1.5 + w('money', 3) + w('security', 1) });
+  if ((m.workKind === 'working' || m.workKind === 'none') && m.openings.length) {
     const o = m.openings[0];
-    out.push({
-      act: 'change_job', place: o.building, title: `Apply at ${o.name}`,
-      detail: `A job at ${o.name} (${lower(o.kind)}), ${mins(o.minutes)} from home. They'll pick between you and others.`,
-      effects: [{ label: 'Pay', value: `+${dollars(o.pay - m.pay)} a year`, good: true }, { label: 'Chance', value: 'Not certain', good: false }],
-      score: 3 + g('money', 4) + g('security', 2),
-    });
+    out.push({ act: 'change_job', place: o.building, label: `Apply at ${o.name}`, score: 2 + w('money', 4) + w('work', 4) + w('security', 2) });
   }
-  if (m.workKind === 'none' && m.openings.length) {
-    const o = m.openings[0];
-    out.push({
-      act: 'change_job', place: o.building, title: `Apply at ${o.name}`,
-      detail: `${o.name} is hiring, ${mins(o.minutes)} from home.`,
-      effects: [{ label: 'Pay', value: `${dollars(o.pay)} a year`, good: true }, { label: 'Free time', value: 'Less', good: false }],
-      score: 6 + g('money', 3) + g('security', 3),
-    });
-  }
-  if (working && hours === 1) out.push({
-    act: 'extra_hours', title: 'Work longer hours', detail: 'Ten more hours a week, paid at the usual rate.',
-    effects: [{ label: 'Pay', value: `+${dollars(m.pay * 0.25)} a year`, good: true }, { label: 'Free time', value: '−10 hours a week', good: false }],
-    score: 2 + g('money', 4) + g('security', 2) - g('time', 4) - g('people', 3),
-  });
-  if (working && hours > 1) out.push({
-    act: 'normal_hours', title: 'Go back to usual hours', detail: 'Drop the extra ten hours a week.',
-    effects: [{ label: 'Free time', value: '+10 hours a week', good: true }, { label: 'Pay', value: `−${dollars(m.pay * 0.2)} a year`, good: false }],
-    score: 1 + g('time', 5) + g('people', 4),
-  });
-  if (m.workKind === 'working') out.push({
-    act: 'ask_raise', title: 'Ask for a raise', detail: `Ask ${m.work?.place ?? 'work'} for 5% more. Whether they say yes depends on how business is.`,
-    effects: [{ label: 'Pay', value: `+${dollars(m.pay * 0.05)} a year`, good: true }, { label: 'Mood if refused', value: 'A little lower', good: false }],
-    score: 2 + g('money', 3) + g('security', 1),
-  });
-  if (bond.standing.spend === 1 && m.moneyDays < 90) out.push({
-    act: 'save_more', title: 'Spend less, put more by', detail: 'The household spends a fifth less on everyday things and saves the rest.',
-    effects: [{ label: 'Savings', value: 'Grow each night', good: true }, { label: 'Mood', value: 'Tighter week', good: false }],
-    score: 2 + g('security', 5) + (m.moneyDays < 14 ? 3 : 0),
-  });
-  if (bond.standing.spend < 1) out.push({
-    act: 'spend_normally', title: 'Spend as usual again', detail: 'Stop saving harder.',
-    effects: [{ label: 'Mood', value: 'Easier week', good: true }, { label: 'Savings', value: 'Grow more slowly', good: false }],
-    score: 1 + g('time', 1) + g('people', 1) + (m.moneyDays > 90 ? 3 : 0),
-  });
-  const cheapest = [...m.shops].filter((s) => s.stock).sort((a, b) => a.againstTown - b.againstTown)[0];
-  if (cheapest && !m.onTrip && cheapest.againstTown < 0) out.push({
-    act: 'go_to', place: cheapest.building, title: `Shop at ${cheapest.name}`,
-    detail: `It's ${-cheapest.againstTown}% cheaper than most, ${mins(cheapest.minutes)} from home. Go now, then home.`,
-    effects: [{ label: 'Prices', value: `${-cheapest.againstTown}% lower`, good: true }, { label: 'Time', value: `About ${cheapest.minutes * 2 + 30} minutes`, good: false }],
-    score: 1 + g('security', 2) + g('money', 1),
-  });
-  if (!m.atHome && m.role !== 'child') out.push({
-    act: 'go_home', title: 'Head home', detail: m.onTrip ? 'Home once this trip is done.' : 'Home now.',
-    effects: [{ label: 'Time at home', value: 'More', good: true }],
-    score: 1 + g('people', 3) + g('time', 2),
-  });
-  if (m.next && !m.next.with && !/^going home/i.test(m.next.what)) out.push({
-    act: 'skip_next', title: `Skip: ${lower(m.next.what)}`, detail: `Leave out the ${m.next.clock} trip today.`,
-    effects: [{ label: 'Free time', value: 'More', good: true }, ...(m.next.purpose === 'Work' ? [{ label: 'Pay', value: `−${dollars(dayPay)} today`, good: false }] : [])],
-    score: 0.5 + g('time', 2) + (m.next.purpose === 'Work' ? -3 : 0),
-  });
+  if (bond.standing.spend === 1) out.push({ act: 'save_more', label: 'Spend less, save more', score: 0.5 + w('security', 4) + (m.moneyDays < 14 ? 2 : 0) });
+  else out.push({ act: 'spend_normally', label: 'Spend as usual again', score: 0.5 + w('mood', 2) + (m.moneyDays > 90 ? 2 : 0) });
   return out;
 }
 
-// --- The conversation -----------------------------------------------------------------------
+/** What's suggested: the best few things to do now, and a look around. */
+const GOING = new Set<Act>(['go_home', 'go_to', 'go_work', 'go_near', 'walk', 'visit']);
 
+export function choicesFor(m: Mind, bond: Bond, players: Player[] = []): Choice[] {
+  const all = commandsFor(m, bond, players).sort((a, b) => b.score - a.score);
+  // Somewhere to go, twice, and one other thing: the game's about getting about, and about money.
+  const best = [...all.filter((c) => GOING.has(c.act)).slice(0, 2), ...all.filter((c) => !GOING.has(c.act)).slice(0, 1)];
+  return [...best.map((c) => ({ id: choiceId(c), label: c.label })), { id: 'look', label: 'Look around' }];
+}
+
+/** A command as read: what to do, and where (a building, someone's work or home, a player), and how. */
+export interface Order {
+  act: Act;
+  place?: number;
+  /** By car. */
+  drive?: boolean;
+  /** Someone in town by name, and which of their places: their work or their home. */
+  person?: { name: string; where: 'work' | 'home' };
+  /** A player by name (else the nearest), to go to; `follow`, and keep going to them as they move. */
+  player?: string;
+  follow?: boolean;
+}
+
+/** A command plainly typed, by its words (the model reads the rest). */
+export function commandIn(text: string, m: Mind, players: Player[] = []): Order | null {
+  const base = commandWords(text, m, players);
+  if (!base) return null;
+  const t = text.toLowerCase();
+  if (/\b(drive|car|by car)\b/.test(t)) base.drive = true;
+  return base;
+}
+
+function commandWords(text: string, m: Mind, players: Player[]): Order | null {
+  const t = text.toLowerCase();
+  // A player by name: following, or going to.
+  const player = players.find((p) => new RegExp(`\\b${p.name.split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '')}\\b`).test(t));
+  if (/\b(follow|tail|shadow|stay with|keep up with|go after)\b/.test(t) && (player || /\b(players?|them|him|her)\b/.test(t))) return { act: 'go_near', player: player?.name, follow: true };
+  if (player && /\b(go|find|meet|join|visit|see|head|drive|walk)\b/.test(t)) return { act: 'go_near', player: player.name };
+  // Someone's work or home, by their name ("drive to Bransel's work").
+  const whose = /\b([a-z][a-z'-]+)(?:'s|s') (work|job|office|shop|workplace|house|home|place)\b/.exec(t);
+  if (whose && !['your', 'my', 'our', 'their', 'his', 'her'].includes(whose[1])) return { act: 'go_to', person: { name: whose[1], where: /house|home|place/.test(whose[2]) ? 'home' : 'work' } };
+  const word = (n: string) => n.split(/[\s&']/)[0].toLowerCase();
+  const generic = new Set(['the', 'town', 'city', 'north', 'south', 'east', 'west', 'little', 'main', 'county']);
+  const named = [...m.shops, ...(m.places ?? [])].find((s) => t.includes(s.name.toLowerCase()) || (word(s.name).length > 3 && !generic.has(word(s.name)) && new RegExp(`\\b${word(s.name).replace(/[^a-z]/g, '')}`).test(t)));
+  if (/\b(go|head|get|walk|run|come|back) (back )?home\b|\bhome now\b|\bgo back\b/.test(t)) return { act: 'go_home' };
+  if (/\b(players?|gamers?)\b|\bfind (some ?one|somebody|people|others)\b|\bwho else\b.*\b(here|playing)\b/.test(t) && !/\?$/.test(t.trim())) return { act: 'go_near' };
+  if (/\b(go|head|get|walk|drive) (in )?to (your |my )?work\b|\bgo (in to )?work\b|\bclock in\b|\bto the office\b/.test(t)) return { act: 'go_work' };
+  if (named && !/\bjob\b|\bapply\b/.test(t)) return { act: 'go_to', place: named.building };
+  if (/\braise\b|more money from (work|your boss)|ask (your |the )?boss/.test(t)) return { act: 'ask_raise' };
+  if (/(new|another|better|different|change|switch|find|get)\b.*\bjob\b|\bapply\b|\bhiring\b|\bquit\b/.test(t)) return { act: 'change_job', place: m.openings[0]?.building };
+  if (/(more|extra|longer) hours|overtime|work (more|longer|harder)\b/.test(t)) return { act: 'extra_hours' };
+  if (/(usual|normal|fewer|less|shorter) hours|work less\b/.test(t)) return { act: 'normal_hours' };
+  if (/spend (more|normally|as usual)|stop saving|treat (yourself|myself)/.test(t)) return { act: 'spend_normally' };
+  if (/\bsave\b|spend less|cut back|tighten|budget/.test(t)) return { act: 'save_more' };
+  if (/\bskip\b|cancel (your|the|my) next|don'?t go/.test(t)) return { act: 'skip_next' };
+  if (/\b(store|stores|shop|shops|shopping|groceries|grocer|grocery|market|supermarket|buy|errands?)\b/.test(t)) return { act: 'go_to', place: shopFor(m)?.building };
+  if (/\b(walk|stroll|outside|outdoors|fresh air|go out|get out|wander)\b/.test(t)) return { act: 'walk' };
+  if (/\b(visit|neighbou?rs?|friends?|call on|pop round|go round)\b/.test(t)) return { act: 'visit' };
+  return null;
+}
+
+/** The model's reading of a command, from what they said (its own slot: its instructions are read once, ever). */
+const READER = [
+  'You turn what a player types into one command for the person they control in a small town. Answer with one of:',
+  'go_home: go home. go_to: go to a shop or store. go_work: go to work. go_near: go and find other players. walk: go for a walk, go outside. visit: visit neighbours or friends.',
+  'skip_next: skip the next thing planned. extra_hours: work longer. normal_hours: work usual hours.',
+  'change_job: find or apply for a better job. ask_raise: ask for a raise. save_more: spend less, save. spend_normally: spend as usual.',
+  'none: a question, a remark, or anything that is not one of these.',
+  'Examples: "drive to the store" go_to. "head to the shops" go_to. "get some air" walk. "go meet the others" go_near. "off to the office" go_work. "where am I?" none. "go see Sam" visit. "earn more" ask_raise. "dance" none. "how much money do I have" none. "take the day off work" skip_next.',
+].join('\n');
+
+/** What the command reader reads before what was typed. */
+export const readerPrefix = (): Turn[] => [{ role: 'system', content: READER }];
+
+async function readCommand(llm: Llm, text: string, m: Mind): Promise<Order | null> {
+  const r = await llm.reply([...readerPrefix(), { role: 'user', content: text }], { type: 'object', properties: { command: { type: 'string', enum: ['none', ...ACTS] } }, required: ['command'], additionalProperties: false }, 24, 1);
+  const act = r?.data.command;
+  if (typeof act !== 'string' || act === 'none' || !ACTS.includes(act as Act)) return null;
+  const drive = /\b(drive|car)\b/i.test(text) ? { drive: true } : {};
+  if (act === 'go_to') return { act, place: shopFor(m)?.building, ...drive };
+  if (act === 'change_job') return { act, place: m.openings[0]?.building };
+  return { act: act as Act, ...drive };
+}
+
+/** A command's name, for its line in the chat. */
+function labelOf(c: { act: Act; place?: number }, m: Mind, players: Player[] = []): string {
+  const shop = [...m.shops, ...(m.places ?? [])].find((s) => s.building === c.place)?.name;
+  const job = m.openings.find((o) => o.building === c.place)?.name;
+  return ({
+    go_home: 'Go home', go_to: shop ? `Go to ${shop}` : 'Go shopping', go_work: 'Go to work', go_near: players[0] ? `Find ${players[0].name}` : 'Find the other players', walk: 'Go for a walk', visit: 'Visit the neighbours', skip_next: 'Skip what’s next',
+    extra_hours: 'Work longer hours', normal_hours: 'Back to usual hours', change_job: job ? `Apply at ${job}` : 'Look for a better job', ask_raise: 'Ask for a raise',
+    save_more: 'Spend less, save more', spend_normally: 'Spend as usual',
+  } satisfies Record<Act, string>)[c.act];
+}
+
+/** Why a command can't be carried out before the sim's even asked (nothing to apply for, nothing to shop at). */
+function cantYet(c: Order, m: Mind, players: Player[], town: string): string | null {
+  if (c.player && !players.some((p) => p.name === c.player)) return `${c.player} isn't playing in ${town} right now.`;
+  if (c.act === 'go_near' && !players.length) return `Nobody else is playing in ${town} right now.`;
+  if (c.act === 'change_job' && c.place === undefined) return m.workKind === 'retired' ? "You're retired: there's no job to look for." : 'Nobody in town who is hiring pays more than you get now.';
+  if (c.act === 'go_to' && c.place === undefined) return 'There are no shops near enough to go to.';
+  return null;
+}
+
+// --- The narrator ---------------------------------------------------------------------------
+
+/** Facts that hold all conversation long: in the narrator's instructions, which its server reads once. */
+const STEADY = new Set(['who', 'family', 'leaves']);
 
 function stamp(bond: Bond, from: Message['from'], text: string, clock: string, extra: Partial<Message> = {}): Message {
   const m: Message = { id: `m_${++bond.seq}`, from, text, at: new Date().toISOString(), clock, ...extra };
@@ -326,34 +371,19 @@ function stamp(bond: Bond, from: Message['from'], text: string, clock: string, e
   return m;
 }
 
-function card(bond: Bond, c: Omit<Card, 'id' | 'state' | 'reason'>): Card {
-  const { act, place, title, detail, effects } = c;
-  return { id: `c_${++bond.seq}`, act, ...(place !== undefined ? { place } : {}), title, detail, effects, state: 'open', reason: null };
-}
-
-/** Facts that don't change from one turn to the next: in the model's instructions, which its server reads once. */
-const STEADY = new Set(['who', 'work', 'family', 'leaves', 'shops', 'jobs']);
-
-/**
- * The model's instructions: who they are and the facts that hold all conversation long. The same from the first
- * word to the last (where they are with the voice, and what they want, come as facts in a turn when they change), so
- * its server never reads them twice.
- */
-function system(m: Mind, bond: Bond, town: string, facts: Map<string, string>): string {
+/** The narrator's instructions: the same all conversation long, so its server never reads them twice. */
+function system(m: Mind, town: string, facts: Map<string, string>): string {
   const p = pronouns(m.gender);
-  const lines = [
-    `You are the inner mind of ${m.name}, a ${m.age}-year-old ${m.gender === 'nonbinary' ? 'non-binary person' : m.gender} (${p.subject}/${p.object}) who lives in ${town}.`,
-    'A voice only you can hear talks inside your head. It says your town is a simulation and it can see everything in it: prices, jobs, who is where.',
-    bond.character === 'wary' ? 'By nature you are wary and defensive.' : bond.character === 'curious' ? 'By nature you are curious but sceptical.' : 'By nature you are warm and easily delighted.',
-    'You speak as yourself, in the first person, in one or two short sentences of plain, warm, everyday English. No lists, no emoji.',
-    "You know ONLY the facts given. If asked something they don't cover, say you don't know. Never invent names, people, places, times, prices or amounts.",
-    "Never say you are an AI, a model or an assistant: you are this person's own thoughts. Never repeat what the voice said back to it: answer it.",
+  return [
+    `You are the narrator of a life in ${town}, a small town that is a simulation. The player has possessed ${m.name}, a ${m.age}-year-old ${m.gender === 'nonbinary' ? 'non-binary person' : m.gender} (${p.subject}/${p.object}): for now the player IS ${m.first}.`,
+    `Always speak to the player as "you" (never "${m.first}", never "I"), in the present tense, in one or two short sentences of plain, vivid, everyday English. No lists, no emoji. For example: "You pull on your coat and step out into the evening." or "You've $4,200 put by: about a month's pay."`,
+    "Use ONLY the facts given. Never invent names, people, places, times, prices or amounts. If the facts don't say, say you can't tell.",
+    'Never say something happened unless TOWN DID says it did. If TOWN COULDN\'T, say plainly why not.',
     '',
     'FACTS:',
     ...[...facts].filter(([id]) => STEADY.has(id)).map(([id, t]) => `[${id}] ${t}`),
-  ];
-  if (!facts.has('family')) lines.push('[family] Nobody else lives with me.');
-  return lines.join('\n');
+    ...(facts.has('family') ? [] : ['[family] Nobody else lives with you.']),
+  ].join('\n');
 }
 
 /** Does `reply` mostly say `said` back? */
@@ -365,302 +395,162 @@ function echoes(reply: string, said: string): boolean {
   return b.filter((w) => a.has(w)).length / b.length > 0.7;
 }
 
-/** What the voice said, as the model's turn has it. */
-const voice = (text: string) => `The voice says: "${text}"`;
-
 /**
- * The conversation so far, as the model had it: each of its turns and its reply, word for word, so a new turn only
- * adds to what it last read (a hybrid model like Granite H can't take back part of what it's read). Four to seven
- * exchanges: the window moves on four at a time, not every turn, and a cold start (another conversation was read
- * since) stays short enough to read in a few seconds.
+ * The conversation so far, as the model had it: each of its turns and its reply word for word, so a new turn only
+ * adds to what it last read (a hybrid model like Granite H can't take back part of what it's read). Up to eight
+ * exchanges; past that the window moves on four at a time, and is read again ahead of the next turn (llm.warm).
  */
 function window(bond: Bond): Message[] {
-  const pairs = bond.messages.filter((m) => m.from === 'them' && m.asked && m.raw);
+  const pairs = bond.messages.filter((m) => m.from === 'narrator' && m.asked && m.raw);
   const start = pairs.length <= 8 ? 0 : Math.floor((pairs.length - 4) / 4) * 4;
   return pairs.slice(start);
 }
 
-function history(bond: Bond): Turn[] {
-  return window(bond).flatMap((m) => [{ role: 'user' as const, content: m.asked! }, { role: 'assistant' as const, content: m.raw! }]);
-}
-
-/**
- * What the model will read before the next turn: its instructions and the conversation so far. Read ahead of time
- * (llm.warm), while the player reads and types, so a reply only costs the new turn: on this CPU the model reads about
- * a hundred tokens a second and writes thirty.
- */
+/** What the model reads before the next turn: read ahead of time, while the player reads and types. */
 export function prefix(m: Mind, bond: Bond, town: string): Turn[] {
-  return [{ role: 'system', content: system(m, bond, town, factsOf(m, bond)) }, ...history(bond)];
+  return [{ role: 'system', content: system(m, town, factsOf(m)) }, ...window(bond).flatMap((x) => [{ role: 'user' as const, content: x.asked! }, { role: 'assistant' as const, content: x.raw! }])];
 }
 
-/** Facts the reply plainly draws on: the ones whose names, figures or times it uses. */
+/** Facts the line plainly draws on: the ones whose names, figures or times it uses. */
 function drawnOn(say: string, facts: Map<string, string>): string[] {
   const words = (t: string) => new Set(t.toLowerCase().match(/\$[\d,]+|\d{1,2}:\d\d|[a-z']{5,}/g) ?? []);
   const said = words(say);
   return [...facts]
     .map(([id, t]) => [id, [...words(t)].filter((w) => said.has(w)).length] as const)
-    .filter(([id, n]) => id !== 'stage' && (n >= 2 || (n >= 1 && id !== 'who')))
+    .filter(([id, n]) => n >= 2 || (n >= 1 && id !== 'who'))
     .sort((a, b) => b[1] - a[1])
     .map(([id]) => id);
 }
 
-/**
- * Their reply: the model's when there is one (to `said`, the player's own words, or nothing; `direction`, what the
- * moment calls for, goes in its instructions, never in its mouth), else `fallback`. `factHint`: the facts behind it;
- * `pin`: those and no others (a proof is its own fact). `acts`: the acts it may pick from (else none).
- */
-async function speak(llm: Llm | null, m: Mind, bond: Bond, town: string, said: string | null, direction: string | null, fallback: string, factHint: string[], _acts?: unknown, pin = false): Promise<{ say: string; facts: Fact[]; act: string | null; place: string | null; model: boolean; asked?: string; raw?: string; sent?: Record<string, string> }> {
-  const facts = factsOf(m, bond);
+/** The narrator's line: the model's when there is one, else `fallback`. `pin`: cite `hint`'s facts, whatever the model drew on. */
+async function narrate(llm: Llm | null, m: Mind, bond: Bond, town: string, said: string | null, town_: string | null, direction: string, fallback: string, hint: string[], pin = false, players: Player[] = []): Promise<Partial<Message> & { text: string }> {
+  const facts = factsOf(m, players);
   const cite = (ids: string[]) => [...new Set(ids)].filter((id) => facts.has(id)).slice(0, 3).map((id) => ({ says: facts.get(id)!, how: 'sim' as const }));
   if (llm) {
-    // Only the facts that changed since the turns it still has: it's read the rest.
     const known: Record<string, string> = {};
     for (const t of window(bond)) Object.assign(known, t.sent ?? {});
     const sent: Record<string, string> = {};
     for (const [id, t] of facts) if (!STEADY.has(id) && known[id] !== t) sent[id] = t;
-    const turn = [said ? voice(said) : 'The voice is quiet.'];
+    const turn = [said ? `PLAYER: "${said}"` : 'PLAYER: (nothing yet)'];
     if (Object.keys(sent).length) turn.push('', 'NOW:', ...Object.entries(sent).map(([id, t]) => `[${id}] ${t}`));
-    // What the moment calls for, as an aside: never an example line, which a small model says word for word, every time.
-    if (direction) turn.push('', `(${direction})`);
-    turn.push('', `${m.first}:`);
+    if (town_) turn.push('', town_);
+    turn.push('', `(${direction})`, '', 'Narrator:');
     const asked = turn.join('\n');
-    const reply = await llm.reply([...prefix(m, bond, town), { role: 'user', content: asked }], { type: 'object', properties: { say: { type: 'string', maxLength: 240 } }, required: ['say'], additionalProperties: false });
-    const out = reply?.data;
-    const say = typeof out?.say === 'string' ? out.say.trim() : '';
-    // Said back what they were told (a small model's habit): the plain line instead, and none of it kept to learn from.
+    const reply = await llm.reply([...prefix(m, bond, town), { role: 'user', content: asked }], { type: 'object', properties: { say: { type: 'string', maxLength: 200 } }, required: ['say'], additionalProperties: false });
+    const say = typeof reply?.data.say === 'string' ? reply.data.say.trim() : '';
     if (say && !(said && echoes(say, said))) {
       const used = drawnOn(say, facts);
-      return { say: say.slice(0, 400), facts: cite(pin || !used.length ? factHint : used), act: null, place: null, model: true, asked, raw: reply!.raw, sent };
+      return { text: say.slice(0, 400), facts: cite(pin || !used.length ? hint : used), asked, raw: reply!.raw, sent };
     }
   }
-  return { say: fallback, facts: cite(factHint), act: null, place: null, model: false };
+  return { text: fallback, facts: cite(hint) };
 }
 
-/** The first words, as the line opens. */
-export async function opening(llm: Llm | null, m: Mind, bond: Bond, town: string): Promise<Message[]> {
-  const out: Message[] = [];
-  const p = pronouns(m.gender);
-  out.push(stamp(bond, 'town', `You're in ${m.first}'s head. ${p.subject[0].toUpperCase()}${p.subject.slice(1)} ${p.subject === 'they' ? "don't" : "doesn't"} know ${p.possessive} town is a simulation. Tell ${p.object} something only the town could know.`, m.clock));
-  const fallback = bond.character === 'wary' ? `Who's there? I'm ${lower(m.doing)}. Leave me alone.` : bond.character === 'curious' ? `Hello? Is someone there? I'm ${lower(m.doing)} and I can hear... you?` : `Oh! A voice? I'm ${lower(m.doing)}, and you're in my head!`;
-  const r = await speak(llm, m, bond, town, null, 'You have just heard the voice for the first time. React to it, in a sentence or two, and say what you are doing right now.', fallback, ['now'], undefined, true);
-  out.push(stamp(bond, 'them', r.say, m.clock, { asked: r.asked, raw: r.raw, sent: r.sent, facts: r.facts, choices: proofsOf(m).slice(0, 3).map(({ id, label }) => ({ id, label })) }));
-  return out;
+/** The first lines, as the player possesses them. */
+export async function opening(llm: Llm | null, m: Mind, bond: Bond, town: string, players: Player[] = []): Promise<Message[]> {
+  const fallback = `You're ${m.name} now, ${m.age}, in ${town}. It's ${m.clock}, and you're ${lower(placeWords(m, m.doing))}.`;
+  const r = await narrate(llm, m, bond, town, null, null, `The player has just possessed ${m.first}. In two sentences, tell them who they are now and where they are, as "you".`, fallback, ['who', 'now'], true, players);
+  return [stamp(bond, 'narrator', r.text, m.clock, { ...r, choices: choicesFor(m, bond, players) })];
 }
 
-/** Something the player says or picks. */
-export async function reply(llm: Llm | null, m: Mind, bond: Bond, town: string, input: { text?: string; choice?: string }): Promise<Message[]> {
+/** The sim, as the conversation needs it: do something, and look again after. */
+export interface Hands {
+  order(act: Act, place: number | undefined, value?: Record<string, number>): Promise<{ ok: boolean; what?: string; reason?: string } | null>;
+  look(): Promise<Mind | null>;
+  /** Someone in their town by (first or last) name: who, where they work (a building, if in town) and live. */
+  find(name: string): Promise<{ name: string; work: number | null; workName: string | null; home: number } | null>;
+  /** The other players in their town now, nearest first. */
+  players: Player[];
+}
+
+/** Something the player types or picks. */
+export async function reply(llm: Llm | null, m: Mind, bond: Bond, town: string, input: { text?: string; choice?: string }, hands: Hands): Promise<Message[]> {
   const out: Message[] = [];
-  const proofs = proofsOf(m);
   const choice = input.choice ?? null;
-  const label = choice ? (proofs.find((p) => p.id === choice)?.label ?? GOAL_CHOICES.find((g) => g.id === choice)?.label ?? ASK_CHOICES.find((a) => a.id === choice)?.label ?? null) : null;
-  const text = (label ?? input.text ?? '').trim().slice(0, 500);
+  let command: Order | null = null;
+  let text = (input.text ?? '').trim().slice(0, 500);
+  if (choice?.startsWith('do:')) {
+    const [, act, place] = choice.split(':');
+    if (ACTS.includes(act as Act)) command = { act: act as Act, ...(place !== undefined && place !== '' ? { place: Number(place) } : {}) };
+    text = command ? labelOf(command, m, hands.players) : '';
+  } else if (choice === 'look') {
+    text = 'Look around';
+  } else if (text) {
+    command = commandIn(text, m, hands.players) ?? (llm ? await readCommand(llm, text, m) : null);
+    if (!command && /^\s*(stop|stay|wait|halt)\b/i.test(text) && bond.follow) {
+      bond.follow = undefined;
+      out.push(stamp(bond, 'you', text, m.clock));
+      const r = await narrate(llm, m, bond, town, text, 'TOWN DID: You stop following.', 'Narrate it, in a sentence.', 'You stop following.', ['now'], false, hands.players);
+      out.push(stamp(bond, 'narrator', r.text, m.clock, { ...r, choices: choicesFor(m, bond, hands.players) }));
+      return out;
+    }
+  }
   if (!text) return out;
   out.push(stamp(bond, 'you', text, m.clock));
 
-  if (bond.stage === 'told') {
-    const proof = choice?.startsWith('proof:') ? proofs.find((p) => p.id === choice) : null;
-    if (proof && !bond.proofs.used.includes(proof.id)) {
-      bond.proofs.used.push(proof.id);
-      bond.proofs.given++;
-      bond.trust = Math.min(100, bond.trust + 5);
+  if (command) {
+    const players = hands.players;
+    let early: string | null = null;
+    // Someone's work or home: found by name.
+    let label: string;
+    if (command.person) {
+      const who = await hands.find(command.person.name);
+      const name = command.person.name[0].toUpperCase() + command.person.name.slice(1);
+      if (!who) early = `Nobody called ${name} lives in ${town}.`;
+      else if (command.person.where === 'work' && who.work === null) early = `${who.name} doesn't work anywhere in town.`;
+      else command.place = command.person.where === 'work' ? who.work! : who.home;
+      label = `${command.drive ? 'Drive' : 'Go'} to ${who ? who.name.split(' ')[0] : name}'s ${command.person.where === 'work' ? 'work' : 'house'}`;
+    } else label = `${labelOf(command, m, players)}${command.drive ? ' by car' : ''}`;
+    early ??= cantYet(command, m, players, town);
+    const target = command.player ? players.find((p) => p.name === command!.player) : null;
+    const near = command.act === 'go_near' ? (target ?? [...players].sort((a, b) => Math.hypot(a.x - m.at[0], a.y - m.at[1]) - Math.hypot(b.x - m.at[0], b.y - m.at[1]))[0]) : null;
+    if (command.act === 'go_near' && near) label = `${command.follow ? 'Follow' : 'Find'} ${near.name}${command.drive ? ' by car' : ''}`;
+    const value: Record<string, number> = { ...(near ? { x: near.x, y: near.y } : {}), ...(command.drive ? { drive: 1 } : {}) };
+    const result = early ? { ok: false, reason: early } : await hands.order(command.act, command.place, Object.keys(value).length ? value : undefined);
+    // Following: kept up with as they move (routes.ts), till another command.
+    bond.follow = result?.ok && command.follow && near ? { player: near.name, since: Date.now() } : undefined;
+    const ok = !!result?.ok;
+    let what = (ok ? result?.what : result?.reason) ?? "The town couldn't do that just now.";
+    if (ok && near) what = command.follow ? `You set off after ${near.name}, and you'll keep after them.` : `${what.replace(/\.$/, '')}, where ${near.name} is.`;
+    if (ok) {
+      const s = bond.standing;
+      if (command.act === 'extra_hours') s.hours = 1.25;
+      if (command.act === 'normal_hours') s.hours = 1;
+      if (command.act === 'ask_raise' && /raise|more/i.test(what)) s.raise = Math.round(s.raise * 1.05 * 10000) / 10000;
+      if (command.act === 'change_job' && command.place !== undefined) s.job = command.place;
+      if (command.act === 'save_more') s.spend = 0.8;
+      if (command.act === 'spend_normally') s.spend = 1;
     }
-    const left = proofs.filter((p) => !bond.proofs.used.includes(p.id)).slice(0, 3).map(({ id, label }) => ({ id, label }));
-    if (bond.proofs.given >= bond.proofs.needed) {
-      // Accepted: the deal.
-      bond.stage = 'awake';
-      const hint = m.moneyDays < 14 ? 'security' : m.workKind === 'none' ? 'money' : m.happiness.find((h) => h.key === 'time')?.score! < 45 ? 'time' : m.happiness.find((h) => h.key === 'people')?.score! < 50 ? 'people' : 'money';
-      const fallback = `No one could know that. So it's true... none of this is real. All right. If you can see the whole town, help me. What I'd want most is ${GOAL_WORDS[hint as Goal]}. What should we aim for?`;
-      const r = await speak(llm, m, bond, town, text, `That is true, and it convinces you. Accept, in your own words, that your town is a simulation. Then ask the voice to help you, and say what you would want most: ${GOAL_WORDS[hint as Goal]}.`, fallback, proof ? [proofFact(proof.id)] : [], undefined, true);
-      out.push(stamp(bond, 'them', r.say, m.clock, { asked: r.asked, raw: r.raw, sent: r.sent, facts: r.facts, choices: GOAL_CHOICES }));
-      return out;
-    }
-    const fallback = proof
-      ? bond.character === 'wary' ? `How... how do you know that? That could be a lucky guess. Tell me something else.` : `That's... right. How could you possibly know that? Tell me more.`
-      : `I don't understand. If you can really see my whole life, prove it.`;
-    const r = await speak(llm, m, bond, town, text, proof ? 'What the voice just said is true, and nobody could know it. You are shaken but not yet convinced: ask for more proof.' : 'You are not convinced. Ask the voice to prove it knows your life.', fallback, proof ? [proofFact(proof.id)] : ['now'], undefined, !!proof);
-    out.push(stamp(bond, 'them', r.say, m.clock, { asked: r.asked, raw: r.raw, sent: r.sent, facts: r.facts, choices: left }));
+    const after = ok ? ((await hands.look()) ?? m) : m;
+    const r = await narrate(llm, after, bond, town, text, ok ? `TOWN DID: ${placeWords(after, what)}` : `TOWN COULDN'T: ${placeWords(after, what)}`, ok ? 'Narrate it happening to "you", in a sentence or two.' : "Tell \"you\" plainly why it can't happen, in a sentence.", placeWords(after, what), ['now'], false, players);
+    out.push(stamp(bond, 'narrator', r.text, after.clock, { ...r, did: { act: command.act, ...(command.place !== undefined ? { place: command.place } : {}), label, ok, what: placeWords(after, what) }, choices: choicesFor(after, bond, players) }));
     return out;
   }
-
-  // Awake.
-  if (choice?.startsWith('goal:')) {
-    bond.goal = choice.slice(5) as Goal;
-    bond.trust = Math.min(100, bond.trust + 5);
-    const r = await speak(llm, m, bond, town, text, 'Agree to this as what you will work on together, warmly, in a sentence or two, and ask where to start.', `Deal. ${GOAL_WORDS[bond.goal][0].toUpperCase()}${GOAL_WORDS[bond.goal].slice(1)}: that's what we'll work on. Where do we start?`, ['goal']);
-    out.push(stamp(bond, 'them', r.say, m.clock, { asked: r.asked, raw: r.raw, sent: r.sent, facts: r.facts, choices: ASK_CHOICES }));
-    return out;
-  }
-  if (choice === 'ask:plans') {
-    const options = cardsFor(m, bond).sort((a, b) => b.score - a.score).slice(0, 2);
-    if (!options.length) {
-      out.push(stamp(bond, 'them', "Honestly, I can't think of anything I could do right now. Ask me again later.", m.clock, { choices: ASK_CHOICES }));
-      return out;
-    }
-    const lead = bond.goal ? `Here's what I'd try, for ${GOAL_WORDS[bond.goal]}.` : "Here's what I'd try.";
-    out.push(stamp(bond, 'them', options.length === 1 ? lead : `${lead} Pick one, or neither.`, m.clock, { facts: [] }));
-    options.forEach((o, i) => out.push(stamp(bond, 'them', o.detail, m.clock, { card: card(bond, o), ...(i === options.length - 1 ? { choices: ASK_CHOICES } : {}) })));
-    return out;
-  }
-  if (choice === 'ask:money') {
-    const fallback = `We've ${dollars(m.money)} put by, about ${m.moneyDays} days of what comes in. ${m.work ? `I get ${dollars(m.work.pay)} a year${m.work.place === 'Home' ? ' working from home' : ` at ${m.work.place}`}.` : ''}`.trim();
-    const r = await speak(llm, m, bond, town, text, 'Answer from your money and work facts.', fallback, ['money', 'work'], undefined, true);
-    out.push(stamp(bond, 'them', r.say, m.clock, { asked: r.asked, raw: r.raw, sent: r.sent, facts: r.facts, choices: ASK_CHOICES }));
-    return out;
-  }
-  if (choice === 'ask:day') {
-    const fallback = `It's ${m.clock}; I'm ${lower(m.doing)}.${m.next ? ` Next, at ${m.next.clock}: ${lower(m.next.what)}.` : ' Nothing else planned today.'}`;
-    const r = await speak(llm, m, bond, town, text, 'Answer from what you are doing now, what is next and what you have done today.', fallback, ['now', 'next', 'today'], undefined, true);
-    out.push(stamp(bond, 'them', r.say, m.clock, { asked: r.asked, raw: r.raw, sent: r.sent, facts: r.facts, choices: ASK_CHOICES }));
-    return out;
-  }
-
-  // Their own words. What they plainly ask for is the sim's reading (a small model picks acts badly: docs/extraction.md
-  // §3); the model only words the answer.
-  const want = wantedAct(text, m);
-  const asked = want ? guessAct(text, cardsFor(m, bond), m) : null;
-  if (want && !asked) {
-    // What they asked for isn't possible now: said why, from the sim.
-    const why = cantBecause(want, m, bond);
-    const r = await speak(llm, m, bond, town, text, `You'd go along with it, but you can't: ${why} Say so in a sentence, in your own words.`, why, ACT_FACTS[want], undefined, true);
-    out.push(stamp(bond, 'them', r.say, m.clock, { asked: r.asked, raw: r.raw, sent: r.sent, facts: r.facts, choices: ASK_CHOICES }));
-    return out;
-  }
-  // Persuaded, never ordered: the sim rolls whether they're willing before a word is said (how much they trust you,
-  // and who they are). Unwilling, there's no card to approve.
-  const proposal = asked && willing(bond) ? asked : null;
-  if (asked && !proposal) {
-    bond.trust = Math.min(100, bond.trust + 1);
-    const r = await speak(llm, m, bond, town, text, `The voice wants you to: ${asked.title}. You don't trust it enough yet to do that. Say no, kindly, in a sentence, and why.`, `${asked.title}? I'm not sure about that yet. Give me time to trust you.`, ['feel']);
-    out.push(stamp(bond, 'them', r.say, m.clock, { asked: r.asked, raw: r.raw, sent: r.sent, facts: r.facts, choices: ASK_CHOICES }));
-    return out;
-  }
-  const r = proposal
-    ? await speak(llm, m, bond, town, text, `You'll consider this (it's shown to the voice as a card, with what it would mean): ${proposal.title}. Say in a sentence that you're open to it, in your own words.`, `${proposal.title}? All right, I could do that.`, ACT_FACTS[proposal.act], undefined, true)
-    : await speak(llm, m, bond, town, text, null, plainAnswer(text, m), plainFacts(text));
-  out.push(stamp(bond, 'them', r.say, m.clock, { asked: r.asked, raw: r.raw, sent: r.sent, facts: r.facts, ...(proposal ? {} : { choices: ASK_CHOICES }) }));
-  if (proposal) out.push(stamp(bond, 'them', proposal.detail, m.clock, { card: card(bond, proposal), choices: ASK_CHOICES }));
+  const look = choice === 'look';
+  const r = await narrate(llm, m, bond, town, look ? null : text, null,
+    look ? 'Describe where they are and what they are doing now, and what is next, in two sentences.'
+      : "Answer from the facts in a sentence or two. If the player asked to do something the town can't do, say so: nothing happens.",
+    plainAnswer(look ? 'now next' : text, m), look ? ['now', 'next'] : plainFacts(text), false, hands.players);
+  out.push(stamp(bond, 'narrator', r.text, m.clock, { ...r, choices: choicesFor(m, bond, hands.players) }));
   return out;
-}
-
-function proofFact(id: string): string {
-  return { 'proof:leave': 'leaves', 'proof:money': 'money', 'proof:next': 'next', 'proof:family': 'family', 'proof:pay': 'work', 'proof:now': 'now' }[id] ?? 'who';
-}
-
-/** The act the player's words plainly ask for, possible or not. */
-function wantedAct(text: string, m: Mind): Act | null {
-  const t = text.toLowerCase();
-  if (namedShop(t, m) && /\b(go|head|pop|shop|visit|walk|get|buy)\b/.test(t)) return 'go_to';
-  return /\braise\b|more money from (work|your boss)/.test(t) ? 'ask_raise'
-    : /(new|another|better|different|change|switch)\b.*\bjob|\bapply\b|\bhiring\b/.test(t) ? 'change_job'
-      : /(more|extra|longer) hours|overtime|work more\b/.test(t) ? 'extra_hours'
-        : /(usual|normal|fewer|less|shorter) hours|work less\b/.test(t) ? 'normal_hours'
-          : /\bsave\b|spend less|cut back|tighten/.test(t) ? 'save_more'
-            : /spend (more|normally|as usual)|stop saving/.test(t) ? 'spend_normally'
-              : /\b(go|head) home\b/.test(t) ? 'go_home'
-                : /\bskip\b|cancel (your|the) next/.test(t) ? 'skip_next'
-                  : /\b(shop|groceries|cheap(er|est)?)\b/.test(t) ? 'go_to' : null;
-}
-
-const namedShop = (t: string, m: Mind) => m.shops.find((s) => t.includes(s.name.toLowerCase()) || (s.name.split(' ')[0].length > 3 && t.includes(s.name.split(' ')[0].toLowerCase())));
-
-/** An act the player's words plainly ask for, if it's possible now (a shop they name: going there). */
-function guessAct(text: string, possible: ReturnType<typeof cardsFor>, m: Mind): ReturnType<typeof cardsFor>[number] | null {
-  const t = text.toLowerCase();
-  const named = namedShop(t, m);
-  if (named && /\b(go|head|pop|shop|visit|walk|get|buy)\b/.test(t) && !m.onTrip)
-    return { act: 'go_to', place: named.building, title: `Go to ${named.name}`, detail: `${mins(named.minutes)} from home. Go now, then home.`, effects: [{ label: 'Time', value: `About ${named.minutes * 2 + 30} minutes`, good: false }], score: 0 };
-  const want = wantedAct(text, m);
-  return want ? possible.find((c) => c.act === want) ?? null : null;
-}
-
-/** Why an act they asked for can't be done now, in their words. */
-function cantBecause(act: Act, m: Mind, bond: Bond): string {
-  const working = m.workKind === 'working' || m.workKind === 'home';
-  switch (act) {
-    case 'change_job': return m.role !== 'adult' ? "I'm retired: I'm not looking for work." : 'Nobody in town who is hiring pays more than I get now. I checked.';
-    case 'ask_raise': return m.workKind === 'working' ? "I can't ask again just now." : "I haven't got a boss to ask.";
-    case 'extra_hours': return working ? "I'm already working longer hours." : "I haven't got a job to do more hours at.";
-    case 'normal_hours': return "I'm only working my usual hours.";
-    case 'save_more': return bond.standing.spend < 1 ? "We're already saving as hard as we can." : "We've got plenty put by already.";
-    case 'spend_normally': return "We're spending as usual.";
-    case 'go_home': return m.atHome ? "I'm already home." : "I can't just now.";
-    case 'skip_next': return m.next ? "Someone's counting on me for that one." : "There's nothing else planned today.";
-    case 'go_to': return m.onTrip ? "I'm on my way somewhere. Ask me again when I get there." : "None of the shops near me are any cheaper.";
-  }
 }
 
 function plainFacts(text: string): string[] {
   const t = text.toLowerCase();
-  if (/money|save|savings|afford|bank|pay|earn|wage/.test(t)) return ['money', 'work'];
-  if (/job|work/.test(t)) return ['work', 'jobs'];
-  if (/where|doing|now/.test(t)) return ['now'];
-  if (/next|later|plan|today|tomorrow/.test(t)) return ['next', 'today'];
-  if (/family|kids|children|partner|wife|husband/.test(t)) return ['family'];
-  if (/shop|price|cheap/.test(t)) return ['shops'];
-  if (/happy|feel|mood/.test(t)) return ['feel'];
-  return ['who', 'now'];
+  const ids: string[] = [];
+  if (/money|save|savings|afford|bank|pay|earn|wage|rich|poor/.test(t)) ids.push('money', 'work');
+  if (/job|work|boss/.test(t)) ids.push('work', 'jobs');
+  if (/where|doing|now|am i/.test(t)) ids.push('now');
+  if (/next|later|plan|today|tomorrow/.test(t)) ids.push('next', 'today');
+  if (/family|kids|children|partner|wife|husband|live with|alone/.test(t)) ids.push('family', 'who');
+  if (/shop|store|price|cheap/.test(t)) ids.push('shops');
+  if (/player|anyone|anybody|someone|who else|others/.test(t)) ids.push('players');
+  if (/happy|feel|mood/.test(t)) ids.push('feel');
+  return ids.length ? ids : ['now'];
 }
 
 function plainAnswer(text: string, m: Mind): string {
-  const facts = factsOf(m, null);
-  const ids = plainFacts(text);
-  const said = ids.map((id) => facts.get(id)).filter(Boolean);
-  return said.length ? said.join(' ') : "I'm not sure. Ask me about my day, my money, or what we could do.";
-}
-
-/** The facts behind each act. */
-const ACT_FACTS: Record<Act, string[]> = {
-  go_home: ['now', 'next'], go_to: ['shops', 'now'], skip_next: ['next'], extra_hours: ['work', 'money'], normal_hours: ['work', 'feel'],
-  change_job: ['work', 'jobs'], ask_raise: ['work', 'money'], save_more: ['money'], spend_normally: ['money', 'feel'],
-};
-
-/** Will they go along with what the player asks? More likely the more they trust them; who they are counts too. */
-function willing(bond: Bond): boolean {
-  return Math.random() < Math.min(0.95, 0.5 + bond.trust / 150 + (bond.character === 'delighted' ? 0.1 : bond.character === 'wary' ? -0.1 : 0));
-}
-
-/** The player's answer to a card: the reply, and (approved) what the sim's asked to do. */
-export function cardAnswered(bond: Bond, id: string, approve: boolean): { card: Card; ask: { act: Act; place?: number } | null; willing: boolean } | null {
-  const msg = bond.messages.find((x) => x.card?.id === id);
-  if (!msg?.card || msg.card.state !== 'open') return null;
-  if (!approve) {
-    msg.card.state = 'declined';
-    return { card: msg.card, ask: null, willing: true };
-  }
-  return { card: msg.card, ask: { act: msg.card.act, ...(msg.card.place !== undefined ? { place: msg.card.place } : {}) }, willing: true };
-}
-
-/** After the sim's answer to an approved card. */
-export async function cardDone(llm: Llm | null, m: Mind, bond: Bond, town: string, c: Card, result: { ok: boolean; what?: string; reason?: string; town?: string | null } | null, willing: boolean): Promise<Message[]> {
-  const out: Message[] = [];
-  if (!willing) {
-    c.state = 'refused';
-    c.reason = `${m.first} isn't sure about this yet. Build some trust first.`;
-    bond.trust = Math.min(100, bond.trust + 2);
-    const r = await speak(llm, m, bond, town, null, `The voice wants you to: ${c.title}. You don't trust it enough yet to do that. Say no, kindly, in a sentence, and why.`, `I'm not sure about that yet. Let me think about it.`, ['feel']);
-    out.push(stamp(bond, 'them', r.say, m.clock, { asked: r.asked, raw: r.raw, sent: r.sent, facts: r.facts, choices: ASK_CHOICES }));
-    return out;
-  }
-  if (!result || !result.ok) {
-    c.state = 'refused';
-    c.reason = result?.reason ?? "The town couldn't do that right now.";
-    bond.trust = Math.max(0, bond.trust - 2);
-    const r = await speak(llm, m, bond, town, null, `You tried to: ${c.title}. It didn't work: ${c.reason} Say so, in a sentence, in your own words.`, `That didn't work out: ${lower(c.reason)}`, []);
-    out.push(stamp(bond, 'them', r.say, m.clock, { asked: r.asked, raw: r.raw, sent: r.sent, choices: ASK_CHOICES }));
-    return out;
-  }
-  c.state = 'done';
-  bond.trust = Math.min(100, bond.trust + 6);
-  bond.lastApproved = Date.now();
-  const s = bond.standing;
-  if (c.act === 'extra_hours') s.hours = 1.25;
-  if (c.act === 'normal_hours') s.hours = 1;
-  if (c.act === 'ask_raise') s.raise = Math.round(s.raise * 1.05 * 10000) / 10000;
-  if (c.act === 'change_job' && c.place !== undefined) s.job = c.place;
-  if (c.act === 'save_more') s.spend = 0.8;
-  if (c.act === 'spend_normally') s.spend = 1;
-  if (result.town) out.push(stamp(bond, 'town', result.town, m.clock));
-  const r = await speak(llm, m, bond, town, null, `You just did it: ${c.title}. ${result.what ?? ''} React to it in a sentence, in your own words.`, result.what ?? 'Done.', []);
-  out.push(stamp(bond, 'them', r.say, m.clock, { asked: r.asked, raw: r.raw, sent: r.sent, choices: ASK_CHOICES }));
-  return out;
+  const facts = factsOf(m);
+  const said = plainFacts(text).map((id) => facts.get(id)).filter(Boolean);
+  return said.length ? said.join(' ') : facts.get('now')!;
 }

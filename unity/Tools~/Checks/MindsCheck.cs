@@ -1,4 +1,4 @@
-// Extraction's side of the sim (Life/Minds.cs, docs/extraction-contract.md): the
+// Possession's side of the sim (Life/Minds.cs, docs/possession-contract.md): the
 // search finds everyone it should, a mind has what the chat draws on, and each act a
 // partner can be asked to do does what it says, is refused when it can't be done,
 // and leaves the books summing to nothing.
@@ -59,6 +59,32 @@ static class MindsCheck
         Expect(Ok(life.Order(worker.id, "go_home", -1, null)), $"{town}: sent home from {(worker.at.Same(worker.work) ? "work" : "where they were")}");
         life.RunUntil(life.Now + 2 * TownClock.MINUTE);
         Expect(worker.trip != null && worker.trip.purpose == Purpose.Home || worker.at.Same(worker.home), $"{town}: and they set off home (they're {life.DoingOf(worker.id)})");
+        // A walk and a call on the neighbours: real trips, on foot for the walk, and home after.
+        var stroller = life.people.First(p => p.kind == PersonKind.Worker && p.household >= 0 && p.role == Role.Adult && p.trip == null && p.at.Same(p.home) && !p.home.border && p.id != worker.id);
+        var walked = life.Order(stroller.id, "walk", -1, null);
+        life.RunUntil(life.Now + 2 * TownClock.MINUTE);
+        Expect(Ok(walked) && stroller.trip != null && stroller.trip.purpose == Purpose.Walk, $"{town}: {life.NameOf(stroller.id)} went out for a walk ({walked["what"] ?? walked["reason"]})");
+        var visitor = life.people.First(p => p.household >= 0 && p.role != Role.Child && p.trip == null && p.at.Same(p.home) && !p.home.border && p.id != worker.id && p.id != stroller.id);
+        var called = life.Order(visitor.id, "visit", -1, null);
+        life.RunUntil(life.Now + 2 * TownClock.MINUTE);
+        Expect(Ok(called) && (visitor.trip?.purpose == Purpose.Visit || !visitor.at.Same(visitor.home)), $"{town}: {life.NameOf(visitor.id)} called on the neighbours ({called["what"] ?? called["reason"]})");
+        // To where someone else is standing (a player, in the game).
+        var mover = life.people.First(p => p.household >= 0 && p.role == Role.Adult && p.trip == null && !p.home.border && p.id != worker.id && p.id != stroller.id && p.id != visitor.id);
+        var there = life.people[(mover.id + 97) % life.people.Count];
+        var spot = life.Door(there.home);
+        var went = life.Order(mover.id, "go_near", -1, null, new Dictionary<string, double> { ["x"] = spot.x, ["y"] = spot.y });
+        life.RunUntil(life.Now + 2 * TownClock.MINUTE);
+        Expect(Ok(went) && mover.trip != null, $"{town}: {life.NameOf(mover.id)} set off to where someone was ({went["what"] ?? went["reason"]})");
+        // Told to drive, even somewhere they'd walk to: by car, if it's in the drive.
+        var driver = life.people.FirstOrDefault(p => p.household >= 0 && p.role == Role.Adult && p.trip == null && !p.home.border && p.at.Same(p.home) && p.car >= 0 && !life.cars[p.car].offMap && life.cars[p.car].parkedBy == p.home.id && p.id != worker.id && p.id != stroller.id && p.id != visitor.id && p.id != mover.id);
+        if (driver != null)
+        {
+            var shopFor = life.economy.shops.OrderBy(b => Porchlight.Core.Geo.Dist(life.Door(Place.Building(b.building)), life.Door(driver.home))).First().building;
+            var drove = life.Order(driver.id, "go_to", shopFor, null, new Dictionary<string, double> { ["drive"] = 1 });
+            life.RunUntil(life.Now + 20 * TownClock.SECOND);
+            // On the way by car, or there already with the car parked by it.
+            Expect(Ok(drove) && (driver.trip?.mode == Mode.Drive || life.cars[driver.car].parkedBy == shopFor), $"{town}: {life.NameOf(driver.id)} drove to the shop ({drove["what"] ?? drove["reason"]})");
+        }
         var child = life.people.First(p => p.role == Role.Child);
         Expect(!Ok(life.Order(child.id, "go_home", -1, null)), $"{town}: children take no orders");
         var openings = (List<Dictionary<string, object>>)mind["openings"];
@@ -74,6 +100,19 @@ static class MindsCheck
         life.RunUntil(TownClock.At(day + 1, 12 * TownClock.HOUR));
         Expect(e.Sum == 0, $"{town}: a day on, every account adds up to nothing");
         Expect(e.purse.All(c => c >= 0), $"{town}: and no household's in debt");
+
+        // In the evening, their day done and tomorrow's drawn up: sent out, they go, and come home tonight.
+        life.RunUntil(TownClock.At(day + 1, 20 * TownClock.HOUR + 30 * TownClock.MINUTE));
+        var late = life.people.FirstOrDefault(p => p.household >= 0 && p.role == Role.Adult && p.trip == null && p.at.Same(p.home) && !p.home.border && p.day > TownClock.DayOf(life.Now));
+        if (late != null)
+        {
+            var shop = life.economy.shops.OrderBy(b => Porchlight.Core.Geo.Dist(life.Door(Place.Building(b.building)), life.Door(late.home))).First().building;
+            var sent = life.Order(late.id, "go_to", shop, null);
+            life.RunUntil(life.Now + 30 * TownClock.SECOND);
+            bool off = late.trip != null || late.at.id == shop;
+            life.RunUntil(TownClock.At(day + 1, 22 * TownClock.HOUR + 30 * TownClock.MINUTE));
+            Expect(Ok(sent) && off && late.at.Same(late.home), $"{town}: sent to the shop at 8:30 PM, {life.NameOf(late.id)} went{(off ? "" : " (NOT)")} and was home by 10:30 ({(late.at.Same(late.home) ? "home" : "not home")})");
+        }
 
         // Started again: what the server kept, restored.
         var again = TrafficDay.Make(key, new LifeOptions());

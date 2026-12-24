@@ -1,18 +1,21 @@
-// Extraction (docs/extraction.md, docs/extraction-contract.md): what the sim knows
-// about a townsperson for a player who's looking for someone to wake, or talking to
-// one who's awake; and the plans the two of them agree, done as the sim does
-// anything (a trip added to their day, a pay rise on the books).
+// Possession (docs/possession.md, docs/possession-contract.md): what the sim knows
+// about a townsperson for a player looking for someone to possess, or playing one;
+// and the commands they give, done as the sim does anything (a trip at the front of
+// their day, a pay rise on the books).
 //
-// The sim decides; a language model, on the game server, only words it. Every fact
-// a partner says comes from here, and every act is checked here before it happens:
-// someone at the school gate can't go to the shops, a retired man can't take a job.
+// The sim decides; a language model, on the game server, only narrates it. Every
+// fact the narrator says comes from here, and every command is checked here before
+// it happens: someone at the school gate can't go to the shops, a retired man can't
+// take a job.
 //
 //   People(query)       the town's residents, filtered, sorted and paged (finding someone)
 //   Mind(id)            one person: who, their day, their money, how happy, the shops
 //                       near them and the jobs going, and what they could do now
-//   Order(id, act, …)   do one act: go_home, go_to, skip_next, extra_hours, normal_hours,
-//                       ask_raise, change_job, save_more, spend_normally; restore (the
-//                       server's saved standing, after the sim restarts)
+//   Order(id, act, …)   do one act: go_home, go_to, go_work, go_near (to a spot: where a
+//                       player is), walk, visit, skip_next, extra_hours, normal_hours,
+//                       ask_raise, change_job, save_more, spend_normally (`value.drive`:
+//                       the trip by car); restore (the server's saved standing, after the
+//                       sim restarts)
 
 using System;
 using System.Collections.Generic;
@@ -342,6 +345,18 @@ namespace Porchlight.Life
                 }
             }
             o["openings"] = jobs;
+            // Everywhere in town with a name, to be sent to by it ("go to the town hall"): its businesses, civic ones too.
+            var places = new List<Dictionary<string, object>>();
+            if (economy != null)
+                foreach (var b in economy.businesses)
+                    places.Add(new Dictionary<string, object>
+                    {
+                        ["building"] = building != null ? building(b.building) : b.building,
+                        ["name"] = PlaceText(Place.Building(b.building), building),
+                        ["kind"] = WorkplaceKind(b.building),
+                        ["minutes"] = Math.Max(1, (int)Math.Round(Geo.Dist(Door(Place.Building(b.building)), Door(p.home)) / 8)),
+                    });
+            o["places"] = places;
             return o;
         }
 
@@ -371,8 +386,9 @@ namespace Porchlight.Life
                 {
                     if (p.trip == null && p.at.Same(p.home)) return Refused($"{first}'s already home.");
                     if (Duty(p) is string duty) return Refused(duty);
+                    if (ByCar(p, value) is string noCar) return Refused(noCar);
                     Insert(p, new Planned { depart = tod, to = p.home, purpose = Purpose.Home });
-                    return Done(p.trip != null ? "Heading home once this trip's done." : "Heading home now.", $"{first} set off home.");
+                    return Done((p.trip != null ? "Heading home once this trip's done" : "Heading home now") + (driveNext.Contains(p.id) ? ", by car." : "."), $"{first} set off home.");
                 }
                 case "go_to":
                 {
@@ -381,15 +397,96 @@ namespace Porchlight.Life
                     if (!net.access.ContainsKey(place)) return Refused("There's no way in to there.");
                     if (Duty(p) is string duty) return Refused(duty);
                     // Their day's done and tomorrow's drawn up: they've turned in.
-                    if (p.day > TownClock.DayOf(Now) || tod > 22 * TownClock.HOUR) return Refused($"It's late: {first}'s turned in for the night.");
+                    if (tod > 23 * TownClock.HOUR) return Refused($"It's late: {first}'s turned in for the night.");
                     bool shop = economy?.Of(place)?.shop >= 0;
+                    if (ByCar(p, value) is string noCar) return Refused(noCar);
                     Insert(p, new Planned { depart = tod, to = to, purpose = shop ? Purpose.Shop : Purpose.Visit });
                     // A while there, then home, unless their day has them off somewhere before that.
                     long back = tod + 45 * TownClock.MINUTE;
                     bool soon = p.next + 1 < p.plan.Count && p.plan[p.next + 1].depart >= 0 && p.plan[p.next + 1].depart < back + 15 * TownClock.MINUTE;
                     if (!soon && back < TownClock.DAY) p.plan.Insert(p.next + 1, new Planned { depart = back, to = p.home, purpose = Purpose.Home });
                     string name = PlaceText(to, building);
-                    return Done($"Off to {name}{(p.trip != null ? " once this trip's done" : "")}.", $"{first} set off for {name}.");
+                    return Done($"Off to {name}{(driveNext.Contains(p.id) ? " by car" : "")}{(p.trip != null ? " once this trip's done" : "")}.", $"{first} set off for {name}.");
+                }
+                case "walk":
+                {
+                    // A walk round the neighbourhood, as the town's own walks go (People.cs Walk): on foot to a turning
+                    // point a few minutes from home, a shop to look in or a street of houses, and straight back.
+                    if (Duty(p) is string duty) return Refused(duty);
+                    if (tod > 23 * TownClock.HOUR) return Refused($"It's late: {first}'s turned in for the night.");
+                    if (p.home.border || homesList.Count == 0) return Refused($"{first} lives out of town.");
+                    var rng = new Rng($"{seed}::walk::{id}::{Now}");
+                    var home = Door(p.home);
+                    int turn = -1;
+                    for (int k = 0; k < 40 && turn < 0; k++)
+                    {
+                        int b = shops.Count > 0 && rng.Chance(0.4) ? rng.Pick(shops) : rng.Pick(homesList);
+                        double d = Geo.Dist(home, Door(Place.Building(b)));
+                        if (b != p.home.id && d >= WALK_MIN && d <= WALK_MAX && net.access.ContainsKey(b)) turn = b;
+                    }
+                    if (turn < 0) return Refused($"There's nowhere to walk to from {first}'s door.");
+                    Insert(p, new Planned { depart = tod, to = Place.Building(turn), purpose = Purpose.Walk });
+                    // Back as soon as they're there.
+                    if (tod + 10 * TownClock.MINUTE < TownClock.DAY) p.plan.Insert(p.next + 1, new Planned { depart = tod + 10 * TownClock.MINUTE, to = p.home, purpose = Purpose.Home });
+                    string past = economy?.Of(turn)?.shop >= 0 ? $", as far as {PlaceText(Place.Building(turn), building)}" : " round the neighbourhood";
+                    return Done($"Out for a walk{past}{(p.trip != null ? ", once this trip's done" : "")}, then home.", $"{first} went out for a walk.");
+                }
+                case "visit":
+                {
+                    // Round to the nearest neighbour's for an hour, then home.
+                    if (Duty(p) is string duty) return Refused(duty);
+                    if (tod > 22 * TownClock.HOUR) return Refused($"It's too late to call on anyone.");
+                    if (p.home.border || homesList.Count < 2) return Refused($"{first} lives out of town.");
+                    var from = Door(p.home);
+                    int near = -1;
+                    double best = double.PositiveInfinity;
+                    foreach (int b in homesList)
+                    {
+                        if (b == p.home.id || !net.access.ContainsKey(b)) continue;
+                        double d = Geo.Dist(Door(Place.Building(b)), from);
+                        if (d < best) { best = d; near = b; }
+                    }
+                    if (near < 0) return Refused($"{first} has no neighbours to call on.");
+                    Insert(p, new Planned { depart = tod, to = Place.Building(near), purpose = Purpose.Visit });
+                    long back = tod + TownClock.HOUR;
+                    if (back < TownClock.DAY) p.plan.Insert(p.next + 1, new Planned { depart = back, to = p.home, purpose = Purpose.Home });
+                    return Done($"Round to the neighbours' for an hour{(p.trip != null ? ", once this trip's done" : "")}.", $"{first} called on the neighbours.");
+                }
+                case "go_work":
+                {
+                    if (p.work.border) return Refused($"{first} works out of town: that's a trip for the morning.");
+                    if (WorkKind(p) != "working") return Refused($"{first} hasn't a job to go to.");
+                    if (p.at.Same(p.work) && p.trip == null) return Refused($"{first}'s at work already.");
+                    if (Duty(p) is string duty) return Refused(duty);
+                    if (tod > 23 * TownClock.HOUR) return Refused($"It's late: {first}'s turned in for the night.");
+                    if (ByCar(p, value) is string noCar) return Refused(noCar);
+                    Insert(p, new Planned { depart = tod, to = p.work, purpose = Purpose.Work });
+                    long back = tod + 2 * TownClock.HOUR;
+                    if (back < TownClock.DAY) p.plan.Insert(p.next + 1, new Planned { depart = back, to = p.home, purpose = Purpose.Home });
+                    return Done($"Off to work at {PlaceText(p.work, building)}{(driveNext.Contains(p.id) ? " by car" : "")}{(p.trip != null ? " once this trip's done" : "")}.", $"{first} went in to work.");
+                }
+                case "go_near":
+                {
+                    // To wherever someone is (a player, in the game): the nearest door to that spot, for a while.
+                    if (value == null || !value.TryGetValue("x", out double x) || !value.TryGetValue("y", out double y)) return Refused("Go where?");
+                    if (Duty(p) is string duty) return Refused(duty);
+                    if (tod > 23 * TownClock.HOUR) return Refused($"It's late: {first}'s turned in for the night.");
+                    var spot = new Vec2(x, y);
+                    int near = -1;
+                    double best = double.PositiveInfinity;
+                    foreach (int b in net.access.Keys)
+                    {
+                        double d = Geo.Dist(Door(Place.Building(b)), spot);
+                        if (d < best) { best = d; near = b; }
+                    }
+                    if (near < 0) return Refused("There's nowhere near there to go.");
+                    if (p.at.Same(Place.Building(near)) && p.trip == null) return Refused($"{first}'s right there already.");
+                    bool shop = economy?.Of(near)?.shop >= 0;
+                    if (ByCar(p, value) is string noCar) return Refused(noCar);
+                    Insert(p, new Planned { depart = tod, to = Place.Building(near), purpose = shop ? Purpose.Shop : Purpose.Visit });
+                    long back = tod + 45 * TownClock.MINUTE;
+                    if (back < TownClock.DAY) p.plan.Insert(p.next + 1, new Planned { depart = back, to = p.home, purpose = Purpose.Home });
+                    return Done($"Off towards {PlaceText(Place.Building(near), building)}{(driveNext.Contains(p.id) ? " by car" : "")}{(p.trip != null ? " once this trip's done" : "")}.", $"{first} set off across town.");
                 }
                 case "skip_next":
                 {
@@ -507,8 +604,32 @@ namespace Porchlight.Life
         }
 
         /// <summary>`trip` goes next in their day, now (or the moment the trip they're on is done).</summary>
+        /// <summary>People told to take the car on their next trip (People.cs WouldDrive).</summary>
+        readonly HashSet<int> driveNext = new HashSet<int>();
+
+        /// <summary>`value.drive` set: the next trip by car. Null, or why not.</summary>
+        string ByCar(Person p, Dictionary<string, double> value)
+        {
+            if (value == null || !value.TryGetValue("drive", out double d) || d <= 0) return null;
+            string first = NameOf(p.id).Split(' ')[0];
+            if (p.car < 0) return $"{first} hasn't got a car.";
+            var c = cars[p.car];
+            if (c.offMap || (p.trip == null && c.parkedBy != p.at.id)) return $"{first}'s car isn't here.";
+            driveNext.Add(p.id);
+            return null;
+        }
+
         void Insert(Person p, Planned trip)
         {
+            // Their day was done and tomorrow's drawn up: back to today, for this and whatever follows it (home after);
+            // tomorrow's drawn again once they're home, and comes out the same (EconomyCheck: drawn twice, the same).
+            long today = TownClock.DayOf(Now);
+            if (p.day > today)
+            {
+                p.day = today;
+                p.plan.Clear();
+                p.next = 0;
+            }
             if (p.next < p.plan.Count && p.plan[p.next].depart < 0)
             {
                 p.plan.Clear();
