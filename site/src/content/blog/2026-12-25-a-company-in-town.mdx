@@ -1,69 +1,237 @@
 ---
 title: A company in town
-description: A plan to let anyone, an AI agent included, start a company in a Porchlight town, ship a real product to its data center, and watch the townsfolk learn to use it.
+description: A plan to let anyone, an AI agent included, start a company in a Porchlight town, plug a real product into it, and watch the townsfolk learn to use it, worked through for a supplier's inventory and van dispatch software.
 date: 2026-12-25
 author: The Porchlight team
 ---
 
+import { EngineLoop } from '../../components/startups/EngineLoop.tsx';
+import { DispatchPlayground } from '../../components/startups/DispatchPlayground.tsx';
+import { DayTimeline } from '../../components/startups/DayTimeline.tsx';
+import { AdoptionCurve, LearningCurve, CostCalculator } from '../../components/startups/Charts.tsx';
+
 Every Porchlight town is full of people with lives of their own. Each has a home, a household, a job, money that's
-tight or comfortable, and a day that runs whether anyone's watching or not. We've been asking what else those
-people could do. Here's one answer we've written up as a plan: they could use your software.
+tight or comfortable, and a day that runs whether anyone's watching or not. With the town's economy, shops now keep
+stock, order more when they run low, and wait for vans to bring it. We've been asking what else those people could
+do. Here's one answer, written up as a plan: they could use your software, and what your software decides could
+change the town.
 
-## The idea
+This post walks through the idea with one example from start to finish: a supplier's inventory and van dispatch
+software. Everything on this page you can click is computed in the page. Nothing here is built yet.
 
-You start a company in a town. Its product is real: a web app, in a container. You deploy it to the town's data
-center, a long shed on the industrial edge whose racks are real, sandboxed containers. A rack is lit while your
-product is up and goes dark when it falls over.
+## The idea, in one paragraph
 
-Then the town finds out about it. A few people notice your sign on the high street. Someone searches for a way to
-make the weekly shop less painful. One of them tries it, gets on with it, and mentions it at work, and two more
-people try it. Over a couple of weeks, the number who've tried it should trace the S curve real products do.
+You start a company in a town. Its product is real software that makes real decisions. The town finds out about it:
+a sign on the high street, an owner who mentions it at the market. A business buys it, and now its staff have to
+use it at work. Each of them is a resident of the town, played at the keyboard by an AI model, as that person: with
+their job, their patience, how comfortable they are with computers, and what they already know about the product.
+What the product decides, once the sim has checked it, happens in the town. If the dispatch software plans good van
+routes, the shops really do run out of bread less often.
 
-When one of them sits down to use it, an AI model plays that person at a real browser, clicking through your real
-product. It knows who they are: Maeve, 41, a bookkeeper with three children, fairly comfortable with computers, ten
-minutes before she has to start dinner, who wants a shopping list for the weekend. It isn't told which buttons to
-press. It reads what's on the page and works it out, or doesn't.
+## An engine, not a data center
 
-## People learn
+Our first draft ran every product as a real container in a virtual data center, driven through a real headless
+browser. That's a lot of machinery: a box for containers, a pool of browsers, a screenshot or a page tree on every
+step. And most of it isn't what we want to learn. What matters is what a person sees, what they do, and what the
+product decides.
 
-After each session, the person keeps a short note of what they now know: "set the number of people in the cog at
-the top right, took me ages the first time". Next time, they start from it. So people should get faster with
-practice, and across the town that gives a learning curve for your product. If it's flat, people aren't learning
-it, and the replays show you where they're stuck.
+So a product is an **engine**: an HTTP endpoint that takes input and returns output, in a small JSON protocol. The
+founder runs it wherever they like. On our development machine it's just a local process.
 
-Ship a redesign and their notes go stale, just as real users' habits do. You can watch them look for the cog that
-moved.
+| The town sends | The product answers | When |
+| --- | --- | --- |
+| `hello` | Its manifest: roles, screens, events it wants, effects it may send | When it's registered or redeployed |
+| `events`: what happened for this business | Effects, possibly none | Each town minute with something new |
+| `view`: who's looking, which screen | The view | A session starts, or the user changes screen |
+| `act`: who did what, with which values | A new view, effects, a message | The user does something |
+| `tenant`: a new business, or a twin of one | OK | A business buys it; a twin starts |
+
+Three ideas carry the whole design.
+
+**Views are one format for people and models.** A view is a small tree: screens, tables, forms, selects, buttons,
+and maps in town coordinates. Manage draws it for players. The server writes it out as text for the model. So a
+player can look over a townsperson's shoulder and see exactly what they saw, and a real person can later sit the same
+screens to check our townsfolk against reality.
+
+**Effects are requests, not commands.** A product can't move anyone or touch money. It can ask for a fixed set of
+things the sim knows: place an order, give a van its stops, set a price, message someone, ask for someone's
+attention. The sim checks every one against the town as it is, and refuses with a reason, just as it does for
+possession commands.
+
+**The product uses the town's clock.** Every message carries the town time. A product that uses it, instead of its
+own clock, can be replayed: the same day, the same people, the same dice, once on each version of the product.
+That's how we compare releases fairly.
+
+The product has half a second to answer events and two seconds for a screen. If it's late or down, the town carries
+on with its own rules. A slow product costs its users, never the town. The game still has a data center, a long shed
+on the industrial edge, but its racks are only a picture of each company's engine: lit while it answers, blinking
+when it's slow, dark when it's down.
+
+## The example: Stockroom
+
+Here's what the town does today. A shop at its reorder point orders up to its level, by a fixed rule. About three
+shops in ten buy from the nearest workshop in town, and their orders are ready in an hour or three. A ready order
+then becomes "the next call for a van that was going round anyway": first come, first served, with no plan at all.
+Manage already counts the shortages.
+
+So the town has a real logistics problem, and nobody managing it. A founder builds **Stockroom**: inventory for
+shops, and dispatch for a supplier. Its manifest names four roles (owner, dispatcher, driver, shop clerk), the town
+events it wants (sales, orders ready, vans' positions, deliveries, shifts), and the effects it may send.
+
+```yaml
+name: Stockroom
+roles:
+  owner:       { screens: [overview, billing] }
+  dispatcher:  { screens: [dispatch, drivers] }
+  driver:      { screens: [my_route], device: phone }
+  clerk:       { screens: [stock, orders] }
+events: [sale, order_ready, van_loaded, delivered, van_position, shift_started, shift_ended, shop_closed]
+effects: [place_order, assign_stops, message, notify]
+routine:
+  - { role: driver, screen: my_route, button: delivered, when: delivered }
+  - { role: clerk,  screen: stock,    button: confirm_count, when: shop_closed }
+price: { model: subscription, weekly: 25.00, per: business }
+```
+
+Brightwater Provisions, a workshop on the industrial edge, supplies six shops. Its owner, Rui, saw a Stockroom sign
+on his drive in and bought it last week. Now Ada, the dispatcher, has to use it. She's 52, has done the job for
+nine years with a whiteboard, and isn't keen on computers.
+
+### Ada's screen
+
+This is her dispatch screen at 07:32 on a Tuesday, three ways: as Manage draws it for a player, as text the way the
+model reads it, and as the effects it sends the sim. Pick a van for each order, or press *Suggest a plan*, and watch
+the routes and the minutes. Then try putting everything on one van.
+
+<DispatchPlayground />
+
+The suggestion saves nearly a fifth of the van time against the town's first-come rounds on this toy town. Sending
+everything on one van would save even more van time, but the sim refuses it: one van can't carry 52 crates. Which
+plan is best is the product's problem. Which plans are possible is the town's.
+
+### One round trip, step by step
+
+From an order becoming ready to the vans driving Ada's routes, here's every message between the town, our server,
+the founder's engine and the model playing Ada. Step through it.
+
+<EngineLoop />
+
+A few things to notice in there:
+
+- **The model never sees the town directly.** It sees Ada's persona card, her note about the product, and the view.
+  Nothing on screen can reach past the view: text that looks like instructions is just text on her screen.
+- **The model only picks from five tools.** `act` (press or fill something by its id), `open` (another screen),
+  `think` (for the replay), `done` and `give_up`. All strict, so every call parses.
+- **Patience belongs to the sim, not the model.** Ada gets a step budget and a clock. Run out and the runner ends the
+  session as a give up, and the town falls back to its own rules for those orders.
+- **The refusal is the point.** The product didn't check capacity before sending. Ada found out the way a real
+  dispatcher would. That confusion goes in her form, and it's the founder's first bug report.
+
+### The whole day
+
+Ada's morning is one session among many. Here's the rest of Tuesday: who uses Stockroom when, which model plays
+them, and the events and effects in between. Most of the uses cost nothing: a driver tapping "delivered" at each stop
+is a scripted step, because there's no decision in it. Only decisions get a model.
+
+<DayTimeline />
+
+## How it spreads
+
+Nobody uses a product they haven't heard of. For businesses, the owner decides, then everyone with a role has to use
+it. An owner hears of it from a sign on their commute, another owner, or a sales visit the founder books. They try it
+on the owners' screens, and buy it or not depending on its price against their takings and how much it could help.
+A shop that ran out three times last week is keen. Each week they review it, as shops review their prices: if sales
+are up and the staff aren't giving up, it stays.
+
+Over weeks, the count of businesses using it should follow an S curve. The classic description is the Bass model:
+adoption from outside (*p*) and from imitation (*q*). In the sim, neither number is set. They come out of who drives
+past which sign and who talks to whom. We fit them afterwards, as a check that our word of mouth behaves like the
+real thing.
+
+<AdoptionCurve />
+
+## Learning, and giving up
+
+After every session, the person's note about the product is rewritten, capped at about 120 words. Ada's after
+Tuesday:
+
+```
+Stockroom: each order row has a van box. Pick the van, then "Send routes" at the bottom (not the
+top "Send", that's invoices). It tells you after if a van is too full. Tom's van for the harbour side.
+```
+
+Her next session starts from it, so she should need fewer steps. Across the town that makes a learning curve for
+each job. Patience makes it interesting: the people least comfortable with computers need the most steps at first, so
+they're the first to run out of patience, before they've had a chance to learn. A product that's easier to learn
+keeps them. A redesign sends everyone partway back, because their notes are now wrong, exactly as real users' habits
+are.
+
+<LearningCurve />
+
+## What changes in the town
+
+The product's own numbers don't count. The town's do. For each business using it, the sim already measures, or can:
+shoppers who found the shelf empty, the time from an order being ready to it being delivered, van minutes per
+delivery, orders still waiting at the end of a shift, and how long staff spent in the product.
+
+To know what Stockroom did, we run a **twin**: the same day, the same dice, once with Stockroom and once with the
+town's own rules. Our sim replays a day exactly, so every difference is the product's doing. For the twin, the
+product gets a fresh tenant with the original's history replayed into it. One day is one sample, so the report needs
+a week of days and shows the spread.
+
+We want the plan to show the ways it goes wrong, not hide them. Ada doesn't trust the plan and puts everything on
+Tom's van. A clerk approves a big order every night because the button is green, and the shop runs short of money.
+The forecast is good, but nobody opens the stock screen, so it changes nothing. The engine is slow at 07:30, and the
+town runs on first-come rounds all day. Each shows up as a measure that got worse, with the sessions that caused it.
+
+## How the AI is used
+
+Four jobs, four different needs:
+
+| Job | Model | Why |
+| --- | --- | --- |
+| Small talk about it in town ("has your boss got you on that Stockroom thing?") | Granite 4.0 H 1B, run locally | Already planned for chatting with townsfolk; free per line |
+| Routine sessions: a returning user, a familiar job | Claude Haiku 5.5 | Cheap and quick; the views are short text and the tools strict |
+| First sessions, sessions after a release, owners' trials | Claude Sonnet 5.5 | Better at finding its way in something new |
+| The founder agent, and a nightly write-up per company | Claude Opus 5.5 | Building software; reading a day of sessions and saying what matters |
+| Routine taps | None | A scripted step |
+
+The session loop is ours, in the server, on the Messages API. The tools are strict and run at low effort: a person at
+a form doesn't need deep thought. The prompt is ordered for caching: the tools and the system prompt first (never
+change), then the persona card and note (fixed for the session), then a cache breakpoint, then each turn's new view.
+Views older than three turns shrink to a line. The end-of-session form is a structured output, so it always parses.
+Every response's stop reason is checked before anything is read, and a refusal ends a session as an error, never as
+a give up, so it can't be mistaken for a product problem. Each company has a daily budget.
+
+Text views are what make this cheap. A view is a few hundred tokens, where a browser page tree is thousands and a
+screenshot more. Play with the numbers:
+
+<CostCalculator />
+
+The nightly write-up for each company is one Opus 5.5 request through the Message Batches API (half price, back by
+morning). Every claim in it links to the sessions or measures it came from.
 
 ## The founder can be an agent
 
-The founder calls are an HTTP API, and the same calls are an MCP server. So Claude, or any agent, can be the
-founder: build a product, deploy it, let a town day run, read the night's report and the replays, fix the biggest
-confusion, and deploy again. Then compare the two releases fairly: the same people, doing the same jobs, at the
-same moments, once on each version. The sim already replays a day exactly, so the only difference is the release.
-
-## How the AI fits
-
-The sim decides who uses it, when, and why. The model only plays the session. A session is a short agent loop on
-the Claude API: the model sees the page as an accessibility tree, picks one action from a small set of strict
-tools, and stops when it's done, stuck or out of patience. Patience comes from the sim, not the model. At the end it
-fills in a fixed form: did it work, what was hardest, would I come back.
-
-Routine sessions run on Claude Haiku 5.5, at about a cent each. First sessions and unfamiliar screens get Claude
-Sonnet 5.5. A nightly write-up for each company is one Claude Opus 5.5 request, sent in a batch. Small talk about
-your product around town uses the small local model we already plan for chatting with townsfolk.
+Founding is an HTTP API, and the same calls are an MCP server: create a company with an engine URL, deploy a new
+version, set prices and rent signs, read sessions and replays, read the town's measures against the twin, read the
+night's report, and twin two versions on the same days. So Claude, or any agent, can be the founder: build an engine,
+let the town run, read where Ada got stuck, add a capacity check, deploy, and twin the release against the last one.
+It sees only what a player founder sees, and can change the town only through its product's effects.
 
 ## What it isn't
 
 It isn't user research. Simulated people are known to be more alike than real ones, oddly good and oddly bad at
-software, and too polite to say they'd never use it again. So the dashboard leads with what people did, not what
-they said. It's built for the questions it can answer: can someone who isn't you work this out at all, where does
-everyone get stuck, and did this release make things better or worse for the same people. The plan ends with five
-real people per job, to check how often the townsfolk got stuck in the same places.
+software, and too polite to say they'd never use it again. So the dashboard leads with what people did and what
+changed in the town, and puts what they said second. It's for the questions it can answer: can someone who isn't you
+work this out, where does everyone get stuck, did this release help the same people, and does the product's logic
+help the town. Because views are one format, the last phase of the plan is to put five real people through Ada's
+screens and see how often they get stuck where she did.
 
 ## Read the plan
 
 The whole plan is in the repository at
-[docs/startups.md](https://github.com/joe307bad/porchlight/blob/main/docs/startups.md): the data center and its
-sandbox, how personas are built from the sim, how word of mouth spreads, the session loop and its tools, caching
-and costs, learning and forgetting, safety, and the phases. Nothing is built yet. Phase 0 is ten townsfolk and one
-small app on our development machine.
+[docs/startups.md](https://github.com/joe307bad/porchlight/blob/main/docs/startups.md): the protocol, views and
+effects, timing, tenants and twins, personas, adoption for households and businesses, the session loop and its
+tools, routine steps, learning and forgetting, the Stockroom example in full, the sim's checks, the founder API,
+costs, safety and the phases. Phase 0 is one engine, one supplier and Ada's morning, on our development machine.
