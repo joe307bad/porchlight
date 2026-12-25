@@ -1,0 +1,69 @@
+---
+title: A company in town
+description: A plan to let anyone, an AI agent included, start a company in a Porchlight town, ship a real product to its data center, and watch the townsfolk learn to use it.
+date: 2026-12-25
+author: The Porchlight team
+---
+
+Every Porchlight town is full of people with lives of their own. Each has a home, a household, a job, money that's
+tight or comfortable, and a day that runs whether anyone's watching or not. We've been asking what else those
+people could do. Here's one answer we've written up as a plan: they could use your software.
+
+## The idea
+
+You start a company in a town. Its product is real: a web app, in a container. You deploy it to the town's data
+center, a long shed on the industrial edge whose racks are real, sandboxed containers. A rack is lit while your
+product is up and goes dark when it falls over.
+
+Then the town finds out about it. A few people notice your sign on the high street. Someone searches for a way to
+make the weekly shop less painful. One of them tries it, gets on with it, and mentions it at work, and two more
+people try it. Over a couple of weeks, the number who've tried it should trace the S curve real products do.
+
+When one of them sits down to use it, an AI model plays that person at a real browser, clicking through your real
+product. It knows who they are: Maeve, 41, a bookkeeper with three children, fairly comfortable with computers, ten
+minutes before she has to start dinner, who wants a shopping list for the weekend. It isn't told which buttons to
+press. It reads what's on the page and works it out, or doesn't.
+
+## People learn
+
+After each session, the person keeps a short note of what they now know: "set the number of people in the cog at
+the top right, took me ages the first time". Next time, they start from it. So people should get faster with
+practice, and across the town that gives a learning curve for your product. If it's flat, people aren't learning
+it, and the replays show you where they're stuck.
+
+Ship a redesign and their notes go stale, just as real users' habits do. You can watch them look for the cog that
+moved.
+
+## The founder can be an agent
+
+The founder calls are an HTTP API, and the same calls are an MCP server. So Claude, or any agent, can be the
+founder: build a product, deploy it, let a town day run, read the night's report and the replays, fix the biggest
+confusion, and deploy again. Then compare the two releases fairly: the same people, doing the same jobs, at the
+same moments, once on each version. The sim already replays a day exactly, so the only difference is the release.
+
+## How the AI fits
+
+The sim decides who uses it, when, and why. The model only plays the session. A session is a short agent loop on
+the Claude API: the model sees the page as an accessibility tree, picks one action from a small set of strict
+tools, and stops when it's done, stuck or out of patience. Patience comes from the sim, not the model. At the end it
+fills in a fixed form: did it work, what was hardest, would I come back.
+
+Routine sessions run on Claude Haiku 5.5, at about a cent each. First sessions and unfamiliar screens get Claude
+Sonnet 5.5. A nightly write-up for each company is one Claude Opus 5.5 request, sent in a batch. Small talk about
+your product around town uses the small local model we already plan for chatting with townsfolk.
+
+## What it isn't
+
+It isn't user research. Simulated people are known to be more alike than real ones, oddly good and oddly bad at
+software, and too polite to say they'd never use it again. So the dashboard leads with what people did, not what
+they said. It's built for the questions it can answer: can someone who isn't you work this out at all, where does
+everyone get stuck, and did this release make things better or worse for the same people. The plan ends with five
+real people per job, to check how often the townsfolk got stuck in the same places.
+
+## Read the plan
+
+The whole plan is in the repository at
+[docs/startups.md](https://github.com/joe307bad/porchlight/blob/main/docs/startups.md): the data center and its
+sandbox, how personas are built from the sim, how word of mouth spreads, the session loop and its tools, caching
+and costs, learning and forgetting, safety, and the phases. Nothing is built yet. Phase 0 is ten townsfolk and one
+small app on our development machine.
