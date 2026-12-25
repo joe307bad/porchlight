@@ -15,6 +15,10 @@
 #   ./dev.sh --host devbox --no-game    at http://devbox:5173/, for other machines (a desktop
 #                                     app built on a Mac, set to that server), without the web game
 #   ./dev.sh --build                  build the web game first, even if it looks up to date
+#   ./dev.sh --url https://devbox.example.ts.net:8443
+#                                     at an https address in front of :5173 (say `tailscale serve`): the web
+#                                     game won't talk plain http anywhere but localhost, so another machine's
+#                                     browser needs this. Sign-in, cookies and Keycloak all use that address.
 #
 # One address carries it all: the game, the server (/auth, /mp), Manage (/manage/)
 # and Keycloak's sign-in pages (/realms/...), so that's all another machine needs.
@@ -22,16 +26,18 @@ set -euo pipefail
 
 BUILD_GAME=auto
 PUBLIC_HOST=localhost
+PUBLIC_URL=
 while [ $# -gt 0 ]; do
   case "$1" in
     --build) BUILD_GAME=yes ;;
     --no-game) BUILD_GAME=no ;;
     --host) PUBLIC_HOST="${2:?--host needs a name, e.g. --host devbox}"; shift ;;
+    --url) PUBLIC_URL="${2:?--url needs an address, e.g. --url https://devbox.example.ts.net:8443}"; PUBLIC_URL="${PUBLIC_URL%/}"; PUBLIC_HOST="${PUBLIC_URL#*://}"; PUBLIC_HOST="${PUBLIC_HOST%%[:/]*}"; shift ;;
     *) echo "unknown option: $1 (see the top of dev.sh)" >&2; exit 2 ;;
   esac
   shift
 done
-export PUBLIC_URL="http://$PUBLIC_HOST:5173"
+export PUBLIC_URL="${PUBLIC_URL:-http://$PUBLIC_HOST:5173}"
 # The server's addresses for this run (they take the place of server/.env.development's).
 export APP_URL="$PUBLIC_URL"
 export KEYCLOAK_ISSUER="$PUBLIC_URL/realms/porchlight"
